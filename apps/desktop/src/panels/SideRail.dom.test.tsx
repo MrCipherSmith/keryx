@@ -67,14 +67,14 @@ describe("AC4: the GitHub rail button follows connected, not reviewConnected (§
   test("connected without reviewConnected: GitHub comes last, after one separator", async () => {
     await renderRail(workspace("ready", { connected: true, reviewConnected: false }));
     expect(githubButton()).not.toBeNull();
-    expect(railNames()).toEqual(["Session", "Code", "Terminal", "Browser", "GitHub"]);
+    expect(railNames()).toEqual(["Session", "Code", "Terminal", "Browser", "Folios", "GitHub"]);
     expect(document.querySelectorAll('.side-group-rail [role="separator"]')).toHaveLength(1);
   });
 
   test("reviewConnected without connected: no GitHub button and no separator", async () => {
     await renderRail(workspace("ready", { connected: false, reviewConnected: true }));
     expect(githubButton()).toBeNull();
-    expect(railNames()).toEqual(["Session", "Code", "Terminal", "Browser"]);
+    expect(railNames()).toEqual(["Session", "Code", "Terminal", "Browser", "Folios"]);
     expect(document.querySelectorAll('.side-group-rail [role="separator"]')).toHaveLength(0);
   });
 });

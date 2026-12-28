@@ -394,13 +394,18 @@ fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
 }
 
+/// The Chrome the app can run, if one is installed.
+pub(crate) fn installed_chrome(app: &AppHandle) -> Option<PathBuf> {
+    find_chrome(home().as_deref(), &app_chrome_dirs(app))
+}
+
 /// The engine of project view `label` (decided on first use, then fixed for the view).
 pub fn kind(app: &AppHandle, label: &str) -> Kind {
     let engines = app.state::<Engines>();
     let mut kinds = engines.kinds.lock().unwrap();
     *kinds.entry(label.to_string()).or_insert_with(|| {
         let setting = crate::settings::load_settings(app).browser_engine;
-        resolve(setting, find_chrome(home().as_deref(), &app_chrome_dirs(app)).is_some())
+        resolve(setting, installed_chrome(app).is_some())
     })
 }
 
@@ -486,7 +491,7 @@ pub fn forget_kind(app: &AppHandle, label: &str) {
 
 /// Start a Chrome on `storage`'s profile, ready for project views to open tabs in.
 fn start_proc(app: &AppHandle, storage: &Path, remote: bool) -> Result<Arc<Proc>, String> {
-    let chrome = find_chrome(home().as_deref(), &app_chrome_dirs(app)).ok_or("No Chrome is installed")?;
+    let chrome = installed_chrome(app).ok_or("No Chrome is installed")?;
     let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let profile = profile_dir(&data, storage);
     let (process, cdp) = Chromium::launch(&chrome, &profile, true, LAUNCH_TIMEOUT)?;

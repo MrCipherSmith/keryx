@@ -152,13 +152,14 @@ async function mount(over: { view?: "session" | "settings" | "flows"; onView?: (
   );
 }
 
-test("the side group strip lists Session, Code, Terminal and Browser (no GitHub in Stage 3)", async () => {
+test("the side group strip lists Session, Code, Terminal, Browser and Folios (no GitHub in Stage 3)", async () => {
   await mount();
   expect(Array.from(document.querySelectorAll(".side-group-rail [aria-label]")).map((b) => b.getAttribute("aria-label"))).toEqual([
     "Session",
     "Code",
     "Terminal",
     "Browser",
+    "Folios",
   ]);
   await setGroup("terminal");
   expect(document.querySelectorAll(".activity-panel")).toHaveLength(0);

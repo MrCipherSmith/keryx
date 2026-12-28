@@ -84,7 +84,7 @@ export const DICTATION_PAUSE_MAX = 5000;
 const VOICE_ID = /^[a-z][a-z0-9_.-]*-[a-z0-9_.-]+$/i;
 
 /** A top-level side panel group on the vertical strip (GitHub lands in Stage 4). */
-export type SideGroup = "session" | "code" | "terminal" | "browser" | "github";
+export type SideGroup = "session" | "code" | "terminal" | "browser" | "folios" | "github";
 export type SideSub = {
   session: "overview" | "agents" | "tasks" | "schedules";
   code: "changes" | "files";
@@ -92,7 +92,7 @@ export type SideSub = {
 };
 export type SideSubOf<G extends SideGroup> = G extends keyof SideSub ? SideSub[G] : never;
 
-export const SIDE_GROUPS: readonly SideGroup[] = ["session", "code", "terminal", "browser", "github"];
+export const SIDE_GROUPS: readonly SideGroup[] = ["session", "code", "terminal", "browser", "folios", "github"];
 const SIDE_GROUP_SET: ReadonlySet<string> = new Set(SIDE_GROUPS);
 const SESSION_SUBS: ReadonlySet<string> = new Set(["overview", "agents", "tasks", "schedules"]);
 const CODE_SUBS: ReadonlySet<string> = new Set(["changes", "files"]);

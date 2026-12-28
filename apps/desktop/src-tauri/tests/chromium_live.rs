@@ -275,3 +275,41 @@ fn drive_a_local_page_with_real_input() {
     page.close();
     drop(browser_proc);
 }
+
+/// A folio prints on the paper it asks for, with its scripts run, in light colours and offline.
+#[test]
+#[ignore = "needs Chrome"]
+fn a_folio_prints_to_pdf_without_touching_the_network() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let reached = Arc::new(AtomicBool::new(false));
+    let seen = reached.clone();
+    std::thread::spawn(move || {
+        for _ in listener.incoming() {
+            seen.store(true, Ordering::SeqCst);
+        }
+    });
+    let html = format!(
+        r#"<!doctype html><html><head><title>Print</title><link rel="stylesheet" href="http://127.0.0.1:{port}/a.css">
+<style>@page {{ size: A5; margin: 10mm }} section {{ break-after: page }} body {{ background: #fff }} @media (prefers-color-scheme: dark) {{ section {{ height: 5000px }} }}</style></head>
+<body><img src="http://127.0.0.1:{port}/a.png"><section>One</section><script>
+fetch("http://127.0.0.1:{port}/x").catch(() => {{}});
+location = "http://127.0.0.1:{port}/leave";
+document.body.insertAdjacentHTML("beforeend", "<section>Two</section><p>Три</p>");
+</script></body></html>"#
+    );
+    let pdf = keryx_desktop_lib::folio::print_pdf(&chrome(), html).unwrap();
+    assert!(pdf.starts_with(b"%PDF-"));
+    if let Some(out) = std::env::var_os("FOLIO_PDF_OUT") {
+        std::fs::write(out, &pdf).unwrap();
+    }
+    let text = String::from_utf8_lossy(&pdf);
+    // Three pages: the script ran, and the dark rule did not. A5 is 420 by 595 points.
+    assert!(text.contains("/Count 3"), "pages");
+    let media = text.split("/MediaBox [").nth(1).unwrap().split(']').next().unwrap().to_string();
+    let size: Vec<f64> = media.split_whitespace().map(|n| n.parse().unwrap()).collect();
+    assert!((size[2] - 419.5).abs() < 2.0 && (size[3] - 595.3).abs() < 2.0, "{media}");
+    assert!(!reached.load(Ordering::SeqCst), "the page reached the network");
+}

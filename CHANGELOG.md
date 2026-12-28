@@ -7,6 +7,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Added
 
+- Keryx Desktop: folios. The agent can make a self-contained HTML page (a report, a plan, a diagram) in `.keryx/folios/` and show it in the new **Folios** group of the side panel. The page runs isolated and offline, can fill the window, and saves as an HTML file or, with Google Chrome installed, as a PDF. Guide: `docs/docs/guides/desktop-folios.md`.
 - **`folio` skill: a beautiful HTML page to read, share or export to PDF.** Ask the agent for a folio (фолио) and it makes one self-contained file: a report, a comparison, an explainer. The skill settles the reader, the answer, the layout model, the typefaces and the colour before any code, and names the default AI looks to refuse. Two scripts ship with it: one puts the typefaces into the file, one opens the page offline and checks width, contrast, overlapping text, both themes and the PDF. See [Make a folio](docs/docs/guides/build-and-review-ui.md#make-a-folio).
 
 ## [1.0.3] - 2026-12-28

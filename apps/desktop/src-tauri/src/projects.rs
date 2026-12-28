@@ -1011,6 +1011,7 @@ fn release(app: &AppHandle, label: &str, close_tabs: bool) {
         app.state::<browser::Browsers>().forget_window(label);
     }
     app.state::<panel_mcp::PanelMcp>().forget_window(label);
+    crate::folio::forget_view(label);
     close_reviews_of(app, label);
 }
 

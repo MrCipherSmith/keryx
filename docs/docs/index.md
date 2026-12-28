@@ -67,6 +67,7 @@ the one that describes shipped behaviour.
 - [Get a GitHub and board digest on a schedule](guides/scheduled-digest.md)
 - [Work on a GitHub issue in Desktop](guides/desktop-issues.md)
 - [Explore project knowledge in Desktop](guides/desktop-metaproject.md)
+- [Make and share a page with folios](guides/desktop-folios.md)
 - [Take work in from GitHub as cards in Telegram](guides/work-intake.md)
 - [`/goal` — deterministic starts, optional autonomous continuation](guides/goal.md)
 - [Slate for external agents](guides/slate.md)
