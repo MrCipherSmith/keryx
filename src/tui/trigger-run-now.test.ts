@@ -269,7 +269,9 @@ test(
     const root = await project();
     await writeTriggers(root, [{ name: "rebuild-on-merge", on: { kind: "event", event: "post-merge" }, action: { kind: "rebuild" } }]);
     // Shell A starts a run that holds the maintenance lock (the CLI's own test seam stretches the hold).
-    const shellA = createTriggerRunNow({ root, invocation: INVOCATION, env: { ...process.env, KERYX_TRIGGER_RUN_HOLD_MS: "4000" } });
+    // Shell B has to start and reach the lock while A holds it; an Intel Mac CI runner needed more than 4 s for that.
+    const holdMs = process.platform === "darwin" ? "15000" : "4000";
+    const shellA = createTriggerRunNow({ root, invocation: INVOCATION, env: { ...process.env, KERYX_TRIGGER_RUN_HOLD_MS: holdMs } });
     const first = shellA.run("rebuild-on-merge")!;
     // Shell A quits: its run keeps going.
     expect(shellA.dispose().map((r) => r.name)).toEqual(["rebuild-on-merge"]);
