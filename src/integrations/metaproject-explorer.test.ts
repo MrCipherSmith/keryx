@@ -384,11 +384,11 @@ describe("metaproject explorer graph freshness", () => {
     expect(built.graph).toBe("ready");
     expect(built.graphReason).toBeUndefined();
 
-    await writeFile(path.join(root, "notes.txt"), "An untracked note.\n");
+    await writeFile(path.join(root, "src/new.ts"), "export const n = 1;\n");
     const stale = await metaprojectExplorer(root, request);
     if (!("graph" in stale)) throw new Error("Expected v2 catalog");
     expect(stale.graph).toBe("stale");
-    expect(stale.graphReason).toContain("notes.txt");
+    expect(stale.graphReason).toContain("src/new.ts");
     expect(stale.snapshotId).toBe(built.snapshotId);
 
     // A read pinned to the earlier snapshot, as a paged search is, still answers.
