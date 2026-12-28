@@ -605,13 +605,13 @@ function forgeRefusal(head: string, args: readonly string[]): string | undefined
   const rest = args.slice(2);
   const parsed = strictOperandsOf(rest, head === "gh" ? GH_OPTIONS : GLAB_OPTIONS);
   if (!parsed.ok) return `${head} ${area} ${verb} ${parsed.option}`;
-  // A repository may be written with a host in front, and an operand may be an address on any host.
+  // A repository may be written with a host in front. (An address with `//` was refused before: `leavesProject`.)
   const repos = [
     ...rest.filter((_arg, i) => rest[i - 1] === "-R" || rest[i - 1] === "--repo"),
     ...rest.filter((arg) => arg.startsWith("--repo=")).map((arg) => arg.slice("--repo=".length)),
     ...(area === "repo" ? parsed.operands : []),
   ];
-  const elsewhere = repos.find((repo) => !/^[\w.-]+(\/[\w.-]+)?$/.test(repo)) ?? parsed.operands.find((operand) => operand.includes("://") && !(head === "gh" && operand.startsWith("https://github.com/")));
+  const elsewhere = repos.find((repo) => !/^[\w.-]+(\/[\w.-]+)?$/.test(repo));
   return elsewhere === undefined ? undefined : `${head} ${area} ${verb} ${elsewhere}`;
 }
 

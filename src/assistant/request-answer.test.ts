@@ -168,7 +168,7 @@ describe("assistantMayAnswer: the dangerous requests stay the operator's", () =>
     const may = (command: string): boolean => assistantMayAnswer(row({ args: command }), undefined, dir).ok;
     for (const command of [
       "gh pr list", "gh pr list --author @me --json number,title", "gh pr view 5 --comments", "gh run list", "gh api repos/a/b/pulls", "gh search prs keryx", "gh run view 7 --log",
-      "gh pr list -R a/b -L 5 --state open", `gh api repos/a/b/pulls --paginate --jq '.[].title'`, "gh pr view https://github.com/a/b/pull/5", "glab mr list --author me",
+      "gh pr list -R a/b -L 5 --state open", `gh api repos/a/b/pulls --paginate --jq '.[].title'`, "glab mr list --author me",
       "go test -run TestX -race ./...", "make -j4 test", "pytest -qx -k name", "mvn -q test", "gradle test --tests Foo", "dotnet test --no-build", "swift test --filter X", "ruff check src", "mypy --strict src", "date -u +%F",
       "go test ./...", "make build", "pytest -q tests", "go test -count=1 ./...", "docker ps", "date", "gh pr list | head -5", "gh pr list && git status",
     ]) {
