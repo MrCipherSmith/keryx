@@ -7,6 +7,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Added
 
+- **Keryx Desktop: the Assistant screen lists the sessions the assistant created in your projects.** Sessions that need you come first, then the working ones, then the recent ones. Each row has a status icon with its words, the project's label and the time of the last activity, and a click opens the session in its own project, also when that project is closed. Sessions the assistant created before the update are found once, where their history shows it. `keryx assistant status --json` has the same list as `createdSessions`.
 - Keryx Desktop: a link to a project file in a session's messages opens the file in the side panel's Files tab. A line in the link (`file.ts:42`, `file.ts#L42`) is marked and scrolled to. Only files inside the session's project open; links in pull request and issue text are unchanged.
 - In `keryx shell`, a running external agent (`claude-cli`, `codex-cli`) opens in the Work card with its own transcript, details and launch command, and a **Stop** button. When it goes quiet for two minutes, nears its cost or time limit, seems to ask a question, or works outside its worktree, that is shown there, in the Desktop chat log and by `keryx agents external run` as a warning.
 

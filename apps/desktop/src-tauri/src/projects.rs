@@ -27,6 +27,8 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind, Me
 pub const MAX_BACKGROUND: usize = 6;
 
 pub const STATE_EVENT: &str = "projects://state";
+/// The sessions with live work, or their "Not viewed" marks, may have changed: views re-read `project_live_sessions`.
+const LIVE_SESSIONS_EVENT: &str = "projects://live-sessions";
 
 /// The first host window, declared in tauri.conf.json (`create: false`) and built at setup.
 pub const MAIN_WINDOW: &str = "main";
@@ -48,6 +50,8 @@ struct Entry {
     sessions: Vec<ActiveSession>,
     closing: bool,
     open_settings: bool,
+    /// A session another view asked this one to show, kept until the page takes it: a view just opened has no listener yet.
+    open_session: Option<String>,
     /// Order in which views were last brought to the front (higher is more recent).
     shown: u64,
     /// The host window's title while this view is in front.
@@ -256,7 +260,7 @@ pub struct ProjectState {
     pub visible: bool,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, Ord, PartialEq, PartialOrd)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum SessionStatus { QuestionAndPermission, Question, Permission, Waiting, Working, Background }
 
@@ -276,6 +280,16 @@ impl SessionStatus {
 pub struct ActiveSession {
     id: String,
     title: String,
+    status: SessionStatus,
+}
+
+/// One session with live work, as every view may see it.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveSession {
+    /// Native project identity (`ssh:<host>:<path>` for an SSH project).
+    project: String,
+    session_id: String,
     status: SessionStatus,
 }
 
@@ -353,7 +367,7 @@ impl Inner {
             label.to_string(),
             Entry { window: window.to_string(), cwd, activity: "idle".into(), work: ExitWork::default(), sessions: Vec::new(),
                 registration: None, work_revision: 0, menu_revision: 0,
-                closing: false, open_settings: false, shown: 0, title: DEFAULT_TITLE.into(), showing: None },
+                closing: false, open_settings: false, open_session: None, shown: 0, title: DEFAULT_TITLE.into(), showing: None },
         );
     }
 
@@ -587,6 +601,27 @@ impl Inner {
         rows
     }
 
+    /// The sessions with live work in every view, most urgent first.
+    fn live_sessions(&self) -> Vec<LiveSession> {
+        let mut rows: Vec<LiveSession> = self.by_label.values()
+            .filter_map(|entry| Some((self.selectable_project(entry)?, entry)))
+            .flat_map(|(project, entry)| entry.sessions.iter()
+                .map(move |s| LiveSession { project: project.to_owned(), session_id: s.id.clone(), status: s.status }))
+            .collect();
+        rows.sort_by(|a, b| (a.status, &a.project, &a.session_id).cmp(&(b.status, &b.project, &b.session_id)));
+        rows
+    }
+
+    /// View `label` is to show session `session_id` once its page is ready.
+    fn ask_session(&mut self, label: &str, session_id: &str) {
+        if let Some(entry) = self.by_label.get_mut(label) { entry.open_session = Some(session_id.to_owned()); }
+    }
+
+    /// The session view `label` was asked to show, once.
+    fn take_session(&mut self, label: &str) -> Option<String> {
+        self.by_label.get_mut(label)?.open_session.take()
+    }
+
     // ---- "Not viewed" (change review R8) ----
 
     /// Some window shows session `session_id` of `project`: a view of the project in front of its
@@ -775,6 +810,7 @@ impl ProjectWindows {
     }
 
     fn sessions_changed(&self, app: &AppHandle) {
+        let _ = app.emit(LIVE_SESSIONS_EVENT, ());
         if let Some(observer) = self.on_sessions_changed { observer(app); }
     }
 
@@ -1463,6 +1499,52 @@ fn request_settings(app: &AppHandle, label: &str) {
     let _ = app.emit_to(EventTarget::webview(label), "projects://open-settings", ());
 }
 
+/// Every session with live work, across all windows. A view re-reads it on each `LIVE_SESSIONS_EVENT`.
+#[tauri::command]
+pub fn project_live_sessions(state: State<'_, ProjectWindows>) -> Vec<LiveSession> {
+    state.inner.lock().unwrap().live_sessions()
+}
+
+/// Longest session id a view may pass on.
+const MAX_SESSION_ID: usize = 200;
+
+/// Show session `session_id` of local project `project` in its own project view, opened when it is closed. Returns true
+/// when the calling view shows that project: it then opens the session itself. The target view takes the session with
+/// `project_take_session`, on `TAKE_SESSION_EVENT` or when its page is ready.
+#[tauri::command]
+pub async fn project_open_session(app: AppHandle, webview: Webview, project: String, session_id: String) -> Result<bool, String> {
+    if session_id.is_empty() || session_id.len() > MAX_SESSION_ID || session_id.chars().any(char::is_control) {
+        return Err("That is not a session id.".into());
+    }
+    if !std::path::Path::new(&project).is_absolute() {
+        return Err("That is not a project folder.".into());
+    }
+    let identity = open_identity(&app, &project);
+    let target = identity.clone();
+    let opened = project_transition(app.clone(), move |app| {
+        let state = app.state::<ProjectWindows>();
+        let own = state.inner.lock().unwrap().own_view(webview.label(), &target);
+        if own != OwnView::Elsewhere { return Ok(None) }
+        let (changed, label) = switch_project_view(app, &webview, &target, false)?;
+        state.inner.lock().unwrap().ask_session(&label, &session_id);
+        let _ = app.emit_to(EventTarget::webview(&label), TAKE_SESSION_EVENT, ());
+        Ok(Some(changed))
+    }).await?;
+    if opened == Some(true) {
+        restore_to_catalog(app, identity).await?;
+    }
+    Ok(opened.is_none())
+}
+
+/// A session waits for this view in `project_take_session`.
+const TAKE_SESSION_EVENT: &str = "projects://take-session";
+
+/// The session another view asked this one to show, if any; given once.
+#[tauri::command]
+pub fn project_take_session(webview: Webview, state: State<'_, ProjectWindows>) -> Option<String> {
+    state.inner.lock().unwrap().take_session(webview.label())
+}
+
 #[tauri::command]
 pub fn project_take_settings(webview: Webview, state: State<'_, ProjectWindows>) -> bool {
     state.inner.lock().unwrap().by_label.get_mut(webview.label())
@@ -1573,6 +1655,7 @@ mod tests {
                     sessions: Vec::new(),
                     closing: false,
                     open_settings: false,
+                    open_session: None,
                     shown: *shown,
                     title: DEFAULT_TITLE.into(),
                     showing: None,
@@ -1584,6 +1667,35 @@ mod tests {
         }
         i.seq = 100;
         i
+    }
+
+    #[test]
+    fn live_sessions_of_every_view_are_listed_most_urgent_first() {
+        let mut i = inner(&[("a", "main", "/work/shop", "busy", 1), ("b", "main", "/work/api", "action", 2), ("w", "main", "", "idle", 3)], &[("main", "a")]);
+        let row = |id: &str, status| ActiveSession { id: id.into(), title: "t".into(), status };
+        i.by_label.get_mut("a").unwrap().sessions = vec![row("s1", SessionStatus::Working)];
+        i.by_label.get_mut("b").unwrap().sessions = vec![row("s2", SessionStatus::Background), row("s3", SessionStatus::Permission)];
+        let ids = |i: &Inner| i.live_sessions().into_iter().map(|s| s.session_id).collect::<Vec<_>>();
+        assert_eq!(ids(&i), ["s3", "s1", "s2"]);
+        assert_eq!(
+            serde_json::to_value(&i.live_sessions()[0]).unwrap(),
+            serde_json::json!({ "project": "/work/api", "sessionId": "s3", "status": "permission" })
+        );
+        i.by_label.get_mut("b").unwrap().closing = true;
+        assert_eq!(ids(&i), ["s1"]);
+    }
+
+    #[test]
+    fn a_session_asked_of_a_view_is_kept_for_its_page_and_given_once() {
+        let mut i = inner(&[("a", "main", "/work/shop", "idle", 1)], &[("main", "a")]);
+        i.ask_session("a", "s1");
+        i.ask_session("a", "s2");
+        // The page of a view just opened registers its project first.
+        i.by_label.get_mut("a").unwrap().register(Some("/work/shop".into()), Some("r1".into()));
+        assert_eq!(i.take_session("a").as_deref(), Some("s2"));
+        assert_eq!(i.take_session("a"), None);
+        i.ask_session("gone", "s3");
+        assert_eq!(i.take_session("gone"), None);
     }
 
     fn strings(v: &[&str]) -> Vec<String> {

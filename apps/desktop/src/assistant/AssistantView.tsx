@@ -24,7 +24,7 @@ interface Props extends Omit<AssistantStatusProps, "visible"> {
  * again (the rail item, the palette) takes the chat back from another window; a view left open shows "Use here".
  * Mounted hidden (`useBackgroundAttach`), it attaches to the assistant service and shows nothing.
  */
-export function AssistantView({ load, pollMs, loadPending, onOpenSettings, chatHost = platformChatHost, chatOptions, visible = true, actions }: Props) {
+export function AssistantView({ load, pollMs, loadPending, onOpenSettings, onOpenSession, chatHost = platformChatHost, chatOptions, visible = true, actions }: Props) {
   const chat = useAssistantChat(chatHost, { ...chatOptions, visible });
   const shown = useRef(visible);
   // A request picked in the chat's `@` popup: the status panel opens its detail (`n` makes a repeat pick a change).
@@ -67,7 +67,7 @@ export function AssistantView({ load, pollMs, loadPending, onOpenSettings, chatH
       <div className="assistant-layout">
         <AssistantChat chat={chat} visible={visible} onOpenRequest={showRequest} {...(loadPending ? { loadPending } : {})} />
         <AssistantStatus load={load} pollMs={pollMs} {...(loadPending ? { loadPending } : {})} visible={visible} refreshSignal={chatSignal}
-          focusRequest={openRequest} onOpenSettings={onOpenSettings} />
+          focusRequest={openRequest} onOpenSettings={onOpenSettings} {...(onOpenSession ? { onOpenSession } : {})} />
       </div>
       {confirming && visible ? (
         <Dialog

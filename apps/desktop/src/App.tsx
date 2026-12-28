@@ -88,6 +88,7 @@ import { useProjectRunner, useSetupRunner } from "./project/useProjectRunner";
 import { providersLister, WikiEnrichDialog } from "./project/WikiEnrichDialog";
 import { supportsProviders, supportsRouting } from "./acp/providers";
 import { projectRegister, projectSwitch, requestBackgroundProjectClose, requestProjectClose, watchNativeOpenSession, watchNativeShowSessions, watchNativeProjectSettings } from "./platform/projects";
+import { openProjectSession, watchAskedSession } from "./platform/liveSessions";
 import { activeProjectSessions, projectActivity, useProjectRail } from "./shell/projectRail";
 
 const LazyMetaprojectView = lazy(() => import("./metaproject/MetaprojectView").then(module => ({ default: module.MetaprojectView })));
@@ -228,6 +229,12 @@ function PathPrompt({ title, onDone }: { title: string; onDone: (v: string | nul
   );
 }
 
+/** From the welcome screen no project is on screen: the session's project always opens in a view of its own. */
+async function openFromWelcome(projectPath: string, sessionId: string): Promise<void> {
+  await openProjectSession(projectPath, sessionId);
+  showRecentProject(projectPath);
+}
+
 const WELCOME_CHAT = { everyVisitFirst: true } as const;
 
 /** The welcome screen's assistant chat: there while it is shown, and hidden while this window is attached to the background chat. */
@@ -237,7 +244,7 @@ function WelcomeAssistant({ shown, onBack }: { shown: boolean; onBack: () => voi
   return (
     <div className="standalone assistant-no-run" hidden={!shown}>
       <div className="welcome-drag" data-tauri-drag-region />
-      <AssistantView visible={shown} chatOptions={WELCOME_CHAT} actions={<Button size="sm" onClick={onBack}>Back</Button>} />
+      <AssistantView visible={shown} chatOptions={WELCOME_CHAT} onOpenSession={openFromWelcome} actions={<Button size="sm" onClick={onBack}>Back</Button>} />
     </div>
   );
 }
@@ -577,11 +584,19 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     notice: (text: string) => acp.current.notify("info", text),
   }), [revealSession]);
   useNextToCheckShortcut(nextToCheckAct.open, nextToCheckAct.notice);
-  useEffect(() => watchNativeOpenSession(id => openNativeSession(id, {
+  const openAskedSession = useCallback((id: string) => openNativeSession(id, {
     reveal: revealSession,
     showHeld: held => acp.current.showHeldSession(held),
     load: (sessionId, options) => acp.current.loadSession(sessionId, options),
-  })), [revealSession]);
+  }), [revealSession]);
+  useEffect(() => watchNativeOpenSession(openAskedSession), [openAskedSession]);
+  // Before keryx is ready a load is refused, so a session asked for while this project opens waits in the host.
+  useEffect(() => state.phase === "ready" ? watchAskedSession(openAskedSession) : undefined, [state.phase, openAskedSession]);
+  /** A session the assistant created: opened here when it is this project's, else in the view of its own project. */
+  const openAssistantSession = useCallback(async (projectPath: string, sessionId: string) => {
+    if (projectPath === identity || (await openProjectSession(projectPath, sessionId))) openAskedSession(sessionId);
+    else showRecentProject(projectPath);
+  }, [identity, openAskedSession]);
   const flowCards = useRef(flows.cards);
   flowCards.current = flows.cards;
   /** One open per PR at a time: a second press while `session/new` is in flight gets the same open. */
@@ -1243,7 +1258,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       {/* Kept mounted after its first visit: the chat's turn, cards and transcript survive a switch to another view. Mounted
           hidden, before any visit, when this window attaches to the background chat. */}
       <RetainedView active={view === "assistant" || backgroundAttach} visible={view === "assistant"}>
-        <AssistantView visible={view === "assistant"} onOpenSettings={() => openSettings("assistant")} />
+        <AssistantView visible={view === "assistant"} onOpenSettings={() => openSettings("assistant")} onOpenSession={openAssistantSession} />
       </RetainedView>
       {view === "settings" ? (
         <div className="view">

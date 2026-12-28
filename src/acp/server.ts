@@ -84,6 +84,7 @@ import { AcpPermissionUnanswered, createAcpAgentIo, toolKindFor, tryParseJson, t
 import { createShellAuditTap, withSubagentToolObserver } from "./assistant-shell-audit";
 import { errandStops } from "../assistant/errand-book";
 import type { WorkCall } from "../assistant/errand-limit";
+import { carryOverCreatedSessions, rememberCreatedSession } from "../assistant/created-sessions";
 import { errandsEnabled, releaseLimitPauses } from "../assistant/errands";
 import { spendLedgerOn } from "../assistant/spend-ledger";
 import { type ChatErrands, createErrandLinks, type RestoredErrandSession } from "./assistant-errands";
@@ -1241,6 +1242,15 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       options.logError(`acp: an awaited reply was not ${what}: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
+  /** The list of sessions the assistant created (`assistant/created-sessions.ts`): one it cannot write never stops a send. */
+  const onCreatedSessions = (run: () => void): void => {
+    try {
+      run();
+    } catch (error) {
+      options.logError(`acp: the created sessions were not kept: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  if (profile === "assistant") onCreatedSessions(() => carryOverCreatedSessions(brokerDir, options.dataDir));
   let awaitedDamaged = false;
   /** Said once: the damage stays until a write replaces the file, and the file is read again and again until then. */
   const damagedAwaited = (): void => {
@@ -1960,6 +1970,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       if (errand !== undefined && turn !== undefined) countTurnFor(turn, errand);
       // The digest and the cards name the sessions the chat drives.
       const title = typeof answer?.["title"] === "string" ? answer["title"] : undefined;
+      onCreatedSessions(() => rememberCreatedSession(brokerDir, { sessionId: projectSessionId, project, text: request.text, sentAt, newSession }, options.dataDir));
       chatBridge?.drivenSession({ sessionId: projectSessionId, project, ...(title === undefined ? {} : { title }) });
       if (awaited) {
         const holder = sessionHolder(project, projectSessionId, options.dataDir);

@@ -30,6 +30,16 @@ export interface AssistantSessionView {
   source: string;
   pendingCount: number;
 }
+/** A session the assistant chat created in a project. */
+export interface CreatedSessionView {
+  sessionId: string;
+  name: string;
+  /** The project's folder, exact. */
+  projectPath: string;
+  state: "waiting" | "working" | "idle";
+  createdAt: string;
+  updatedAt: string;
+}
 export type AssistantTelegramView = "not-configured" | "configured" | { lastError?: { kind: string; host: string } };
 /** The assistant chat the background process hosts (the `service` switch). */
 export interface ChatServiceView {
@@ -49,6 +59,8 @@ export interface AssistantStatusView {
   sourcesCovered: string[];
   /** The live sessions, for display: `project` is redacted and clipped, so it is never a rights key. */
   sessions: AssistantSessionView[];
+  /** The sessions the assistant created, the last active first. Absent from a keryx that does not keep them. */
+  createdSessions?: CreatedSessionView[];
   /**
    * The projects keryx knows, raw: the exact keys a rights override matches (every registered project and every live
    * session's project). Null when keryx could not read its project registry; absent from a keryx older than review

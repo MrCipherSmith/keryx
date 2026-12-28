@@ -8,11 +8,13 @@
 // (`summary`, `detail`, a question's options) so Desktop can show and answer it, as the Telegram message shows it: a
 // row holding a credential-shaped string never got into the inbox (broker.ts), and the text is redacted again here. The free
 // text fields that do come from a session (name, project, tool, kind) are redacted and clipped. The one exception is
-// `projects`: the raw project paths the rights file is keyed by, which the operator's own Settings needs exact.
+// `projects`: the raw project paths the rights file is keyed by, which the operator's own Settings needs exact; a created
+// session's `projectPath` is raw for the same reason, Desktop opens the session by it.
 
 import { listProjects } from "../lib/project-registry";
 import { redactSensitiveLines } from "../security/service";
 import { listPending } from "./broker";
+import { type CreatedSessionState, listCreatedSessions } from "./created-sessions";
 import { requestDetailView, type RequestDetailView } from "./request-answer";
 import { loadAssistantConfig } from "./config";
 import { type LimitDeps, limitVerdict, limitWords } from "./limits";
@@ -58,6 +60,17 @@ export interface SessionView {
   pendingCount: number;
 }
 
+/** A session the assistant chat created in a project (created-sessions.ts). */
+export interface CreatedSessionView {
+  sessionId: string;
+  name: string;
+  /** The project's folder, raw like `projects`: Desktop opens the session by it. */
+  projectPath: string;
+  state: CreatedSessionState;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type TelegramView = "not-configured" | "configured" | { lastError?: { kind: string; host: string } };
 
 /** The assistant chat the background process hosts (ADR-0002, `KERYX_ASSISTANT_SERVICE=1`). */
@@ -89,6 +102,8 @@ export interface AssistantStatusView {
   chatId: number | null;
   sourcesCovered: string[];
   sessions: SessionView[];
+  /** The sessions the assistant chat created, live or not, the last active first; at most 30. */
+  createdSessions: CreatedSessionView[];
   /**
    * The projects keryx knows, as the exact keys a rights override matches (src/assistant/rights.ts): every registered
    * project and every live session's project, raw and sorted. Not redacted or clipped, unlike `sessions[].project`: an
@@ -164,7 +179,7 @@ function knownProjects(dir: string | undefined, sessionProjects: readonly string
 }
 
 /** Read-only snapshot for the Shell and the Desktop: running, Telegram, sources, sessions, pending. */
-export async function buildStatusView(dir?: string, options: Omit<AssistantStatusOptions, "dir"> & { readonly limits?: Omit<LimitDeps, "dir"> } = {}): Promise<AssistantStatusView> {
+export async function buildStatusView(dir?: string, options: Omit<AssistantStatusOptions, "dir"> & { readonly limits?: Omit<LimitDeps, "dir">; readonly dataDir?: string } = {}): Promise<AssistantStatusView> {
   const status = await assistantStatus({ ...options, ...(dir === undefined ? {} : { dir }) });
   const dailyLimit = limitWords(limitVerdict({ ...options.limits, dir }));
   return {
@@ -182,6 +197,7 @@ export async function buildStatusView(dir?: string, options: Omit<AssistantStatu
       source: row.source,
       pendingCount: row.pendingCount,
     })),
+    createdSessions: listCreatedSessions(dir, options.dataDir).map(({ sessionId, name, project, state, createdAt, updatedAt }) => ({ sessionId, name: clean(name), projectPath: project, state, createdAt, updatedAt })),
     projects: knownProjects(dir, status.sessions.map((row) => row.project)),
     pending: status.pending.map(pendingViewOf),
     ...(dailyLimit === undefined ? {} : { dailyLimit }),
@@ -227,6 +243,10 @@ export function renderStatusText(view: AssistantStatusView): string {
   lines.push(`Sessions: ${view.sessions.length}`);
   for (const session of view.sessions) {
     lines.push(`  ${session.name} (${session.sessionId}) ${session.project} [${session.source}] pending ${session.pendingCount}`);
+  }
+  if (view.createdSessions.length > 0) {
+    lines.push(`Created by the assistant: ${view.createdSessions.length}`);
+    for (const session of view.createdSessions) lines.push(`  ${session.name} (${session.sessionId}) ${clean(session.projectPath)} ${session.state}`);
   }
   lines.push(`Pending requests: ${view.pending.length}`);
   for (const row of view.pending) lines.push(`  ${pendingLine(row)}`);

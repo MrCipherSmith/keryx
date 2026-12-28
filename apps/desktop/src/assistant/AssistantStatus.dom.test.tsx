@@ -263,6 +263,13 @@ test("r1 F-040: the 320px column keeps a row's badge beside its text", () => {
   expect(text).toMatch(/flex:\s*1 1 0/);
 });
 
+test("a banner's text wraps inside a long path, so an error cannot widen the 320px column", () => {
+  const css = readFileSync(new URL("../styles/components.css", import.meta.url), "utf8");
+  const text = /\.inline-banner > span\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  expect(text).toMatch(/min-width:\s*0/);
+  expect(text).toMatch(/overflow-wrap:\s*anywhere/);
+});
+
 // ---- pending requests: cards, dialog, answers, fast poll ---------------------------------------------------------
 
 const raised = new Date(Date.now() - 120_000).toISOString();
@@ -535,4 +542,85 @@ test("a chat signal ends the idle pending poll", async () => {
   await mount(async () => withPending([]), LONG, true, { ...extra, refreshSignal: 2 });
   await tick(FAST);
   expect(reads).toBe(5);
+});
+
+// ---- the sessions the assistant created ----
+
+const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
+const createdRow = (sessionId: string, name: string, projectPath: string, state: "waiting" | "working" | "idle" = "idle") =>
+  ({ sessionId, name, projectPath, state, createdAt: minutesAgo(60), updatedAt: minutesAgo(5) });
+const withCreated = (createdSessions: AssistantStatusView["createdSessions"]): AssistantStatusView => ({ ...status, createdSessions });
+/** A host whose windows report `live` and `notViewed`; `change` is its event. */
+function signalHost(live: { sessionId: string; status: string }[] = [], notViewed: string[] = []) {
+  const handlers = new Set<() => void>();
+  const state = { live, notViewed };
+  return {
+    state,
+    change: () => React.act(async () => { for (const handler of handlers) handler(); await Promise.resolve(); await Promise.resolve(); }),
+    channel: {
+      live: async () => state.live as never,
+      notViewed: async () => state.notViewed.map((sessionId) => ({ sessionId })),
+      listen: async (handler: () => void) => { handlers.add(handler); return () => void handlers.delete(handler); },
+    },
+  };
+}
+const createdRows = (group: string) => Array.from(host.querySelectorAll(`ul[aria-label="Assistant sessions: ${group}"] li`));
+
+test("the created sessions come in groups, each row with its state in words and its project; other live sessions stay apart", async () => {
+  const signals = signalHost([{ sessionId: "c4", status: "background" }], ["c3"]);
+  await mount(async () => ({ ...withCreated([
+    createdRow("c1", "Fix login", "/dev/alpha", "waiting"), createdRow("c2", "Write docs", "/dev/beta", "working"),
+    createdRow("c3", "Add tests", "/dev/alpha"), createdRow("c4", "Watch CI", "/dev/beta"), createdRow("s1", "Old work", "/dev/alpha"),
+  ]), pending: [{ ...permission, sessionId: "c1" }] }), LONG, true, {
+    onOpenSession: async () => {}, signalChannel: signals.channel,
+  });
+  await waitFor(() => createdRows("Needs you").length === 1 && createdRows("Working").length === 2);
+  expect(createdRows("Needs you")[0]?.textContent).toContain("Fix loginalphaAsks for permission");
+  expect(createdRows("Working").map((li) => li.getAttribute("data-status"))).toEqual(["working", "background"]);
+  expect(createdRows("Recent").map((li) => li.querySelector(".created-session-state")?.textContent)).toEqual(["Finished, not viewed", "Idle"]);
+  const others = Array.from(host.querySelectorAll('ul[aria-label="Live sessions"] li'));
+  expect(others.map((li) => li.textContent).join()).toContain("Docs pass");
+  expect(others).toHaveLength(1);
+});
+
+test("a change in a window shows at once, and a request already answered no longer waits", async () => {
+  const signals = signalHost();
+  await mount(async () => withCreated([createdRow("c1", "Fix login", "/dev/alpha", "waiting")]), LONG, true, { onOpenSession: async () => {}, signalChannel: signals.channel });
+  expect(createdRows("Working")).toHaveLength(1);
+  signals.state.live = [{ sessionId: "c1", status: "question" }];
+  await signals.change();
+  await waitFor(() => createdRows("Needs you").length === 1);
+  expect(createdRows("Needs you")[0]?.textContent).toContain("Asks a question");
+});
+
+test("a click opens the session in its project; a refusal is said and the rows work again", async () => {
+  const opened: string[][] = [];
+  let refuse = true;
+  await mount(async () => withCreated([createdRow("c1", "Fix login", "/dev/alpha"), createdRow("c2", "Write docs", "/dev/beta")]), LONG, true, {
+    signalChannel: signalHost().channel,
+    onOpenSession: async (project, id) => { opened.push([project, id]); if (refuse) throw new Error("the folder is gone"); },
+  });
+  const row = () => createdRows("Recent")[1]!.querySelector("button")!;
+  await React.act(async () => { row().click(); });
+  expect(opened).toEqual([["/dev/beta", "c2"]]);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("Could not open the session in beta: the folder is gone");
+  expect(row().disabled).toBe(false);
+  refuse = false;
+  await React.act(async () => { row().click(); });
+  expect(host.textContent).not.toContain("Could not open");
+});
+
+test("a long Recent list is cut until asked for; none says how to begin; an older keryx keeps the one list", async () => {
+  const extra = { onOpenSession: async () => {}, signalChannel: signalHost().channel };
+  await mount(async () => withCreated(Array.from({ length: 9 }, (_, n) => createdRow(`c${n}`, `Task ${n}`, "/dev/alpha"))), LONG, true, extra);
+  expect(createdRows("Recent")).toHaveLength(6);
+  await React.act(async () => { button("Show all 9")!.click(); });
+  expect(createdRows("Recent")).toHaveLength(9);
+  await React.act(async () => root.render(null));
+  await mount(async () => withCreated([]), LONG, true, extra);
+  expect(host.textContent).toContain("Ask the assistant to start work in a project");
+  await React.act(async () => root.render(null));
+  await mount(async () => status, LONG, true, extra);
+  expect(host.textContent).not.toContain("Assistant sessions");
+  expect(host.querySelectorAll('ul[aria-label="Live sessions"] li')).toHaveLength(2);
 });
