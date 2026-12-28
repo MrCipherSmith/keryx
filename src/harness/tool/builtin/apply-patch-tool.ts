@@ -74,7 +74,11 @@ async function spawnGitApply(args: string[], patch: string, cwd: string): Promis
  * partway through (git itself refuses the whole patch on any hunk mismatch).
  */
 export function makeGitApplyRunner(): GitApplyRunner {
-  return async (patch, cwd) => {
+  return async (input, cwd) => {
+    // git calls a patch whose last line has no line end "corrupt", and models
+    // often leave it out. Ending that line changes nothing about the edit: a
+    // file without a final newline is marked by its own `\ No newline` line.
+    const patch = input.endsWith("\n") ? input : `${input}\n`;
     const check = await spawnGitApply(["apply", "--check", "-p1"], patch, cwd);
     if (!check.ok) {
       return check;
@@ -112,7 +116,8 @@ export function applyPatchTool(root: string, run: GitApplyRunner = makeGitApplyR
         "Input: { patch: string }. Supports creating (`--- /dev/null`), deleting (`+++ /dev/null`), and " +
         "modifying files — concatenate several file sections to edit multiple files in ONE call. Prefer " +
         "ONE apply_patch call with every hunk for this turn's edits over several small calls: each call is " +
-        "one budget slot regardless of how many files/hunks it contains. A patch that does not apply cleanly " +
+        "one budget slot regardless of how many files/hunks it contains. Give every hunk 3 unchanged lines of " +
+        "context where the file has them; the `*** Begin Patch` format is not supported. A patch that does not apply cleanly " +
         "(wrong context, file changed since you read it) is rejected wholesale — nothing is written, not even " +
         "for the files that would have applied; re-read the file and resend a corrected patch. Requires the " +
         "user's explicit approval before it writes anything.",
