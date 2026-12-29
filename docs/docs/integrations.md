@@ -6,8 +6,8 @@ checks, and orientation context apply no matter which harness a person is
 actually driving. This page describes the unified **registry** those installs
 come from, the `keryx integrations` command family, install-state and
 `doctor` drift detection, the generated **capability matrix**, and the
-per-harness notes — including the honest experimental caveats for the
-harnesses added in flow 323 (Gemini CLI, Kiro, GitHub Copilot agent, Zed).
+per-harness notes — including the caveats for the experimental
+harnesses (Gemini CLI, Kiro, GitHub Copilot agent, Zed).
 
 This is a distinct namespace from `keryx harness run|exec|extension|wave`
 (Keryx's own agent runtime — see [harness.md](./harness.md)); `keryx
@@ -123,7 +123,7 @@ Each harness entry in the matrix reports a `state`, one of:
 - **`native`** — a `host-hook` adapter at `confidence: "verified"`; the
   surface actively installs and validates.
 - **`adapter`** — works through a thin bridge, or is an `experimental`
-  host-hook adapter (every W5-b harness below ships at this state).
+  host-hook adapter (Gemini CLI, Kiro and GitHub Copilot agent below are in this state).
 - **`instruction-only`** — no runtime enforcement; a file is written and
   read, but nothing decides anything (e.g. `GEMINI.md`, Kiro steering,
   `.github/copilot-instructions.md`).
@@ -155,10 +155,9 @@ file that lacked a final newline may gain one, and a pre-existing empty (or
 whitespace-only) file that install wrote the block into is removed on
 uninstall along with it, the same as a file install created outright.
 
-## Per-harness notes (new in flow 323 / W5-b)
+## Per-harness notes
 
-These four harnesses had zero entries in any registry before this flow. Every
-new adapter below ships at `confidence: "experimental"` with non-empty
+Every adapter below is at `confidence: "experimental"` with non-empty
 `risk_notes` and `source_docs` — **except** Zed's `block` surface, which is
 `verified` because it is backed by code (`src/acp/permission.ts`) and a
 pinning test, not a documentation fetch. Treat every `experimental` row as
@@ -227,13 +226,12 @@ unverified against a live install.
 
 ### keryx-shell (placeholder)
 
-Registered with every surface flag present but `unsupported` — this is W6's
-future `keryx shell` hook runtime. No surface here is installed by `keryx
-integrations` yet; every cell is a target for that later workstream.
+Registered with every surface flag present but `unsupported`: `keryx
+integrations` installs nothing for `keryx shell` itself.
 
 ## rules-export surface
 
-`rules-export` (flow 313, W4 portability) renders the canonical
+`rules-export` renders the canonical
 `.metaproject/rules/**` library — an index of path + one-line description per
 rule, never a rule's body — into a harness's own instruction file, as a
 second managed block distinct from the `keryx:instructions` pointer block
@@ -267,8 +265,7 @@ front matter), `cursor` (`.cursor/rules/keryx-rules.mdc`, created with
 
 For `claude` and `codex` the file follows `agentEntrypoints.root` in
 `.metaproject/metaproject.json`, the way the `keryx:index` block does
-([Where the block goes](workspace-and-lifecycle.md#where-the-block-goes-local-and-shared-scope)),
-since 0.3.47:
+([Where the block goes](workspace-and-lifecycle.md#where-the-block-goes-local-and-shared-scope)):
 
 | Runtime | Scope `local` (the default) | Scope `shared` |
 |---|---|---|
@@ -302,7 +299,7 @@ since 0.3.47:
   the same. `uninstall --dry-run` names a block the real run would also take
   out of the other file.
 - A manifest that does not state the runtime in entry form (not yet migrated
-  by `keryx update`) still gets the team file, as before 0.3.47. So does an
+  by `keryx update`) still gets the team file. So does an
   entry the manifest states with any file other than the runtime's own
   (`CLAUDE.md`, `AGENTS.md`, `CLAUDE.local.md`, `AGENTS.override.md`): the
   block never goes anywhere else.
@@ -419,7 +416,3 @@ entirely unrelated to this page — see [harness.md](./harness.md).
 - [modules.md](./modules.md) — per-module mechanics reference.
 - [architecture.md](./architecture.md) — where host-harness integrations sit
   in the layered system.
-- `docs/requirements/keryx-agent-platform-expansion/workstreams/W5-multi-harness.md`
-  — the design document this registry implements, including the target
-  matrix, open questions (notably **OQ-3**, the unverified `securityHooks`
-  key on Cursor/Windsurf), and what remains for later workstreams.

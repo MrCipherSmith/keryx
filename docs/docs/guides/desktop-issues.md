@@ -1,8 +1,10 @@
 # Work on a GitHub issue in Keryx Desktop
 
-Open **Issues** and select the GitHub account that has access to the ticket. The account menu uses the accounts connected through GitHub CLI. To connect another account, sign in with `gh auth login` and reopen the account settings. The board initially shows open issues of the project's GitHub repository (source **Project repository**). Choose **Assigned to me**, **Created by me**, **Mentioned** or **Subscribed** to see a personal queue across repositories, or **GitHub Project** to open a Project. Desktop remembers the chosen source for this project and account.
+Open the board with **Open Issues board** in the **GitHub** group of the side panel, or **Open issues** in the command palette (⌘K), and select the GitHub account that has access to the ticket. The account menu uses the accounts connected through GitHub CLI. To connect another account, sign in with `gh auth login` and reopen the account settings. The board initially shows open issues of the project's GitHub repository (source **Project repository**). Choose **Assigned to me**, **Created by me**, **Mentioned** or **Subscribed** to see a personal queue across repositories, or **GitHub Project** to open a Project. Desktop remembers the chosen source for this project and account.
 
 The board has an **Open** column, plus **Closed** when the state filter includes closed issues. Columns follow the GitHub state only. A GitHub Project uses its own columns, described below.
+
+![Issues board with an issue opened: its description and comments, and Create Flow and Open in session on each card](../images/desktop/flows-issue.png)
 
 ## Find and read an issue
 

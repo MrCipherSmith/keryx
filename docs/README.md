@@ -5,19 +5,14 @@ intent, implementation plans, and release evidence do not get mixed together.
 
 ## Current behavior
 
-- [Developer documentation](docs/README.md) — entry point for setup,
-  architecture, modules, CLI behavior, and workspace lifecycle.
-- [Complete setup and agent workflows](docs/complete-setup-and-agent-workflows.md)
-  — global installation, project configuration, command reference, scripts, and
-  copy-ready agent prompts.
-- [Agent installation playbook](docs/agent-installation-playbook.md) — autonomous
-  Gherkin scenarios for complete setup, validation, repair, and handoff.
-- [Explore project knowledge in Keryx Desktop](docs/guides/desktop-metaproject.md)
-  — graph setup, wiki search, relationship navigation, and troubleshooting.
-- [Documentation index](docs/index.md) — compact navigation for the generated
-  current-behavior reference.
-- [OpenAI API and ChatGPT subscriptions](docs/cli-reference.md#openai-api-and-chatgpt-subscriptions)
-  — separate providers, browser-completed device login, and connection checks.
+The user documentation lives in [`docs/docs/`](docs/index.md) and is published
+as a site. It is grouped by what a reader works with: Desktop, the metaproject,
+the shell, the CLI, and the Team Hub, plus guides that cross them.
+
+- [Documentation index](docs/index.md) — every page, by section.
+- [Install and first run](docs/onboarding.md) — from nothing to a working project.
+- [How the parts fit together](docs/concepts.md) — the terms the other pages use.
+- [Notes for editors](docs/README.md) — where a page goes and how to check it.
 
 ## Product intent
 

@@ -12,16 +12,14 @@ through `workspace_overview` / `workspace_read`.
 
 !!! note "What is still experimental"
     The **learned candidate policy** is disabled by default (`enabled: false`,
-    `killSwitch: true`) and only synthetic fixtures exist. Phase 6b re-ingestion
-    of real receipts/outcomes is not shipped. Core registry, FWK reads,
-    propose/review, owner writers, and the access-receipt ledger **are** shipped
-    (phases 0–5 and 6a, on `main` since `v0.2.32`, present in `0.2.35`).
+    `killSwitch: true`) and only synthetic fixtures exist. Re-ingestion of real
+    receipts and outcomes is not shipped. The core registry, FWK reads,
+    propose/review, owner writers, and the access-receipt ledger are shipped.
 
 Contracts and schemas:
-[`docs/requirements/shared-agent-context/`](../../requirements/shared-agent-context/).
+[`docs/requirements/shared-agent-context/`](https://github.com/MrCipherSmith/keryx/tree/main/docs/requirements/shared-agent-context).
 This page describes **current behavior**. Where it disagrees with a
-`future`/`planned` sentence in an older requirements revision or in satellite
-RP-01…RP-12 packages, this page and `src/sac/` win.
+`future`/`planned` sentence in the requirements, this page and `src/sac/` win.
 
 ## The FWK model
 
@@ -44,7 +42,7 @@ call takes an explicit `workspaceId` (the shell/goal path does bind, see
 [below](#autonomous-binding-on-an-action-intent-turn-slate-v2)).
 
 Discover the **full** surface with `keryx workspace help`. `keryx commands`
-intentionally omits this verb (Phase 1 local-CLI only).
+intentionally omits this verb.
 
 ```bash
 keryx workspace --help
@@ -145,14 +143,6 @@ does not. A clean proposal claims no acknowledgement even if the flag is
 passed, and a proposal whose gate **cannot be read** is refused outright rather
 than assumed to have passed — an unreadable gate is not a passing one.
 
-The history is worth stating, because two releases got this wrong in opposite
-directions. Before 0.2.75 no flag existed and the acceptance path passed no
-acknowledgement at all, so a `needs-approval` proposal could not be accepted by
-any route — a dead end, but a *visible* one. 0.2.74 replaced that by passing the
-acknowledgement unconditionally on every call, which made the refusal unfirable
-while its error text still promised "explicit human acknowledgement": a silent
-bypass, the worse of the two. 0.2.75 made the acknowledgement real.
-
 The same acknowledgement is available inside `keryx shell`. The `/review`
 modal's Detail tab lists a proposal's actions as `[a]` accept, `[s]` accept with
 the security acknowledgement, and `[d]` decline — each armed by its key and then
@@ -234,7 +224,7 @@ are not commands.
 `workspace.json` is the only SAC primary record. Knowledge bodies stay in
 wiki / memory / project-skills.
 
-## Advanced: phase-6 runtime opt-in policy (off by default)
+## Advanced: learned policy (experimental, off by default)
 
 By default SAC uses a **deterministic baseline** policy. An optional learned
 candidate sits behind `resolvePolicySelection`. It activates only when an
@@ -283,9 +273,9 @@ keryx workspace policy-readiness
 This path does not change any public CLI or MCP schema and never enables the
 candidate implicitly. The operator process for **real** (non-synthetic) artifacts
 is in the
-[Phase 6b operator playbook](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/shared-agent-context/phase-6b-operator-playbook.md);
-runtime re-ingestion of raw receipts/outcomes is still planned — see
-[phase-6-real-opt-in-readiness.md](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/shared-agent-context/phase-6-real-opt-in-readiness.md).
+[operator playbook](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/shared-agent-context/phase-6b-operator-playbook.md);
+runtime re-ingestion of raw receipts and outcomes is not shipped, see
+[the readiness notes](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/shared-agent-context/phase-6-real-opt-in-readiness.md).
 
 ## Autonomous binding on an action-intent turn (Slate v2)
 
@@ -305,8 +295,7 @@ unaffected: still strictly human, still gated by `confirm-review`.
 - Propose from a Flow wrap-up snapshot.
 - SAC over MCP HTTP or `keryx serve`.
 - Public collaboration writer / member / archive APIs.
-- Phase 6b real-data re-ingestion.
-- Satellite RP-01…RP-12 capabilities.
+- Re-ingestion of real receipts and outcomes for the learned policy.
 
 Source reads of workspace files require POSIX `openat` + `O_NOFOLLOW` (macOS /
 Linux). There is no Win32 fallback for that path.

@@ -21,8 +21,10 @@ per-developer, gitignored files Claude Code and Codex read alongside or instead
 of your `CLAUDE.md` / `AGENTS.md` — so an agent is routed to
 `.metaproject/index.md` without keryx editing a file your team tracks.
 
-It is an **idempotent reconciler**: re-running it refreshes managed files and
-never clobbers your edits or anything under `.metaproject/data/`.
+You can run it again at any time: it refreshes the files keryx manages and keeps your
+own rules, skills, wiki, memory and settings. Do not edit the files keryx manages, such
+as `rules/core/`; see
+[Update keryx and keep your changes](../metaproject/updates.md).
 
 ## 2. Build the code graph
 
@@ -31,8 +33,7 @@ $ keryx gdgraph build
 gdgraph build complete: 139 nodes, 153 edges
 ```
 
-That run is `expressjs/express`, cloned fresh. On this repository the same
-command reports 649 nodes and 1,873 edges.
+That run is `expressjs/express`, cloned fresh.
 
 ## 3. Ask the question agents waste the most tokens on
 
@@ -100,6 +101,8 @@ into the number.
 
 ## Where to go next
 
+- [Metaproject](../metaproject/index.md) — how rules and skills reach an agent, and
+  how to add your own.
 - [Architecture](../architecture.md) — what the workspace contract actually is,
   and who may write what.
 - [Module reference](../modules.md) — one section per module.

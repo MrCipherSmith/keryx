@@ -104,7 +104,7 @@ export PATH="$HOME/.local/bin:$PATH"
 Pin a ref:
 
 ```bash
-export KERYX_REF="v0.1.0"
+export KERYX_REF="v1.0.4"   # any tag from the Releases page
 curl -fsSL https://raw.githubusercontent.com/MrCipherSmith/keryx/main/install | bash
 # or: curl -fsSL https://raw.githubusercontent.com/MrCipherSmith/keryx/main/install.ts | bun -
 ```
@@ -453,7 +453,7 @@ keryx security policy validate
 keryx flow check
 ```
 
-Codex does not currently have a dedicated security-hook adapter. Security CLI
+Codex has no dedicated security-hook adapter. Security CLI
 gates and Git hooks still apply; use the runtime security-hook installer only for
 the supported runtimes listed in section 6.
 
@@ -813,7 +813,7 @@ Operator guide: [Shared Agent Context](guides/shared-agent-context.md).
 | `keryx sessions list --hub [--json]` | List the sessions stored on the Team Hub that you may read. |
 | `keryx sessions pull <hub-session-id> [--into <path>] [--yes] [--json]` | Restore a Hub session as a new local session. |
 | `keryx sessions share <id> --project \| --private [--json]` | Set who can read a session you own on the Hub. |
-| `keryx sessions forget <id> [--yes] [--json]` | Delete the Hub copy of a session you own; the local session stays. See the [session sync guide](guides/team-hub-session-sync.md). |
+| `keryx sessions forget <id> [--yes] [--json]` | Delete the Hub copy of a session you own; the local session stays. See the [session sync guide](hub/session-sync.md). |
 | `keryx harness run --provider <p> --model <m> [--record <path>] "<prompt>"` | One prompt through the run loop, non-interactively. |
 | `keryx harness exec [containment flags] -- <path> [args...]` | Run a subprocess under the OS sandbox. |
 | `keryx harness extension --spec <path>` / `wave --spec <path>` | Run a declared extension, or a bounded multi-agent wave. |
@@ -1035,7 +1035,7 @@ Validate the package before completion and report its path and status.
 ### Update documentation from current implementation
 
 ```text
-Update the English-only documentation for <AREA>. Treat current source and live CLI
+Update the documentation for <AREA>. Treat current source and live CLI
 help as the source of truth, use the wiki and graph for navigation, and distinguish
 implemented behavior from planned requirements. Update documentation indexes, check
 all local links, scan changed documentation for Cyrillic, and produce a change report.
@@ -1197,5 +1197,4 @@ locks, or reproducible storage artifacts.
 - [ ] Flow consistency passes.
 - [ ] Optional MCP, symbol, and TIA capabilities are verified if enabled.
 - [ ] The dashboard is current.
-- [ ] Repository documentation is English-only.
 - [ ] No commit, push, tag, or release has occurred without explicit approval.
