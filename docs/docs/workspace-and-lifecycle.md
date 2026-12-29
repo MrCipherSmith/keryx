@@ -70,8 +70,9 @@ The central invariant of the whole system is a strict split inside `.metaproject
 - **Data artifacts** — everything under `.metaproject/data/**`. These are module
   run outputs. Each feature module writes its own `data/<module>/` subtree at
   runtime. `update` does not rewrite or delete them and reports "Data artifacts were
-  left untouched". It only adds: a copy of an edited bundled skill or stack rule goes
-  to `data/gdskills/skill-backups/` or `data/gdskills/stack-rule-backups/`.
+  left untouched". It only adds copies of edited files that it replaces: service
+  files go to `data/service-backups/`, bundled skills to
+  `data/gdskills/skill-backups/`, stack rules to `data/gdskills/stack-rule-backups/`.
 
 This separation is what lets a self-update refresh the toolchain (new templates,
 new skills, new hook scripts) without destroying accumulated project knowledge
@@ -79,8 +80,8 @@ new skills, new hook scripts) without destroying accumulated project knowledge
 
 Source-of-truth trees (`wiki/`, `memory/`, `project-skills/`, `agents/`,
 `rules/project/`) are seeded once by `init` or by module `new`/`create` commands, then
-owned by the human. The other folders in `rules/` belong to keryx: `update` replaces
-edits there, see
+owned by the human. The other folders in `rules/` belong to keryx: `update` saves
+your edit there and replaces the file, see
 [What `update` does with your edits](metaproject/updates.md#what-update-does-with-your-edits). The
 tooling guards them: `writeTextIfMissing` seeds and never clobbers; gdwiki only
 overwrites still-unmodified generated drafts; gdskills `learn` never mutates a
@@ -469,7 +470,8 @@ share the managed-block / idempotent-writer mechanism that makes this safe:
 
 - `writeTextIfMissing` — seed once, never overwrite user edits.
 - `writeTextIfChanged` / `writeJsonIfChanged` — managed files, always reconciled to
-  the freshly rendered template (no-op when identical, so no needless churn).
+  the freshly rendered template (no-op when identical, so no needless churn). A copy
+  that differs from what keryx wrote is saved under `data/service-backups/` first.
 - `copyFileIfChanged` — vendored runtime scripts.
 - **Sentinel-delimited managed regions** inside otherwise user-owned files —
   `# keryx:<id>:begin … :end` (`.git/info/exclude`, git hooks) and

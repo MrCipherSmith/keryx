@@ -27,28 +27,59 @@ If you edit `AGENTS.md`, run `keryx rules sync`. Codex reads the generated
 | `rules/project/`, `project-skills/`, `agents/` | **Kept.** These are yours | |
 | `wiki/`, `memory/`, `flows/` | **Kept** | |
 | `*.config.json` | **Kept.** Created once and not written again | |
-| `skills/gdskills/` | Replaced. Your copy is saved in `data/gdskills/skill-backups/`, with a warning | [Write a skill](extend.md#write-a-skill) |
-| `rules/stacks/` | Replaced. Your copy is saved in `data/gdskills/stack-rule-backups/`, with a warning | A file in `rules/project/stacks/<pack>/` |
-| `rules/core/`, `rules/process/`, `rules/activity/` | **Lost.** Replaced without a copy or a warning | [Replace the rule](extend.md#replace-a-keryx-rule) |
-| `skills/gdgraph/`, `skills/memory/` and the other module skills | **Lost**, in the same way | A skill of your own |
-| `index.md`, `routing.md`, `modules/` | **Lost** | Your own `AGENTS.md` or `CLAUDE.md` |
-
-!!! warning "Only git can bring back a lost edit"
-    Look at `git diff` after `keryx update` and before you commit. If the folder is
-    not committed, there is no way back.
+| `rules/core/`, `rules/process/`, `rules/activity/` | Replaced. Your version is saved in `data/service-backups/` | [Replace the rule](extend.md#replace-a-keryx-rule) |
+| `rules/stacks/` | Replaced. Your version is saved in `data/gdskills/stack-rule-backups/` | A file in `rules/project/stacks/<pack>/` |
+| `skills/gdskills/` | Replaced. Your version is saved in `data/gdskills/skill-backups/` | [Write a skill](extend.md#write-a-skill) |
+| `skills/gdgraph/`, `skills/memory/` and the other module skills | Replaced. Your version is saved in `data/service-backups/` | A skill of your own |
+| `index.md`, `routing.md`, `modules/`, `core/` | Replaced. Your version is saved in `data/service-backups/` | Your own `AGENTS.md` or `CLAUDE.md` |
+| `skills/catalog.md`, `keryx-dashboard.html` | **Lost.** They are generated, and no copy is kept | |
 
 A rule that keryx no longer ships is removed from the folder. If you had edited it,
 it stays and `update` says so.
 
-## Two more commands that replace text
+## Get an edit back
 
-- `keryx skills update <module>/<name>` reads an imported skill from its source again
-  and replaces `SKILL.md`, **including your edits**, without a warning. Skills
-  without a source are skipped.
-- `keryx skills update --rules` is more careful: a rule you edited is reported as
-  `modified-locally` and kept, unless you add `--force`.
+When `update` replaces a file you edited, it prints where your version is:
 
-`keryx skills overlay update` also keeps your edits and reports them as `modified`.
+```text
+Warnings
+  rules/core/error-handling.mdc differed from every version keryx installed there and was replaced by keryx's copy; your version is saved at .metaproject/data/service-backups/rules/core/error-handling.mdc — carry your edits into rules/project/core/error-handling.mdc, which keryx reads in place of its own copy
+```
+
+The copy has the same path inside the backup folder. To keep that edit for good, make
+it your own rule:
+
+```console
+$ mkdir -p .metaproject/rules/project/core
+$ cp .metaproject/data/service-backups/rules/core/error-handling.mdc .metaproject/rules/project/core/
+```
+
+An older copy is never overwritten: the next one gets `.1`, then `.2`. The backup
+folders are not committed, so take what you need from them on the same computer.
+
+- **A file that cannot be saved is not replaced.** The warning says that it was not
+  updated, and the next `update` tries again.
+- **After you upgrade from a version without this record,** the first `update` cannot
+  tell your edit from an older keryx file. It saves every file that differs and prints
+  one line with the number of files.
+- **If you edited `index.md` or `routing.md` and the keryx version changed,** `update`
+  writes everything else, leaves these two files and exits with code `1`. Run it again
+  with `--accept-version` to save your version and write the new one, or with
+  `--keep-existing` to keep yours.
+
+`keryx init` in an existing project, `keryx rules sync` and
+`keryx skills install --profile <profile>` save your edits in the same way.
+
+## When you update an imported skill or rule
+
+| Command | What happens to your edit |
+|---|---|
+| `keryx skills update <module>/<name>` | `SKILL.md` is replaced. Your version is saved in `data/gdskills/project-skill-backups/<module>/<name>/`, and so is every template that differs |
+| `keryx skills update --rules` | The rule is kept and reported as `modified-locally`, unless you add `--force` |
+| `keryx skills overlay update` | The file is kept and reported as `modified`, unless you add `--force` |
+| `keryx skills import … --force` | **Lost.** The file is replaced and no copy is kept |
+
+`keryx skills update --dry-run` shows which edited skills would be replaced.
 
 ## What to commit
 

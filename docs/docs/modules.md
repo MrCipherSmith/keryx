@@ -94,7 +94,8 @@ service separation**: `init`/`update` regenerate templates, manifests, skills,
 hooks, and dashboards and leave data artifacts under `.metaproject/data/` alone.
 What they do write there is their own records, for example under `data/gdskills/`
 the stack rules they installed (`stack-rules-installed.json`) and backups of edited
-files they replaced (`stack-rule-backups/`, `skill-backups/`), and in
+files they replaced (`stack-rule-backups/`, `skill-backups/`), in `data/service-backups/`
+the edited service files they replaced (`src/gdskills/service-backups.ts`), and in
 `data/integrations/install-state/<runtime>.json` the hooks they installed. `init` resolves
 enablement for 9 modules (`gdgraph, gdctx, gdwiki, gdskills, health, testing,
 memory, tasks, security`), scaffolds base + per-module dirs, installs managed git hooks
