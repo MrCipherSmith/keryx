@@ -8,6 +8,10 @@ generic ones that ship with keryx, or none at all.
 the bundled ones second, and the worker has to cite what it read. A task that
 skips a rule is flagged, or refused if you ask for that.
 
+This guide is a walkthrough of one case. For the whole picture read
+[Rules](../metaproject/rules.md); to write rules, skills and reviewers read
+[Write your own rules, skills and agents](../metaproject/extend.md).
+
 The commands and output below were run in a fresh project with one rule file.
 
 ## 1. Bring your rules in
@@ -67,8 +71,9 @@ Two kinds of bundled rule are chosen per task rather than always:
   `must_read` when the task text, a file path or, for async, a file's content
   names their subject (reason `task-text:<word>`, `file:<path>` or
   `content:<path>`). Otherwise they are listed `on_demand` with reason
-  `when-relevant`. A project rule with the same name replaces either one. The result is also written to
-`.metaproject/data/skills/project-context/last.json`.
+  `when-relevant`. A project rule with the same name replaces either one.
+
+The result is also written to `.metaproject/data/skills/project-context/last.json`.
 
 A project **skill** takes part the same way, as a supplement to the built-in
 `task-implementer` and `tests-creator`. Give it a name that no bundled skill
@@ -166,8 +171,9 @@ overwrites them.
 
 A missing `references.json` means no declarations. A malformed one does not stop
 anything: no reference is promoted, the resolver prints a warning, and the task
-carries on. The file is also covered by a JSON schema,
-`docs/requirements/keryx-conditional-reads/schemas/references.schema.json`.
+carries on. There is a
+[JSON schema](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/keryx-conditional-reads/schemas/references.schema.json)
+for the file.
 
 ### Resolve against the task
 
