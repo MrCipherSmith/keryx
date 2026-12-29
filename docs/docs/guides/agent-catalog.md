@@ -7,6 +7,10 @@ retyped into the `task` field by whichever orchestrator skill is dispatching
 written once, compiled into the dispatch inputs the execution engine already
 accepts.
 
+To write your first one, start with
+[Write an agent definition](../metaproject/extend.md#write-an-agent-definition). This page
+is the full reference.
+
 ## What an agent definition is
 
 A `.md` file with YAML frontmatter and a Markdown body, the same
@@ -43,7 +47,7 @@ between files.
 
 ## The bundled catalogue
 
-Ten generic, stack-agnostic definitions ship with Keryx:
+Sixteen definitions ship with keryx. `keryx agents list` prints them. Ten are generic:
 
 | Name | Role |
 |---|---|
@@ -58,33 +62,13 @@ Ten generic, stack-agnostic definitions ship with Keryx:
 | `performance-auditor` | stack-agnostic performance-pattern review |
 | `end-to-end-tester` | drives and reports on an end-to-end test pass |
 
-Per-stack generated pairs (a `<stack>-code-auditor` and a `<stack>-build-fixer`
-per stack pack) are not part of this hand-authored initial catalogue — each
-pair is generated only from a stack pack that has already cleared its own
-governance gates, via `keryx agents generate --stack <id> [--check] [--json]`.
-As of flow 317's honest gate run at trials=10 (DeepSeek `deepseek-chat` for
-both the runner and the judge, `--strictness high`, `PACK_MIN_TRIALS` raised
-5 -> 10), `python` and `go` cleared it and each shipped a generated pair.
-`ts-js-node` cleared the gate at trials=5 (marginally, at exactly the 0.8
-floor) but DROPPED OUT at the higher trial count —
-`no-ts-ignore-suppression` fell to 6/10 (0.6), a genuine model-answer-quality
-gap checked against the recorded trials (not a rubric defect) — so it is
-back to `stability: experimental` and its generated pair was removed.
-`react` still fails: `no-disable-hooks-lint` scored 3/10 (0.3), confirming
-rather than reversing the earlier 3/5 finding. Flow 335 (Wave 4 batch 3,
-post-merge with batches 4/5/6) demoted `python` back to `stability:
-experimental` too: `python-testing`'s own trigger-positive-1 no longer
-routes to itself once the fully combined catalog (170 skills, 1006
-triggers) is in place — outranked by `flutter-dart/flutter-testing` on the
-shared "widget" token, a corpus-wide binary-IDF effect (any skill that
-merely contains a shared token lowers its corpus-wide weight, regardless
-of wording) that is not fixable by editing any single pack's content. Its
-generated pair was removed; see `python/agent-refs.json`'s `note` and the
-flow 335 journal for the full diagnosis. `go` remains the only stack with a
-generated pair today: `go-code-auditor` / `go-build-fixer`. See
-`docs/requirements/keryx-agent-platform-expansion/workstreams/
-W1-stack-catalog.md`, "Implementation notes: flow 317 (grader follow-ups)"
-and the flow 335 notes for the full per-scenario breakdown.
+Four are the roles of a [review](review-with-a-record.md): `review-coordinator`, `review-scout`,
+`review-worker` and `review-validator`.
+
+Two belong to the Go stack pack: `go-code-auditor` (read-only) and `go-build-fixer`. Such
+a pair is generated from a stack pack with `keryx agents generate --stack <id>`, and only
+from a pack marked `stable`. Today `go` is the only stable pack; the others are
+experimental and have no pair.
 
 A project can drop its own files under `.metaproject/agents/<name>.md`. A
 project definition with the same `name` as a bundled one **overrides** it;
@@ -154,10 +138,8 @@ regardless of what the definition asked for. The `policy` sidecar's
 implies are **advisory** — nothing in `spawn_subagent` currently consumes
 them, so a `workspace-write` definition naming `shell_exec` or requesting
 `isolation: worktree` gets a `general`-mode child, not a child with that
-specific tool allowlist or that specific isolation. This is a deliberate D-2
-boundary (a definition is a *producer* of `spawn_subagent` inputs, not a new
-execution path) rather than an oversight, but it means the sidecar describes
-intent, not a guarantee. `keryx agents show <name>` and `keryx agents export
+specific tool allowlist or that specific isolation. The sidecar
+describes intent, not a guarantee. `keryx agents show <name>` and `keryx agents export
 --runtime keryx-shell <name>` both print the sidecar labeled as advisory so
 this is visible before you rely on it.
 
@@ -243,7 +225,7 @@ any of:
 - `invalid-source-ref` — `origin.sourceRef` is not a single safe stack-pack
   id (fails closed before the id is ever resolved to a path).
 - `stack-pack-missing` — a `generated` origin's `sourceRef` does not resolve
-  to an existing W1 stack pack.
+  to an existing stack pack.
 - `baseline-in-body` — the body repeats the prompt-defense baseline text the
   compiler already injects once.
 - `no-export-support` — the export-support lookup for a runtime could not be
