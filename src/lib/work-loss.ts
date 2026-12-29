@@ -90,6 +90,52 @@ function publishes(name: string, args: readonly string[]): boolean {
   return (area === "pr" && action === "merge") || (area === "repo" && action === "delete");
 }
 
+/** Options that take their value from the next word, so that word is not the subcommand. */
+const KUBECTL_VALUED: ReadonlySet<string> = new Set([
+  "-n", "--namespace", "--context", "--cluster", "--user", "--kubeconfig", "-s", "--server", "--token", "--as", "--as-group", "--as-uid",
+  "--request-timeout", "--cache-dir", "--certificate-authority", "--client-certificate", "--client-key", "--tls-server-name",
+  "-v", "--v", "--username", "--password", "--profile", "--profile-output", "--log-flush-frequency",
+]);
+const DOCKER_VALUED: ReadonlySet<string> = new Set(["-c", "--context", "-H", "--host", "-l", "--log-level", "--config", "--tlscacert", "--tlscert", "--tlskey"]);
+const COMPOSE_VALUED: ReadonlySet<string> = new Set([
+  "-f", "--file", "-p", "--project-name", "--project-directory", "--profile", "--env-file", "--ansi", "--parallel", "--progress",
+  "--podman-args", "--podman-path",
+]);
+
+/** `args` from the first word that is neither an option nor the value of one: the subcommand and what follows it. */
+function fromSubcommand(args: readonly string[], valued: ReadonlySet<string>): readonly string[] {
+  let at = 0;
+  while (at < args.length && isOption(args[at]!)) at += valued.has(args[at]!) ? 2 : 1;
+  return args.slice(at);
+}
+
+/** Whether a switch is on: alone, or with a value other than `false`. */
+const isOn = (args: readonly string[], ...names: readonly string[]): boolean =>
+  args.some((word) => names.some((name) => word === name || (word.startsWith(`${name}=`) && !/=(?:false|f|0)$/i.test(word))));
+
+/** `terraform destroy`, `kubectl delete`, and a compose `down` that takes the volumes with it. */
+function deletesInfrastructure(name: string, args: readonly string[]): boolean {
+  if (isOn(args, "--help", "-help", "-h")) return false;
+  if (name === "terraform" || name === "tofu") {
+    const [sub, ...rest] = fromSubcommand(args, new Set());
+    return sub === "destroy" || (sub === "apply" && isOn(rest, "-destroy", "--destroy"));
+  }
+  if (name === "kubectl") {
+    const [sub, ...rest] = fromSubcommand(args, KUBECTL_VALUED);
+    return sub === "delete" && !rest.some((word, i) => /^--dry-run(?:=(?:client|server|true))?$/.test(word) && rest[i + 1] !== "none");
+  }
+  let compose = args;
+  if (name === "docker" || name === "podman") {
+    const [sub, ...rest] = fromSubcommand(args, DOCKER_VALUED);
+    if (sub !== "compose") return false;
+    compose = rest;
+  } else if (name !== "docker-compose" && name !== "podman-compose") {
+    return false;
+  }
+  const [sub, ...rest] = fromSubcommand(compose, COMPOSE_VALUED);
+  return sub === "down" && !isOn(compose, "--dry-run") && (short(rest, "v") || isOn(rest, "-v", "--volumes"));
+}
+
 /** `npx rimraf x`, `pnpm exec prisma …`: the program the runner starts, as a command of its own. */
 function withoutRunner(words: readonly string[]): readonly string[] {
   const name = baseName(words[0]);
@@ -115,6 +161,7 @@ function commandLosesWork(input: readonly string[], rawWords: readonly string[],
     return args.some((word, i) => /^-(?:exec|execdir|ok|okdir)$/.test(word) && ["rm", "shred", "unlink"].includes(baseName(args[i + 1])));
   }
   if (name === "git") return gitLosesWork(words, depth);
+  if (deletesInfrastructure(name, args)) return true;
   return publishes(name, args) || databaseRisk(words) !== undefined;
 }
 
@@ -141,7 +188,8 @@ function losesWorkAt(command: string, depth: number): boolean {
 
 /**
  * True when `command` deletes a folder with everything in it, throws away uncommitted changes, a stash or a branch,
- * overwrites or deletes a remote branch, publishes or releases something, or empties a database. Pure.
+ * overwrites or deletes a remote branch, publishes or releases something, empties a database, or deletes infrastructure
+ * (`terraform destroy`, `kubectl delete`, `docker compose down -v`). Pure.
  */
 export function losesWork(command: string): boolean {
   return command.trim().length > 0 && losesWorkAt(command, 0);

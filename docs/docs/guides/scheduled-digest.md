@@ -26,11 +26,15 @@ needed.
 | Setting | Flag | Default |
 |---|---|---|
 | Schedule | `--every` (a cron expression, `daily at HH:MM`, `weekdays at HH:MM`, `every N hours`, …) | none, required |
-| Repositories | `--repo owner/name`, repeatable | `MrCipherSmith/keryx` |
+| Repositories | `--repo owner/name`, repeatable | this project's GitHub repository |
 | Topic | `--topic <name>` | `Digest` |
 | Cost ceiling (informational) | `--ceiling <usd>` | none, optional: cost is reported, never a limit |
 | Time limit | `--max-seconds` | 600 |
 | Memory limit | `--memory-mb` | 512 |
+
+Without `--repo`, keryx takes the repository from the project's git remotes: `origin`, or the
+first other remote on github.com. The confirmation card shows it. A project without such a
+remote gets no digest until you add `--repo`.
 
 Only the repositories you list are ever read. A repository you did not list is refused
 before `gh` runs.

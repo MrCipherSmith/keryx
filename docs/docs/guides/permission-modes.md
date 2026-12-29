@@ -48,15 +48,15 @@ such as `rm *` or `git *` does not answer for them, in `ask` either.
 | Change a remote branch | `git push` with `--force`, `--force-with-lease`, `--delete` or `--prune`, on any other branch |
 | Publish | `publish` of npm, pnpm, yarn, Bun, Cargo, Poetry and uv, `twine upload`, `gem push` and `yank`, `gh release create`, `edit`, `upload` or `delete`, `gh pr merge`, `gh repo delete` |
 | Empty a database | `DROP`, `TRUNCATE`, `DELETE` without `WHERE`, database resets |
+| Delete infrastructure | `terraform destroy` and `apply -destroy` (also `tofu`), `kubectl delete`, `docker compose down -v` |
 
-A dry run (`npm publish --dry-run`, `git clean -n`) does not ask.
+A dry run (`npm publish --dry-run`, `git clean -n`, `kubectl delete --dry-run=client`) does not ask.
 
 !!! warning "What `trust` still runs without asking"
     keryx reads the command line, not what the command does. It does not see a deletion
     inside a script, a `make` target or inline code such as `python -c`. It also does not ask
     about a plain `rm file`, `git checkout <file>` without `--`, `git rebase`, `kill`,
-    `docker compose down -v`, `kubectl delete` or `terraform destroy`. Commit your work before
-    a session in `trust`. [`/rewind`](rewind.md) restores files inside the project only.
+    `terraform apply` or `docker volume rm`. Commit your work before a session in `trust`. [`/rewind`](rewind.md) restores files inside the project only.
 
 Nobody can answer in `keryx shell --print` or in an unattended run, so both groups are
 refused there in `trust`. `auto` runs both without asking.

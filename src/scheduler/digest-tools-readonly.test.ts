@@ -4,7 +4,7 @@
 // or non-allowlisted entry fails this file.
 
 import { describe, expect, test } from "bun:test";
-import { DIGEST_DEFAULT_REPOS, digestConfigProblems } from "../trigger/digest-config";
+import { digestConfigProblems } from "../trigger/digest-config";
 import {
   buildGrantedArgv,
   DIGEST_TOOL_IDS,
@@ -16,7 +16,7 @@ import {
   type GrantedToolSpec,
 } from "../trigger/granted-tools";
 
-const ALLOWED = DIGEST_DEFAULT_REPOS;
+const ALLOWED: readonly string[] = ["MrCipherSmith/keryx"];
 
 /** Render an entry's argv with chosen values for its parameters. */
 function render(spec: GrantedToolSpec, repo: string, other: string): readonly string[] {
@@ -103,9 +103,6 @@ describe("the granted-tool catalogue is read-only (flow 389 AC3)", () => {
     expect(failed.join(" ")).toContain("--status failure");
   });
 
-  test("the default repository list is exactly the keryx repository", () => {
-    expect([...DIGEST_DEFAULT_REPOS]).toEqual(["MrCipherSmith/keryx"]);
-  });
 });
 
 describe("adding a mutating or non-allowlisted entry fails (flow 389 AC3)", () => {
@@ -161,6 +158,6 @@ describe("adding a mutating or non-allowlisted entry fails (flow 389 AC3)", () =
   test("a digest config naming a non-digest tool is refused, and so is an empty repository list", () => {
     expect(digestConfigProblems({}, { tools: ["gh.pr.view"], repos: ["o/r"] }).join("\n")).toContain("is not a digest tool");
     expect(digestConfigProblems({}, { tools: [...DIGEST_TOOL_IDS], repos: [] }).join("\n")).toContain("grants.repos");
-    expect(digestConfigProblems({}, { tools: [...DIGEST_TOOL_IDS], repos: [...DIGEST_DEFAULT_REPOS] })).toEqual([]);
+    expect(digestConfigProblems({}, { tools: [...DIGEST_TOOL_IDS], repos: [...ALLOWED] })).toEqual([]);
   });
 });
