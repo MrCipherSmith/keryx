@@ -2,14 +2,14 @@ import { Button } from "../components/Button";
 import { Banner } from "../components/Status";
 import { useEffect, useState } from "react";
 import { Dialog } from "../components/ui";
-import { browserConsentAnswer, onConsent, onConsentClosed, type ConsentRequest } from "../platform/panels";
+import { browserConsentAnswer, browserRunStop, onConsent, onConsentClosed, type ConsentRequest } from "../platform/panels";
 
 /**
  * The host's question before the agent acts on a site that is not local (owner decision: always,
  * even in trust and auto). One at a time; Esc or closing is a no; no answer in time is a no too
  * (the host then closes the question).
  */
-const HOST = { onConsent, onConsentClosed, browserConsentAnswer };
+const HOST = { onConsent, onConsentClosed, browserConsentAnswer, browserRunStop };
 
 export function ConsentDialog({ host = HOST }: { host?: typeof HOST }) {
   const [queue, setQueue] = useState<ConsentRequest[]>([]);
@@ -33,6 +33,12 @@ export function ConsentDialog({ host = HOST }: { host?: typeof HOST }) {
     void host.browserConsentAnswer(current.id, allow, remember).catch(() => {});
   };
 
+  // The panel's own Stop is under this dialog.
+  const stop = (run: number) => {
+    setQueue((q) => q.filter((x) => x.run !== run));
+    void host.browserRunStop(run).catch(() => {});
+  };
+
   return (
     <Dialog
       title="Allow the agent on this site?"
@@ -40,8 +46,14 @@ export function ConsentDialog({ host = HOST }: { host?: typeof HOST }) {
       tone="warn"
       onClose={() => answer(false, false)}
       focusRoot
+      width={current.run != null ? 560 : undefined}
       footer={
         <>
+          {current.run != null ? (
+            <Button className="consent-stop" onClick={() => stop(current.run!)}>
+              Stop the test
+            </Button>
+          ) : null}
           <Button onClick={() => answer(false, false)}>
             Don't allow
           </Button>

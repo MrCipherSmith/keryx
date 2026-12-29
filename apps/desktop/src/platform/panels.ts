@@ -229,6 +229,8 @@ export interface ConsentRequest {
   url: string;
   /** The agent would act in the user's own Chrome, signed in as them. */
   chrome?: boolean;
+  /** The agent's browser test that waits for the answer (`browserRunStop` stops it). */
+  run?: number | null;
 }
 
 /** Whether the agent can use the user's own Chrome (connected from the browser panel). */

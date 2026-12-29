@@ -705,6 +705,17 @@ impl Page {
         Ok(())
     }
 
+    /// Have pictures of the page sent (`Page.screencastFrame`), the first one at once, of at most
+    /// `width` by `height` device pixels. To be done again after the page's size changed: Chrome can
+    /// stop sending pictures then, and would keep the old limit.
+    pub fn cast(&self, width: f64, height: f64) -> Result<(), String> {
+        let _ = self.call_within("Page.stopScreencast", json!({}), Duration::from_secs(5));
+        self.call(
+            "Page.startScreencast",
+            json!({ "format": "jpeg", "quality": 80, "maxWidth": width.round() as i64, "maxHeight": height.round() as i64, "everyNthFrame": 1 }),
+        ).map(|_| ())
+    }
+
     /// Image bytes of the viewport, the whole page, or one element.
     pub fn screenshot(&self, what: &Shot, format: &str) -> Result<Vec<u8>, String> {
         self.on_site()?;

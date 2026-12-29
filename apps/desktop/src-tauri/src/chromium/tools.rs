@@ -467,7 +467,7 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
             });
             let run = || scenario::run(&page, &target, &steps, scenario::RUN_LIMIT);
             let result = match &shown {
-                Some(s) => super::cancel::stoppable(s.stop.clone(), run),
+                Some(s) => super::cancel::stoppable(s.run, s.stop.clone(), run),
                 None => run(),
             };
             drop(shown);

@@ -176,6 +176,7 @@
 /* The host's question before the agent acts on an outside site. */
 .consent-site { font: 600 var(--fs-sm) var(--mono); word-break: break-all; }
 .consent-note { color: var(--fg-muted); font-size: var(--fs-sm); }
+.consent-stop { margin-right: auto; }
 .code-head .code-run { margin-left: auto; margin-right: 6px; }
 
 /* Importing cookies from Chrome (CookieImportDialog). */
