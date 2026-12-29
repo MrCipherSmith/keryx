@@ -35,7 +35,12 @@
 //   - `KERYX_TOOL_CALL=1` is set, so a keryx the gate starts refuses to create or change
 //     a schedule.
 //
-// The model never chooses or changes any of it: the gate runs before the turn, and its
+// A gate may instead carry its script inline (`AgentTaskGate.script`). The text is part of the
+// signed content and is printed in full on the card; only its interpreter is a file to pin. An
+// agent may WRITE such a script (`schedule_create`), and the operator's yes to the card that
+// shows it is what makes it theirs.
+//
+// The scheduled model never chooses or changes any of it: the gate runs before the turn, and its
 // output reaches the model only as a redacted, bounded list of items framed as data.
 
 import { spawn } from "node:child_process";
@@ -122,6 +127,12 @@ function kindAt(file: string): "file" | "directory" | "special file" | undefined
   } catch {
     return undefined;
   }
+}
+
+/** Why an inline script may not be a gate, or `undefined`: the same project rule as an argument's. */
+export function gateScriptProjectProblem(projectRoot: string, script: string): string | undefined {
+  if (!projectRoots(projectRoot).some((root) => mentionsRoot(script, root))) return undefined;
+  return "the script names this project — a gate runs outside the sandbox with your credentials, so it may not read or run project files (an agent can edit them, `.git/config` included); ask the remote instead (`git ls-remote <url>`, `gh`)";
 }
 
 /**
@@ -225,6 +236,8 @@ export async function verifyGate(
   const main = await verifyGrantedBinary(path.basename(program), program, gate.pin, projectRoot, pathEnv);
   if (!main.ok) return { ok: false, reason: `gate: ${main.reason}` };
   const files: VerifiedFile[] = [...main.files];
+  const scriptProblem = gate.script === undefined ? undefined : gateScriptProjectProblem(projectRoot, gate.script);
+  if (scriptProblem !== undefined) return { ok: false, reason: `gate: ${scriptProblem}` };
   for (let index = 1; index < gate.argv.length; index += 1) {
     const arg = gate.argv[index]!;
     const problem = gateArgumentProblem(projectRoot, arg);

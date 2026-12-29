@@ -28,7 +28,7 @@ They are in `.metaproject/skills/gdskills/`, in six groups:
 | `planning` | Ideas, interviews, requirements | `brainstorm`, `prd-creator` |
 | `review` | One reviewer per subject, and the one that runs them | `review-orchestrator`, `review-logic`, `review-frontend` |
 | `quality` | Tests, causes of bugs, UI, documents | `tests-creator`, `root-cause`, `ui-craft` |
-| `platform` | Agent instruction files, schedules | `scheduled-tasks` |
+| `platform` | Agent instruction files, schedules | `scheduled-tasks`, `condition-watch` |
 
 Next to them, `skills/gdgraph/`, `skills/memory/`, `skills/testing/` and so on
 explain each [module](index.md#modules) to the agent.

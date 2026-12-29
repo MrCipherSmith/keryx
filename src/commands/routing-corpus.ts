@@ -264,11 +264,14 @@ export const KNOWN_ROUTING_GAPS: readonly RoutingGap[] = [
  * `folio` adds four positives, all ranking first, and moves no existing case:
  * 294/296 -> 298/300.
  *
+ * `condition-watch` adds four positives, all ranking first, and moves no
+ * existing case: 298/300 -> 302/304.
+ *
  * Raise `RANK1_FIRST` (and `RANK1_TOTAL` if the corpus grew) when routing
  * improves; never lower either without saying which cases regressed.
  */
-export const RANK1_FIRST = 298;
-export const RANK1_TOTAL = 300;
+export const RANK1_FIRST = 302;
+export const RANK1_TOTAL = 304;
 
 export const ROUTING_CORPUS: readonly RoutingCase[] = [
   // ---------------------------------------------------------------- core
@@ -1299,6 +1302,19 @@ export const ROUTING_CORPUS: readonly RoutingCase[] = [
     negatives: [
       { prompt: "every morning at nine summarise the new github issues for me, unattended", owner: "scheduled-tasks" },
       { prompt: "run lint and the tests and the type-check before I call this done", owner: "code-verifier" },
+    ],
+  },
+  {
+    skill: "condition-watch",
+    positives: [
+      "check the site every 10 minutes with a script and call the model only if it is down",
+      "watch the main branch build and spend no tokens while it is green",
+      "следи за сборкой и запускай модель, только если скрипт нашёл ошибку",
+      "напиши скрипт проверки для расписания, чтобы не тратить токены, когда ничего не изменилось",
+    ],
+    negatives: [
+      { prompt: "every morning at nine summarise the new github issues for me, unattended", owner: "scheduled-tasks" },
+      { prompt: "run lint after every edit, set that up as a hook", owner: "hookify" },
     ],
   },
   {

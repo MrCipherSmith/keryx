@@ -19,6 +19,7 @@ import { randomUUID } from "node:crypto";
 import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
 import { unattendedOriginNote, unattendedOriginRefusal } from "../harness/tool/builtin/work-origin";
 import { GRANTED_TOOL_CATALOGUE } from "../trigger/granted-tools";
+import { GATE_SCRIPT_INTERPRETERS, type GateScriptInterpreter } from "../trigger/config";
 import type { ScheduleHost } from "../trigger/install";
 import {
   confirmSchedule,
@@ -67,6 +68,35 @@ function numbers(v: unknown): number[] {
   return Array.isArray(v) ? v.filter((x): x is number => typeof x === "number" && Number.isInteger(x)) : [];
 }
 
+/**
+ * The model's `gate`. Anything malformed is an error, never dropped: a schedule that lost its gate
+ * would start a model turn on every fire.
+ */
+function gateFromToolInput(value: unknown): { readonly gate?: ScheduleRequest["gate"] } | { readonly error: string } {
+  if (value === undefined || value === null) return {};
+  if (typeof value !== "object" || Array.isArray(value)) return { error: "gate: must be an object with a script" };
+  const raw = value as Record<string, unknown>;
+  const { script, interpreter, onlyNew, timeoutSeconds, fallbackIntervalMinutes } = raw;
+  const unknown = Object.keys(raw).filter((k) => !["script", "interpreter", "onlyNew", "timeoutSeconds", "fallbackIntervalMinutes"].includes(k));
+  if (unknown.length > 0) return { error: `gate: unknown field ${unknown.join(", ")}` };
+  if (typeof script !== "string" || script.trim().length === 0) return { error: "gate.script: must be the script's text" };
+  if (interpreter !== undefined && !GATE_SCRIPT_INTERPRETERS.includes(interpreter as GateScriptInterpreter)) {
+    return { error: `gate.interpreter: must be one of ${GATE_SCRIPT_INTERPRETERS.join(", ")}` };
+  }
+  if (onlyNew !== undefined && typeof onlyNew !== "boolean") return { error: "gate.onlyNew: must be true or false" };
+  // `draftSchedule` checks the ranges; here only that a number was given.
+  if (timeoutSeconds !== undefined && num(timeoutSeconds) === undefined) return { error: "gate.timeoutSeconds: must be a number" };
+  if (fallbackIntervalMinutes !== undefined && num(fallbackIntervalMinutes) === undefined) return { error: "gate.fallbackIntervalMinutes: must be a number" };
+  return {
+    gate: {
+      script: { text: script, ...(interpreter !== undefined ? { interpreter: interpreter as GateScriptInterpreter } : {}) },
+      onlyNew: onlyNew !== false,
+      ...(timeoutSeconds !== undefined ? { timeoutSeconds: timeoutSeconds as number } : {}),
+      ...(fallbackIntervalMinutes !== undefined ? { fallbackIntervalMinutes: fallbackIntervalMinutes as number } : {}),
+    },
+  };
+}
+
 /** Turn the model's input into a request, or say what is missing. */
 export function requestFromToolInput(input: Record<string, unknown>, binding: ScheduleToolBinding): ScheduleRequest | { error: string } {
   const defaults = binding.defaults?.();
@@ -86,6 +116,8 @@ export function requestFromToolInput(input: Record<string, unknown>, binding: Sc
   if (provider === undefined) missing.push("provider");
   if (model === undefined) missing.push("model");
   if (missing.length > 0) return { error: `missing ${missing.join(", ")} — ask the operator for what you do not know` };
+  const gate = gateFromToolInput(input["gate"]);
+  if ("error" in gate) return gate;
   const mode = input["permissionMode"];
   const network = input["network"];
   const domains = strings(input["domains"]);
@@ -106,6 +138,7 @@ export function requestFromToolInput(input: Record<string, unknown>, binding: Sc
     ...(ports.length > 0 ? { ports } : {}),
     tools: strings(input["tools"]),
     repos: strings(input["repos"]),
+    ...(gate.gate !== undefined ? { gate: gate.gate } : {}),
   };
 }
 
@@ -172,6 +205,22 @@ export function scheduleTools(binding: ScheduleToolBinding): InteractiveTool[] {
           },
           tools: { type: "array", items: { type: "string", enum: GRANTED_TOOL_CATALOGUE.map((s) => s.id) } },
           repos: { type: "array", items: { type: "string" }, description: "owner/name repositories the granted tools may touch" },
+          gate: {
+            type: "object",
+            description:
+              "a script keryx runs BEFORE each run to decide whether the model is needed. Prints nothing and exits 0: no model turn, no tokens. " +
+              "Each printed line is one work item handed to the turn. Runs OUTSIDE the sandbox as the operator, who reads the whole script on the card. " +
+              "Load the condition-watch skill before writing one.",
+            properties: {
+              script: { type: "string", description: "the script's text; it may not name this project's path or hold a secret" },
+              interpreter: { type: "string", enum: [...GATE_SCRIPT_INTERPRETERS], description: "default sh" },
+              onlyNew: { type: "boolean", description: "default true: a line starts a turn once, not on every run while the condition lasts" },
+              timeoutSeconds: { type: "integer", description: "default 600" },
+              fallbackIntervalMinutes: { type: "integer", description: "a FAILING script starts one full model run at most this often (default 60, max 10080)" },
+            },
+            required: ["script"],
+            additionalProperties: false,
+          },
         },
         required: ["name", "cadence", "prompt"],
         additionalProperties: false,
@@ -185,6 +234,14 @@ export function scheduleTools(binding: ScheduleToolBinding): InteractiveTool[] {
       if ("error" in request) return request;
       const unasked = unattendedOriginRefusal(ctx?.workOrigin?.current(), request.permissionMode);
       if (unasked !== undefined) return { error: unasked };
+      // A gate script acts without asking in every permission mode, so the same origins may not bring one.
+      if (request.gate !== undefined && unattendedOriginRefusal(ctx?.workOrigin?.current(), "auto") !== undefined) {
+        return {
+          error:
+            "a gate script runs outside the sandbox without asking, and work that began with a Telegram or Team Hub message asks before every action. " +
+            "Propose the schedule without a gate, or tell the operator to ask for it in their own keryx shell or Keryx Desktop",
+        };
+      }
       const drafted = await draftSchedule(request, {
         projectRoot: binding.projectRoot,
         checkCredential: binding.checkCredential ?? defaultCheckCredential,

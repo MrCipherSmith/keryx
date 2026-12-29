@@ -5,6 +5,17 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A schedule can wake the model only when something happened. Ask the agent for "check every 10 minutes, but spend no tokens while all is well": the new `condition-watch` skill writes a small check script, tests it and proposes the schedule. The confirmation card shows the whole script, which is stored and signed with the schedule. On the command line: `keryx schedule add --gate-script <file>`.
+- `--gate-only-new`: a condition that lasts starts the model once, not on every run. It counts as new again after it has cleared. Schedules the agent proposes with a script have this on.
+- `keryx schedule show` prints the schedule's gate.
+
+### Fixed
+
+- `keryx schedule add` from a keryx installed with npm or bun refused every schedule with "keryx is running from --no-env-file, inside this project". Keryx Desktop's own keryx was not affected.
+- A scheduled run whose message was blocked by a policy hook, for example because the machine has no sandbox, was recorded as `ok` with an empty report. It is now `failed`, with the reason.
+
 ### Changed
 
 - Work intake speaks English everywhere: the `/intake` window, the sidebar line, `keryx intake`, and the cards, buttons and replies in Telegram. The last row of a question in the shell is now `Other answer…` (before: `Свой ответ…`), like the button in Telegram. Cards sent before the update keep their old text, and their buttons still work. `--json` output is the same, except for the human-readable texts inside it (`line`, `disabledReason`).

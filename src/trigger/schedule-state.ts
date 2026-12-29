@@ -20,6 +20,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { isNotFound, writeFileAtomic } from "../lib/fs";
 import { keryxLocksDir } from "../lib/maintenance-lock";
+import { parseGateSeen, type GateSeen } from "./gate-seen";
 
 export interface ScheduleNotificationState {
   /** sha256 (hex) of the block last handed to delivery; absent once a later run reported it was not blocked. */
@@ -33,6 +34,8 @@ export interface ScheduleRunState {
   /** When the gate's last FALLBACK full run was started (ISO-8601). */
   readonly lastFallbackAt?: string;
   readonly lastNotification?: ScheduleNotificationState;
+  /** An `onlyNew` gate's memory of the items it last printed (`./gate-seen.ts`). */
+  readonly gateSeen?: GateSeen;
 }
 
 export type ScheduleStateRead =
@@ -73,8 +76,11 @@ function parseState(text: string): ScheduleRunState | undefined {
     if (key !== undefined && (typeof key !== "string" || !BLOCK_KEY_SHAPE.test(key))) return undefined;
     lastNotification = { at: n["at"], ...(typeof key === "string" ? { blockKey: key } : {}) };
   }
+  const gateSeen = record["gateSeen"] === undefined ? undefined : parseGateSeen(record["gateSeen"]);
+  if (record["gateSeen"] !== undefined && gateSeen === undefined) return undefined;
   return {
     version: 1,
+    ...(gateSeen !== undefined ? { gateSeen } : {}),
     ...(typeof fallback === "string" ? { lastFallbackAt: fallback } : {}),
     ...(lastNotification !== undefined ? { lastNotification } : {}),
   };

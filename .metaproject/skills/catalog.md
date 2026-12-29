@@ -53,6 +53,7 @@ Resolution order:
 | claude-md-management | platform | Maintain CLAUDE.md and related agent entrypoint guidance. | gdskills/platform/claude-md-management/SKILL.md |
 | hookify | platform | Use hook guidance for safe hook design and installation. | gdskills/platform/hookify/SKILL.md |
 | scheduled-tasks | platform | Propose operator-confirmed scheduled background agent tasks with schedule_create. | gdskills/platform/scheduled-tasks/SKILL.md |
+| condition-watch | platform | Write and test a check script that wakes a scheduled model run only when a condition holds. | gdskills/platform/condition-watch/SKILL.md |
 | api-truth | quality | Write dependency calls against the version installed here, and mark the ones that went out unchecked. | gdskills/quality/api-truth/SKILL.md |
 | changelog | quality | Generate changelog or release notes from commits, tags, or date ranges. | gdskills/quality/changelog/SKILL.md |
 | db-migrate | quality | Guide database migration creation, apply, rollback, status, and verification flows. | gdskills/quality/db-migrate/SKILL.md |
