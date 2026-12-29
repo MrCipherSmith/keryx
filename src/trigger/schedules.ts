@@ -26,11 +26,13 @@ import {
   DEFAULT_GATE_FALLBACK_MINUTES,
   DEFAULT_GATE_TIMEOUT_SECONDS,
   GATE_MAX_STDOUT_BYTES,
+  gateScriptProblems,
   loadTriggersConfig,
   triggerEntryProblems,
   type AgentTaskAction,
   type AgentTaskGate,
   type ConfirmedRunner,
+  type GateScriptInterpreter,
   type TriggerEntry,
 } from "./config";
 import { nextCronRuns, parseCadence } from "./cron";
@@ -54,9 +56,12 @@ import { REVIEW_STALL_MINUTES_DEFAULT } from "./review-config";
 import { addConfirmedSchedule, removeStoredSchedule, setScheduleEnabled, triggerReportsDir } from "./store";
 import { configDirInsideProjectReason, scheduleKeyPath } from "./schedule-key";
 import { pinGrantedBinary, resolvesInsideProject, type BinaryPin } from "./granted-binary";
-import { gateArgumentPaths, GATE_MAX_STDERR_BYTES, pinGate } from "./gate";
+import { gateArgumentPaths, GATE_MAX_STDERR_BYTES, gateScriptProjectProblem, pinGate } from "./gate";
+import { GATE_ITEM_MAX_ATTEMPTS } from "./gate-seen";
 import { GATE_MAX_ITEMS } from "./gate-guard";
+import { readScheduleState, writeScheduleState } from "./schedule-state";
 import { verifyStoredSchedule } from "./schedule-verify";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import { cardSafe } from "../lib/card-safe";
 import { reviewRepositories } from "../review/board-github";
 
@@ -122,9 +127,13 @@ export interface ScheduleRequest {
    * Flow 562: a command run before each model turn to find work (`../trigger/gate.ts`).
    * `command[0]` is a program on PATH or an absolute path; the rest are its arguments,
    * passed verbatim (no shell). Pinned and signed with the schedule. Not for a digest or a review.
+   * Instead of `command`, `script` is the text of a script, stored and signed inside the schedule.
    */
   readonly gate?: {
-    readonly command: readonly string[];
+    readonly command?: readonly string[];
+    readonly script?: { readonly text: string; readonly interpreter?: GateScriptInterpreter };
+    /** Start a turn only for items no earlier run finished with. */
+    readonly onlyNew?: boolean;
     readonly timeoutSeconds?: number;
     readonly fallbackIntervalMinutes?: number;
     readonly failOn?: readonly string[];
@@ -265,7 +274,8 @@ export async function draftSchedule(request: ScheduleRequest, ctx: DraftContext)
   // every later install and resume. Like a granted binary, it may not come from the
   // project: an agent can edit the project's source, and the timer would then run its edit.
   const runnerNow = currentRunner(ctx.host ?? {});
-  const insideRunner = runnerNow.argv.find((file) => resolvesInsideProject(ctx.projectRoot, file));
+  // The flags keryx passes to bun are not files: resolved against the cwd (the project), they would always look inside it.
+  const insideRunner = runnerNow.argv.filter((token) => !SAFE_BUN_SPAWN_ARGS.includes(token)).find((file) => resolvesInsideProject(ctx.projectRoot, file));
   if (insideRunner !== undefined) {
     problems.push(
       `runner: keryx is running from ${insideRunner}, inside this project — a timer would run project files an agent can edit. ` +
@@ -278,7 +288,9 @@ export async function draftSchedule(request: ScheduleRequest, ctx: DraftContext)
     if (isDigest || request.review !== undefined) {
       problems.push("gate: a gate belongs to a free-form agent task — not to a digest or a review");
     } else {
-      const pinned = pinGate(request.gate.command, ctx.projectRoot);
+      const script = request.gate.script;
+      const pinned = script === undefined ? pinGate(request.gate.command ?? [], ctx.projectRoot) : pinScript(script, ctx.projectRoot);
+      if (script !== undefined && request.gate.command !== undefined) problems.push("gate: give either a command or a script, not both");
       if (!pinned.ok) problems.push(...pinned.problems);
       else {
         gate = {
@@ -286,6 +298,7 @@ export async function draftSchedule(request: ScheduleRequest, ctx: DraftContext)
           ...(request.gate.timeoutSeconds !== undefined ? { timeoutSeconds: request.gate.timeoutSeconds } : {}),
           ...(request.gate.fallbackIntervalMinutes !== undefined ? { fallbackIntervalMinutes: request.gate.fallbackIntervalMinutes } : {}),
           ...(request.gate.failOn !== undefined && request.gate.failOn.length > 0 ? { failOn: [...request.gate.failOn] } : {}),
+          ...(request.gate.onlyNew === true ? { onlyNew: true } : {}),
         };
       }
     }
@@ -372,6 +385,18 @@ export async function draftSchedule(request: ScheduleRequest, ctx: DraftContext)
   return { ok: true, draft };
 }
 
+/** An inline gate script: only its interpreter is a file to pin; the text goes into the signed entry. */
+function pinScript(script: { readonly text: string; readonly interpreter?: GateScriptInterpreter }, projectRoot: string): ReturnType<typeof pinGate> | { readonly ok: true; readonly gate: Pick<AgentTaskGate, "argv" | "pin" | "script"> } {
+  const text = script.text.replace(/\r\n/g, "\n");
+  const problems = gateScriptProblems(text).map((p) => `gate script: ${p}`);
+  const named = gateScriptProjectProblem(projectRoot, text);
+  if (named !== undefined) problems.push(`gate: ${named}`);
+  const pinned = pinGate([script.interpreter ?? "sh"], projectRoot);
+  if (!pinned.ok) problems.push(...pinned.problems);
+  if (problems.length > 0 || !pinned.ok) return { ok: false, problems };
+  return { ok: true, gate: { ...pinned.gate, script: text } };
+}
+
 function renderCard(input: {
   request: ScheduleRequest;
   tools: readonly string[];
@@ -448,11 +473,15 @@ function renderCard(input: {
  * Flow 562: what the card says about a gate. The operator confirms exactly this command.
  * The limits are read from the constants that enforce them, never restated as literals.
  */
-function gateCardLines(gate: AgentTaskGate): string[] {
+export function gateCardLines(gate: AgentTaskGate): string[] {
   const pinnedArgs = Object.entries(gate.argPins ?? {});
   const namesPaths = gate.argv.slice(1).some((arg) => gateArgumentPaths(arg).some((p) => path.isAbsolute(p)));
+  const script = gate.script?.replace(/\n$/, "").split("\n");
   return [
-    `gate (run by keryx OUTSIDE the sandbox with YOUR credentials and network, before every model turn): ${gate.argv.map((a) => JSON.stringify(a)).join(" ")}`,
+    `gate (run by keryx OUTSIDE the sandbox with YOUR credentials and network, before every model turn): ${gate.argv.map((a) => JSON.stringify(a)).join(" ")}${script !== undefined ? " <the script below>" : ""}`,
+    ...(script !== undefined
+      ? [`  script, ${script.length} line(s), stored in the schedule and signed; READ IT, your yes lets it run unattended:`, ...script.map((line, i) => `  ${String(i + 1).padStart(3)}| ${line}`)]
+      : []),
     `  program pinned: ${gate.pin.realpath}${gate.pin.interpreter !== undefined ? ` (script; interpreter ${gate.pin.interpreter.realpath} pinned)` : ""}; runs from an empty directory, no shell`,
     ...(pinnedArgs.length > 0
       ? [`  argument files pinned: ${pinnedArgs.map(([index, pin]) => `${JSON.stringify(pin.realpath)} (argument ${index})`).join(", ")}`]
@@ -461,6 +490,9 @@ function gateCardLines(gate: AgentTaskGate): string[] {
       ? ["  a gate may not create or rewrite the files its arguments name: a changed pinned file, or a file that appears later at a path an argument names, refuses the run (keep state in \"handled:\" lines)"]
       : []),
     `  no output → no model turn ("skipped, no work"); each output line is a work item passed to the turn (redacted, at most ${GATE_MAX_ITEMS}); a "handled: <item>" line removes that item`,
+    ...(gate.onlyNew === true
+      ? [`  only new items: an item an earlier run finished with starts no turn while the gate keeps printing it; once the gate stops printing it, it counts as new again (a failed turn is retried, at most ${GATE_ITEM_MAX_ATTEMPTS} times)`]
+      : []),
     `  limits: ${gate.timeoutSeconds ?? DEFAULT_GATE_TIMEOUT_SECONDS}s timeout, ${GATE_MAX_STDOUT_BYTES / 1024} KB output, ${GATE_MAX_STDERR_BYTES / 1024} KB stderr; a network or credential failure starts nothing; any other failure${gate.failOn !== undefined ? ` (or output matching ${gate.failOn.map((p) => `/${p}/`).join(", ")})` : ""} starts one full run at most every ${gate.fallbackIntervalMinutes ?? DEFAULT_GATE_FALLBACK_MINUTES} min`,
   ];
 }
@@ -603,11 +635,20 @@ export async function scheduleVerification(projectRoot: string, name: string): P
   return verified.ok ? verified : { ok: false, reason: verified.reason };
 }
 
+/** An `onlyNew` gate's memory goes with its schedule: the same one created again must start fresh. Best effort. */
+async function forgetGateItems(projectRoot: string, name: string): Promise<void> {
+  const read = await readScheduleState(projectRoot, name);
+  if (read.state !== "present" || read.value.gateSeen === undefined) return;
+  const { gateSeen: _forgotten, ...rest } = read.value;
+  await writeScheduleState(projectRoot, name, rest).catch(() => {});
+}
+
 /** Remove: uninstall the timer (only our own files) and delete the entry. Callers confirm first. */
 export async function removeSchedule(projectRoot: string, name: string, host: ScheduleHost = {}): Promise<{ removed: readonly string[]; skipped: readonly string[] }> {
   const entry = findSchedule(projectRoot, name);
   const result = entry.action.digest !== undefined ? { removed: [], skipped: [] } : await uninstallSchedule(projectRoot, name, entry.fire.cron, host, entry.install);
   await removeStoredSchedule(projectRoot, name);
+  await forgetGateItems(projectRoot, name);
   return result;
 }
 

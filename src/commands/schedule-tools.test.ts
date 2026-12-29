@@ -268,4 +268,33 @@ describe("flow 302: schedule_create refuses a missing credential before drafting
     expect(existsSync(scheduleStorePath(root))).toBe(false);
     expect(await readdir(unitDir)).toEqual([]);
   });
+
+  test("a gate script is on the card in full, new items only by default; a malformed gate is refused, never dropped", async () => {
+    const [create] = scheduleTools({
+      projectRoot: root,
+      defaults: () => ({ provider: "anthropic", model: "m" }),
+      host: host(),
+      env: {},
+      checkCredential: async () => ({ ok: true }),
+    });
+    const ask = { name: "watch", cadence: "every 10 minutes", prompt: "explain the failure" };
+    const withGate = { ...ask, gate: { script: "set -eu\necho red\n", fallbackIntervalMinutes: 1440 } };
+    const shown = await create!.confirmation!(withGate);
+    if ("error" in shown) throw new Error(shown.error);
+    const card = shown.card.join("\n");
+    expect(card).toContain("1| set -eu");
+    expect(card).toContain("2| echo red");
+    expect(card).toContain("only new items");
+    expect(card).toContain("at most every 1440 min");
+    const done = await create!.invoke(withGate, { confirmationToken: shown.token! });
+    expect(done.isError).toBe(false);
+    const stored = loadTriggersConfig(root).triggers.find((t) => t.name === "watch");
+    expect(stored?.action.kind === "agent-task" ? stored.action.gate : undefined).toMatchObject({ script: "set -eu\necho red\n", onlyNew: true });
+
+    // It acts without asking in any mode, so a message from outside may not bring one.
+    expect(await create!.confirmation!({ ...withGate, name: "other" }, { workOrigin: { current: () => "telegram", join: () => undefined } })).toMatchObject({ error: expect.stringContaining("runs outside the sandbox without asking") });
+    for (const gate of ["echo x", {}, { script: "" }, { script: "echo x", interpreter: "perl" }, { script: "echo x", onlyNew: "yes" }, { script: "echo x", command: ["sh"] }, { script: "echo x", timeoutSeconds: "60" }]) {
+      expect(await create!.confirmation!({ ...ask, name: "other", gate })).toMatchObject({ error: expect.stringContaining("gate") });
+    }
+  });
 });

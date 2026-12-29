@@ -1,6 +1,6 @@
 ---
 name: scheduled-tasks
-description: "Use when the operator asks for something to happen repeatedly in the background on a cadence (every 4 hours check my PRs, each morning summarise new issues) and a keryx schedule should be proposed with schedule_create. NOT for: one-off work done now (just do it), or git-event triggers declared in triggers.json (see hookify)."
+description: "Use when the operator asks for something to happen repeatedly in the background on a cadence (every 4 hours check my PRs, each morning summarise new issues) and a keryx schedule should be proposed with schedule_create. NOT for: one-off work done now (just do it), git-event triggers declared in triggers.json (see hookify), or waking the model only when a condition holds (see condition-watch)."
 triggers:
   - "schedule a task"
   - "every 4 hours"
@@ -35,9 +35,9 @@ operator reads in the shell's Schedules section.
 - **Permission mode**: ASK which one the unattended run uses: `ask` (commands
   needing approval are DENIED), `trust` (non-destructive commands run in the
   sandbox) or `auto` (all but credential-touching ones run in the sandbox).
-- **Cost** (optional): `rates` (USD per million tokens) only prices the report;
-  `ceilingUsd` is informational. Cost is reported, never a limit. No price
-  table: if rates are unknown, leave them out. Never guess them.
+- **Cost** (optional): `rates` (USD per million tokens) only prices the report; `ceilingUsd` is
+  informational. Cost is never a limit. If rates are unknown, leave them out; never guess them.
+- **Gate**: when most runs would find nothing to do, follow condition-watch: a script decides first.
 
 ### Step 2: Grant only what the task needs
 - `tools`: pick from the fixed catalogue: `gh.pr.list`, `gh.pr.view`,

@@ -485,6 +485,11 @@ export const BUNDLED_GDSKILLS: BundledSkill[] = [
     "Grant only the catalogue tools and repositories the task needs; keep the network off.",
     "Never confirm, install or enable linger yourself — the operator confirms the card.",
   ]),
+  skill("condition-watch", "platform", ["recommended", "full"], "Write and test a check script that wakes a scheduled model run only when a condition holds.", [
+    "Split the request into a condition a script can check and the work the model does with each item.",
+    "Run the script in the timer's environment and see it answer both ways before proposing it.",
+    "Attach it with schedule_create's gate; the operator reads the script on the card and confirms.",
+  ]),
   skill("hookify", "platform", ["full"], "Use hook guidance for safe hook design and installation.", [
     "Detect existing hooks and preserve user content.",
     "Install idempotent managed blocks.",

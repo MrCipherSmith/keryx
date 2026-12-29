@@ -66,6 +66,33 @@ keryx schedule remove pr-check
 - `keryx schedule add --review-pr <url>` [reviews a pull request](autonomous-review.md) with nobody at the keyboard.
 - `--gate <program>` runs a check of your own first, and starts the model only when there is something to do.
 
+### Start the model only when something happened
+
+Many tasks check a condition and find nothing most of the time. Let a script do the check: it costs no tokens, and the model starts only when the script prints something. Ask the agent in `keryx shell` or Keryx Desktop:
+
+> Every 10 minutes check whether the build on main of owner/name failed. If it did, explain why. Do not spend tokens while it is green.
+
+The agent uses the `condition-watch` skill. It writes a short script, runs it the way the timer will, checks that it answers both ways, and proposes the schedule. The confirmation card shows the whole script. Read it: it runs outside the sandbox with your account.
+
+| The script | What happens |
+|---|---|
+| Prints nothing | The run is recorded as `skipped-no-work`. No model, no cost |
+| Prints lines | One run, with those lines as its list of work |
+| Prints the same lines again | Nothing, until they disappear and come back |
+| Cannot reach the network, or is not signed in | Recorded as `gate-unreachable`. No model |
+| Fails in another way | One full run, at most once in the interval on the card |
+
+With your own script, use the command line:
+
+```bash
+keryx schedule add --name watch-build --every "every 10 minutes" \
+  --prompt "Explain why each listed run failed. If there is no list, report the script's error." \
+  --provider anthropic --model <model> \
+  --gate-script ./check-build.sh --gate-only-new --gate-fallback-minutes 1440
+```
+
+An update of the system can replace the interpreter (`sh`, `python3`). keryx then refuses to run the schedule until you create it again, because the program is not the one you confirmed. `keryx schedule list` shows the refusal.
+
 ## React to git events with triggers
 
 You write triggers by hand in `.metaproject/triggers.json`:

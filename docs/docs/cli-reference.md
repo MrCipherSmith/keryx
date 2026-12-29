@@ -3319,7 +3319,8 @@ keryx schedule add --name <name> --every "<cadence>" --prompt "<task>" \
     --provider <p> --model <m> [--mode ask|trust|auto] [--rates <in>,<out>] [--ceiling <usd>] \
     [--max-seconds 600] [--network off|full|allowlist] \
     [--domain example.com]... [--port <n>]... [--tool <id>]... [--repo owner/name]... [--backend systemd|launchd|cron] \
-    [--gate <program> [--gate-arg <arg>]... [--gate-timeout <seconds>] [--gate-fallback-minutes N] [--gate-fail-on <regex>]...] [--yes]
+    [--gate <program> [--gate-arg <arg>]... [--gate-timeout <seconds>] [--gate-fallback-minutes N] [--gate-fail-on <regex>]...] \
+    [--gate-script <file> [--gate-interpreter sh|bash|python3|node]] [--gate-only-new] [--yes]
 keryx schedule add --digest --name <name> --every "<cadence>" \
     --provider <p> --model <m> [--rates <in>,<out>] [--ceiling <usd>] \
     [--repo owner/name]... [--topic <name>] [--memory-mb 512] [--max-seconds 600] [--yes]
@@ -3386,6 +3387,18 @@ whether there is work, so a schedule that fires often costs nothing when nothing
 passed verbatim, in order — there is no shell. Write `--gate-arg=<arg>` for an argument that
 starts with `-`. A gate belongs to a free-form task, not to `--digest` or `--review-pr`.
 
+- **A script instead of a program.** `--gate-script <file>` takes the text of a short script (at
+  most 150 lines) and stores it inside the signed schedule. The card and `keryx schedule show`
+  print it in full, and the file is not needed afterwards. `--gate-interpreter` is `sh` (default),
+  `bash`, `python3` or `node`; the interpreter is pinned. A script that names this project's path is
+  refused. An agent can write such a script and propose it with `schedule_create` (`gate.script`);
+  you read it on the card before it can run. See
+  [Start the model only when something happened](guides/automate-work.md#start-the-model-only-when-something-happened).
+- **Only new items.** With `--gate-only-new`, a line starts a turn once, not on every fire while
+  the gate keeps printing it. A line the gate stops printing is forgotten, so a condition that
+  clears and comes back counts as new. A line whose turn failed is offered again, at most three
+  times. `schedule_create` turns this on by default. keryx keeps only hashes of the lines, in the
+  schedule's state file; if that file cannot be read or written, nothing starts (`gate-failed`).
 - **What its output means.** No output (or only `handled:` lines) records `skipped-no-work` and
   starts no model turn. Every other non-blank line is a work item: the items are redacted like
   granted-tool output, cut to 500 characters each, and at most 50 are appended to the turn's

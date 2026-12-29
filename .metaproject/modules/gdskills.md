@@ -50,6 +50,7 @@ Native bundled Metaproject working skills and orchestrators.
 - `claude-md-management`: Maintain CLAUDE.md and related agent entrypoint guidance.
 - `hookify`: Use hook guidance for safe hook design and installation.
 - `scheduled-tasks`: Propose operator-confirmed scheduled background agent tasks with schedule_create.
+- `condition-watch`: Write and test a check script that wakes a scheduled model run only when a condition holds.
 
 ### quality
 
