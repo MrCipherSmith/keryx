@@ -83,10 +83,10 @@ export async function connectMachine(socketUrl: string, machine: { machineId: st
     if (index >= 0) { const waiter = pending.splice(index, 1)[0]!; clearTimeout(waiter.timer); waiter.resolve(frame); }
     else frames.push(frame);
   });
-  const next = (type: string) => new Promise<Record<string, unknown>>((resolve, reject) => {
+  const next = (type: string, timeoutMs = 1500) => new Promise<Record<string, unknown>>((resolve, reject) => {
     const index = frames.findIndex((frame) => frame.type === type);
     if (index >= 0) { resolve(frames.splice(index, 1)[0]!); return; }
-    const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${type}`)), 1500);
+    const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${type}`)), timeoutMs);
     pending.push({ predicate: (frame) => frame.type === type, resolve, reject, timer });
   });
   await new Promise<void>((resolve, reject) => { socket.addEventListener("open", () => resolve(), { once: true }); socket.addEventListener("error", () => reject(new Error("Machine upgrade failed")), { once: true }); });

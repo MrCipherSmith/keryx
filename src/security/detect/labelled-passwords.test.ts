@@ -228,5 +228,6 @@ test("hostile text is read in linear time", () => {
   detectLabelledPasswords(`password:${" ".repeat(200_000)}x`);
   detectLabelledPasswords(`${"| password ".repeat(4_000)}|\n${"|---".repeat(4_000)}|\n${"| a ".repeat(4_000)}|`);
   detectLabelledPasswords(`password: ${"a-".repeat(100_000)}`);
-  expect(performance.now() - started).toBeLessThan(3_000);
-});
+  // The limit tells linear from quadratic, not fast from slow: a loaded CI runner needed 3.1 s for linear work.
+  expect(performance.now() - started).toBeLessThan(15_000);
+}, 60_000);

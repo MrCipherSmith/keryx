@@ -863,6 +863,7 @@ describe("negation-aware scoring against the real bundled catalog (flow 334)", (
       }
       expect(failing).toBeLessThanOrEqual(231);
     },
-    30000,
+    // Measured in CI: 1.6 s to 30.8 s for the same scan in the one-process run.
+    120_000,
   );
 });
