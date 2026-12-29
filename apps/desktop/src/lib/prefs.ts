@@ -61,6 +61,8 @@ export interface Prefs {
   sidePanelSub: Partial<SideSub>;
   /** The side panel's width in pixels. */
   sidePanelWidth: number;
+  /** The chat's width in pixels while a document is in the centre (`documentLayout`). */
+  documentChatWidth: number;
   /** Folded section ids in the GitHub group (Stage 4), each one of `GITHUB_SECTIONS`; kept here so Stage 3 prefs match §5.1. */
   githubCollapsedSections: string[];
   /** Per session: the user's choice to show (true) or fold (false) its subagents in the sidebar; absent = automatic. */
@@ -146,6 +148,23 @@ export function fitSidePanelWidth(stored: number, windowWidth: number, sidebarWi
   );
   return Math.round(Math.max(SIDE_PANEL_FLOOR, Math.min(wanted, room)));
 }
+/** Beside a document the chat may be narrower than `CHAT_MIN`: the document is what is read. */
+export const DOCUMENT_CHAT_MIN = 380;
+const DOCUMENT_MIN = 420;
+
+/**
+ * The work area while a document is in the centre: sessions, document, chat. `left` is where the document starts after
+ * the project rail (the docked session sidebar's drawn width), `chat` the chat column's width, `chatMax` its limit.
+ * Undefined when the window has no room for both; the document then opens as any side panel does.
+ */
+export function documentLayout(windowWidth: number, sidebarWidth: number, storedChat: number): { left: number; chat: number; chatMax: number } | undefined {
+  // `.session-view.with-sidebar` in styles.css draws the sidebar at clamp(200px, width, 20vw).
+  const left = sidebarWidth === 0 ? 0 : Math.max(200, Math.min(sidebarWidth, windowWidth * 0.2));
+  const room = Math.floor(windowWidth - RAIL_W - SIDE_GROUP_RAIL_W - left);
+  const chatMax = room - DOCUMENT_MIN;
+  if (!(chatMax >= DOCUMENT_CHAT_MIN)) return undefined;
+  return { left, chat: Math.round(Math.min(chatMax, Math.max(DOCUMENT_CHAT_MIN, storedChat))), chatMax };
+}
 export const SESSION_SIDEBAR_MIN = 200;
 export const SESSION_SIDEBAR_MAX = 560;
 
@@ -165,6 +184,7 @@ const DEFAULTS: Prefs = {
   sidePanel: null,
   sidePanelSub: { ...DEFAULT_SIDE_SUB },
   sidePanelWidth: 520,
+  documentChatWidth: 440,
   githubCollapsedSections: [...DEFAULT_GITHUB_COLLAPSED],
   subagentTree: {},
   speakReplies: false,
@@ -264,6 +284,8 @@ export function parsePrefs(raw: string | null): Prefs {
         typeof merged.sidePanelWidth === "number" && Number.isFinite(merged.sidePanelWidth)
           ? Math.min(SIDE_PANEL_MAX, Math.max(SIDE_PANEL_MIN, merged.sidePanelWidth))
           : DEFAULTS.sidePanelWidth,
+      documentChatWidth:
+        typeof merged.documentChatWidth === "number" && Number.isFinite(merged.documentChatWidth) ? merged.documentChatWidth : DEFAULTS.documentChatWidth,
       // §5.1: a section id this build does not know (an older or newer build's, or junk) is dropped.
       githubCollapsedSections: Array.isArray(merged.githubCollapsedSections)
         ? merged.githubCollapsedSections.filter((s): s is string => typeof s === "string" && GITHUB_SECTION_SET.has(s))

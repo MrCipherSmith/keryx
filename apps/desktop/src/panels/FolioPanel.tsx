@@ -3,7 +3,8 @@ import { Button, IconButton } from "../components/Button";
 import { Icon } from "../components/Icon";
 import { EmptyState, overlayOpen } from "../components/ui";
 import { folioHub, folioList, folioOpen, folioSave, type Folio, type FolioFormat, type OpenFolio } from "../platform/folios";
-import { FOLIO_FOLDER, onOpenFolioRequest } from "./folioBus";
+import { FlowDraftActions } from "./FlowDraftActions";
+import { FOLIO_FOLDER, flowDraftOf, onOpenFolioRequest, setShownFolio } from "./folioBus";
 import { FolioShareDialog } from "./FolioShareDialog";
 import { useWorktreeRefresh } from "./useWorktreeRefresh";
 import "./FolioPanel.css";
@@ -24,6 +25,8 @@ interface FolioPanelProps {
   cwd: string;
   visible: boolean;
   api?: FolioApi;
+  /** Shows a flow on the Flows board. */
+  onOpenFlow?: (dir: string) => void;
 }
 
 /** The Folios group of the side panel: the project's folios, and one of them shown in an isolated frame. */
@@ -31,7 +34,7 @@ export function FolioPanel(props: FolioPanelProps) {
   return <ProjectFolios key={props.cwd} {...props} />;
 }
 
-function ProjectFolios({ cwd, visible, api = REAL_API }: FolioPanelProps) {
+function ProjectFolios({ cwd, visible, api = REAL_API, onOpenFlow }: FolioPanelProps) {
   const [folios, setFolios] = useState<Folio[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   /** The shown folio's path; null shows the list. */
@@ -40,6 +43,11 @@ function ProjectFolios({ cwd, visible, api = REAL_API }: FolioPanelProps) {
 
   // Asking again for the folio on screen reads it again: the agent has changed it.
   useEffect(() => onOpenFolioRequest((path) => { setActive(path); refresh(); }), [refresh]);
+
+  useEffect(() => {
+    setShownFolio(active);
+    return () => setShownFolio(null);
+  }, [active]);
 
   const showList = visible && active === null;
   useEffect(() => {
@@ -53,7 +61,7 @@ function ProjectFolios({ cwd, visible, api = REAL_API }: FolioPanelProps) {
   }, [api, cwd, showList, revision]);
 
   if (active !== null) {
-    return <FolioView key={active} cwd={cwd} path={active} visible={visible} revision={revision} api={api} onBack={() => setActive(null)} />;
+    return <FolioView key={active} cwd={cwd} path={active} visible={visible} revision={revision} api={api} onOpenFlow={onOpenFlow} onBack={() => setActive(null)} />;
   }
   return (
     <div className="folio-panel" data-testid="folio-panel">
@@ -92,10 +100,11 @@ interface FolioViewProps {
   visible: boolean;
   revision: number;
   api: FolioApi;
+  onOpenFlow?: ((dir: string) => void) | undefined;
   onBack: () => void;
 }
 
-function FolioView({ cwd, path, visible, revision, api, onBack }: FolioViewProps) {
+function FolioView({ cwd, path, visible, revision, api, onOpenFlow, onBack }: FolioViewProps) {
   const [shown, setShown] = useState<OpenFolio | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -145,6 +154,7 @@ function FolioView({ cwd, path, visible, revision, api, onBack }: FolioViewProps
     setSaved(result);
   };
 
+  const draft = flowDraftOf(path);
   const title = shown?.title ?? path.slice(path.lastIndexOf("/") + 1);
   return (
     <div className="folio-panel folio-view" data-expanded={expanded} data-testid="folio-view">
@@ -153,6 +163,7 @@ function FolioView({ cwd, path, visible, revision, api, onBack }: FolioViewProps
           <Icon name="arrowLeft" size={13} />
         </IconButton>
         <strong className="folio-title" title={path}>{title}</strong>
+        {draft === undefined ? null : <FlowDraftActions cwd={cwd} draft={draft} version={shown?.url ?? null} onOpenFlow={onOpenFlow} />}
         <Button size="sm" onClick={() => setSharing(true)}>Share</Button>
         <Button size="sm" disabled={saving !== null} onClick={() => void save("html")}>Save HTML</Button>
         <Button size="sm" disabled={saving !== null} onClick={() => void save("pdf")}>{saving === "pdf" ? "Saving PDF…" : "Save PDF"}</Button>

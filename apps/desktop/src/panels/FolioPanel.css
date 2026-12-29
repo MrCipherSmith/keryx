@@ -21,3 +21,5 @@
 .folio-share-link { display: flex; gap: var(--sp-2); }
 .folio-share-link > input { flex: 1; min-width: 0; }
 .folio-share-error { color: var(--danger); }
+.folio-draft-state { flex: none; color: var(--warn); font-size: var(--fs-sm); }
+.folio-draft-error { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--danger); font-size: var(--fs-sm); }

@@ -221,6 +221,7 @@ pub fn run() {
             review_window::review_owner_state,
             review_window::review_turn_ended,
             flows::flows_create,
+            flows::flows_draft,
             flows::flows_list,
             flows::flows_get,
             flows::flows_action,

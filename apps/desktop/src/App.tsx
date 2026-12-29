@@ -54,7 +54,8 @@ import { assertReviewLaunch, assertSessionReviewBudget, reviewContinueTurn, revi
 import { modelChoices, providerOf } from "./session/Composer";
 import { IssuesView } from "./issues/IssuesView";
 import { useIssueWork } from "./issues/IssueWork";
-import { FlowsBoard, type FlowFilters } from "./flows/FlowsBoard";
+import { useFlowDraftPage } from "./panels/useFlowDraftPage";
+import { DISCUSS_FLOW_PROMPT, FlowsBoard, type FlowFilters } from "./flows/FlowsBoard";
 import type { LinkedSession } from "./flows/FlowDetail";
 import { boundSessions, sessionFlags, type SessionSubject } from "./acp/types";
 import { flowPrompt, prSubject, prWorkFlow, reviewLaunchTarget, sendReviewTurn, subjectOpener, withPendingSubjects, type PrFlowOffer, type ReviewTurnTarget, type SubjectSessionTarget } from "./review/prWork";
@@ -408,6 +409,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   paletteOpen.current = palette !== null;
   const narrow = useNarrow(1000);
   const { state } = s;
+  useFlowDraftPage(state.sessionId, state.items);
 
   const activity = useMemo(() => projectActivity(s.marks), [s.marks]);
   const menuIndex = useMemo(() => isTauri() ? new Map(state.sessions.map(session => [session.sessionId, session])) : null, [state.sessions]);
@@ -1171,6 +1173,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       view={view}
       onView={go}
       assistantAttention={assistantAttention}
+      onOpenFlow={openFlow}
       onProjectSettings={openProjectSettings}
       onManageProjects={() => openSettings("projects")}
       title={<span className="truncate">{view === "session" || view === "settings" || view === "assistant" ? viewTitle : `${projectName} · ${viewTitle}`}</span>}
@@ -1216,6 +1219,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
         <div className="view" hidden={view !== "flows"}>
           <FlowsBoard onOpenIssue={dir => github.open({ kind: "issue-origin", origin: { flowDir: dir } })} navigation={linkedFlow} onNavigationHandled={flowNavigationHandled} cwd={cwd} flows={flows}
             filters={flowFilters} onFiltersChange={setFlowFilters} linkedSessions={linkedSessions}
+            onDiscuss={() => { showView("session"); void openSessionWith(DISCUSS_FLOW_PROMPT); }}
             onOpenSession={(card) => void openSessionWith(card.prUrl ?? `.metaproject/flows/${card.dir}`, card)} onWorkOn={(c, target) => void workOn(c, target)} />
         </div>
       ) : null}

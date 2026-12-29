@@ -28,6 +28,9 @@ export interface FlowFilters {
 
 const NEED_LABEL: Record<FlowNeed, string> = { blocked: "Needs you: blocked", next: "Needs you: next step" };
 
+/** What "Discuss a new flow" puts in a new chat; the user finishes the sentence and sends it. */
+export const DISCUSS_FLOW_PROMPT = "Use the flow-draft skill to discuss a new flow with me. My idea: ";
+
 interface Props {
   cwd: string;
   navigation?: { dir: string; token: number } | null;
@@ -40,6 +43,8 @@ interface Props {
   linkedSessions: (dir: string) => LinkedSession[];
   /** Work on a flow in a new session or in one already linked to it. */
   onOpenSession: (card: FlowCard) => void;
+  /** Opens a new chat for discussing a flow before it is created. */
+  onDiscuss?: () => void;
   onWorkOn: (card: FlowCard, target: "new" | string) => void;
 }
 
@@ -47,7 +52,7 @@ const LANE_CAP = 30;
 const DONE_CAP = 20;
 const LIST_CAP = 150;
 
-export function FlowsBoard({ cwd, navigation, onNavigationHandled, filters, onFiltersChange, flows, onOpenIssue, linkedSessions, onWorkOn, onOpenSession }: Props) {
+export function FlowsBoard({ cwd, navigation, onNavigationHandled, filters, onFiltersChange, flows, onOpenIssue, linkedSessions, onWorkOn, onOpenSession, onDiscuss }: Props) {
   const toast = useToast();
   const [creating, setCreating] = useState(false);
   const { query, owner } = filters;
@@ -216,6 +221,7 @@ export function FlowsBoard({ cwd, navigation, onNavigationHandled, filters, onFi
 >
           {flows.loading ? <Spinner /> : <Icon name="refresh" size={15} />}
         </IconButton>
+        {onDiscuss ? <Button onClick={onDiscuss}><Icon name="plus" size={14} /> Discuss a new flow</Button> : null}
       </div>
 
       {notice ? <div className="inline-banner tone-info" role="status">{notice}</div> : null}
@@ -241,11 +247,12 @@ export function FlowsBoard({ cwd, navigation, onNavigationHandled, filters, onFi
       ) : null}
 
       {flows.empty && !flows.loading && !flows.error ? (
-        <EmptyState icon="board" title="No flows in this project" actions={
-          <Button variant="primary" onClick={() => setCreating(true)}>
+        <EmptyState icon="board" title="No flows in this project" actions={<>
+          {onDiscuss ? <Button variant="primary" onClick={onDiscuss}>Discuss a new flow</Button> : null}
+          <Button variant={onDiscuss ? undefined : "primary"} onClick={() => setCreating(true)}>
             <Icon name="plus" size={14} /> Create flow
           </Button>
-        } />
+        </>} />
       ) : visible.length === 0 && !flows.loading && flows.cards.length > 0 ? (
         <EmptyState icon="search" title="No flows match">
           <Button onClick={() => onFiltersChange({ query: "", owner: "", need: "" })}

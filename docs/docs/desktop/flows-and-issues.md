@@ -26,6 +26,18 @@ Each action runs `keryx flow …` in the project, so the result is the same as i
 
 For the idea behind flows, see [Run a flow's tasks in lanes](../guides/flow-task-lanes.md) and the [CLI reference](../cli-reference.md).
 
+## Discuss a new flow
+
+![A discussion: the sessions on the left, the page of the draft with decisions and criteria in the centre with Create flow above it, and the chat on the right](../images/desktop/flows-draft.png)
+
+**Discuss a new flow** opens a new chat with the first words of a prompt. Finish the sentence with your idea and send it.
+
+- When the agent starts the draft, its page opens in the centre and the chat moves to the right. Drag the line between them to change the widths. In a narrow window the page opens over the chat, like any side panel.
+- The page follows the talk and keeps your place in it. What the last answer changed is highlighted, and a choice the agent made for you is marked **assumption**.
+- **Create flow** is available when nothing is missing. Until then the count of open questions stands beside it; hover over the button to see what is missing. The button creates the flow and freezes its criteria, and then becomes **Open flow**. The work does not start by itself.
+
+If you close the page, open it again from **Folios** in the strip at the right edge. The steps of the discussion are in [Run a piece of work as a flow](../guides/run-a-flow.md#talk-an-idea-through-first).
+
 ## Start from a GitHub issue
 
 ![Issues board with an issue opened: its description and comments, and Create Flow and Open in session on each card](../images/desktop/flows-issue.png)

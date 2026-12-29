@@ -1,12 +1,12 @@
 import { panelSessionScope } from "./panelSessionScope";
 import { IconButton, Button } from "../components/Button";
-import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { onAgentFolio } from "../platform/folios";
 import { onAgentTerminal } from "../platform/panels";
 import { openFolio } from "./folioBus";
 import { useBrowserActivity } from "./browserActivity";
 import { Icon } from "../components/Icon";
-import { setPrefs, usePrefs, type SideGroup, type SideSub } from "../lib/prefs";
+import { DOCUMENT_CHAT_MIN, setPrefs, usePrefs, type SideGroup, type SideSub } from "../lib/prefs";
 import { WidthResizer } from "../components/WidthResizer";
 import { EmptyState, Spinner } from "../components/ui";
 import { tabPanelProps, Tabs, type TabItem } from "../components/Tabs";
@@ -77,6 +77,8 @@ export function SidePanel({
   showOpenInSessions = false,
   onOpenInSessions,
   github,
+  document,
+  onOpenFlow,
 }: {
   minWidth: number;
   maxWidth: number;
@@ -85,6 +87,9 @@ export function SidePanel({
   remoteHost?: string;
   showOpenInSessions?: boolean;
   onOpenInSessions?: () => void;
+  /** Set while the panel is the document in the centre and the chat is on its right (`documentLayout`). */
+  document?: { chat: number; chatMax: number } | undefined;
+  onOpenFlow?: ((dir: string) => void) | undefined;
   /** The GitHub group, given only while GitHub is connected; without it the panel draws nothing for that group. */
   github?: SideGitHubGroup | undefined;
 }) {
@@ -127,17 +132,21 @@ export function SidePanel({
 
   return (
     <aside id={panelId} ref={panel} className="side-panel" aria-label="Side panel" hidden={!visible}>
-      <WidthResizer
-        panel={panel}
-        panelId={panelId}
-        width={prefs.sidePanelWidth}
-        min={minWidth}
-        max={maxWidth}
-        edge="left"
-        className="side-resize"
-        label="Resize side panel"
-        onResize={(sidePanelWidth) => setPrefs({ sidePanelWidth })}
-      />
+      {document ? (
+        <DocumentResizer panel={panel} panelId={panelId} {...document} />
+      ) : (
+        <WidthResizer
+          panel={panel}
+          panelId={panelId}
+          width={prefs.sidePanelWidth}
+          min={minWidth}
+          max={maxWidth}
+          edge="left"
+          className="side-resize"
+          label="Resize side panel"
+          onResize={(sidePanelWidth) => setPrefs({ sidePanelWidth })}
+        />
+      )}
       <div className="side-head">
         <div className="side-group-head">
           <strong className="side-group-title">{GROUP_LABEL[group]}</strong>
@@ -195,7 +204,7 @@ export function SidePanel({
           )}
           {(shown.has("folios") || pane === "folios") && (
             <div className="side-pane" hidden={pane !== "folios"}>
-              <FolioPanel cwd={cwd} visible={visible && pane === "folios"} />
+              <FolioPanel cwd={cwd} visible={visible && pane === "folios"} onOpenFlow={onOpenFlow} />
             </div>
           )}
           {(shown.has("files") || pane === "files") && (
@@ -233,6 +242,26 @@ export function SidePanel({
         ) : null}
       </div>
     </aside>
+  );
+}
+
+/** The line between the document and the chat on its right. What is stored is the chat's width: the document takes the rest. */
+function DocumentResizer({ panel, panelId, chat, chatMax }: { panel: RefObject<HTMLElement | null>; panelId: string; chat: number; chatMax: number }) {
+  const width = panel.current?.offsetWidth ?? 0;
+  // The document and the chat share one room, so the panel's own limits follow from the chat's.
+  const room = width + chat;
+  return (
+    <WidthResizer
+      panel={panel}
+      panelId={panelId}
+      width={width}
+      min={room - chatMax}
+      max={room - DOCUMENT_CHAT_MIN}
+      edge="right"
+      className="side-resize"
+      label="Resize document"
+      onResize={(next) => setPrefs({ documentChatWidth: room - next })}
+    />
   );
 }
 

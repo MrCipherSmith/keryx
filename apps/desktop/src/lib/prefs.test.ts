@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { CHAT_MIN, fitSidePanelWidth, sidePanelOverlays, GITHUB_SECTIONS, PALETTES, parsePrefs, SIDE_GROUPS } from "./prefs";
+import { CHAT_MIN, DOCUMENT_CHAT_MIN, documentLayout, fitSidePanelWidth, sidePanelOverlays, GITHUB_SECTIONS, PALETTES, parsePrefs, SIDE_GROUPS } from "./prefs";
 
 describe("palette pref", () => {
   test("defaults both display modes independently", () => {
@@ -82,6 +82,26 @@ describe("fitSidePanelWidth", () => {
     // No window size yet keeps the stored width.
     expect(fitSidePanelWidth(520, 0)).toBe(520);
     expect(sidePanelOverlays(0, 248)).toBe(false);
+  });
+});
+
+describe("documentLayout", () => {
+  test("the document takes what the rails, the sessions and the chat leave", () => {
+    // 1600 - 60 - 44 - 248 = 1248 for both; the document keeps 420 of it.
+    expect(documentLayout(1600, 248, 440)).toEqual({ left: 248, chat: 440, chatMax: 828 });
+    // The sidebar is never drawn wider than a fifth of the window.
+    expect(documentLayout(1600, 560, 440)!.left).toBe(320);
+    expect(documentLayout(1600, 0, 440)!.left).toBe(0);
+  });
+
+  test("a stored chat width stays inside its limits", () => {
+    expect(documentLayout(1600, 248, 5000)!.chat).toBe(828);
+    expect(documentLayout(1600, 248, 100)!.chat).toBe(DOCUMENT_CHAT_MIN);
+  });
+
+  test("a window without room for both has no document layout", () => {
+    expect(documentLayout(1100, 248, 440)).toBeUndefined();
+    expect(documentLayout(0, 0, 440)).toBeUndefined();
   });
 });
 
