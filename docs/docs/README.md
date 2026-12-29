@@ -7,8 +7,8 @@ This folder is the source of the documentation site: **<https://mrciphersmith.gi
 | Start | [How keryx fits together](concepts.md), [Install and first run](onboarding.md), [Troubleshooting](troubleshooting.md) |
 | Desktop | [Keryx Desktop](desktop-app.md) |
 | Metaproject | [Metaproject](metaproject/index.md) |
-| Shell | [The agent harness](harness.md), [Permission modes](guides/permission-modes.md) |
-| CLI | [Commands by task](commands-by-task.md), [CLI reference](cli-reference.md) |
+| Shell | [The keryx shell](shell/index.md) |
+| CLI | [The keryx command line](cli/index.md) |
 | Team Hub | [Team Hub](hub/index.md) |
 | Guides | [Index of guides](index.md#guides) |
 

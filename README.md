@@ -201,15 +201,15 @@ keryx shell --provider ollama --model <model>  # local model
 ```
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/MrCipherSmith/keryx/main/docs/assets/shell.png" alt="keryx shell answering what a change affects with the graph_affected tool" width="880">
+  <img src="https://raw.githubusercontent.com/MrCipherSmith/keryx/main/docs/docs/images/shell/finished-turn.png" alt="keryx shell after a finished task: the approved patch, the test run and the summary" width="880">
 </p>
 
 - **Any provider.** The loop, tools and policy stay the same when you change the
-  model. [Route kinds of work](docs/docs/cli-reference.md#routing) to different
+  model. [Route kinds of work](docs/docs/shell/models-and-routing.md) to different
   models.
 - **Permission modes.** `ask`, `trust` and `auto` decide what needs your yes.
   Commands that touch credentials always ask.
-  [More](docs/docs/guides/permission-modes.md)
+  [More](docs/docs/shell/approvals-and-modes.md)
 - **OS sandbox.** Seatbelt on macOS and bubblewrap on Linux contain a command
   under the policy. [More](docs/docs/guides/contain-an-agent.md)
 - **Durable sessions.** Resume, fork, search and export them, or undo a turn with
@@ -221,8 +221,8 @@ keryx shell --provider ollama --model <model>  # local model
   connect [MCP servers](docs/docs/guides/use-mcp-servers.md), or
   [drive it over HTTP](docs/docs/guides/drive-keryx-remotely.md).
 
-The full tour, including what it does not do yet, is on
-[the harness page](docs/docs/harness.md).
+Start with [your first session](docs/docs/shell/first-session.md). The full tour,
+including what it does not do yet, is on [the harness page](docs/docs/harness.md).
 
 ## Core capabilities
 

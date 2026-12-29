@@ -50,6 +50,16 @@ In detail:
 
 `keryx shell`, the agent in your terminal.
 
+- [Overview](shell/index.md) and [your first session](shell/first-session.md)
+- [Screen and keys](shell/interface.md) and [slash commands](shell/commands.md)
+- [Approvals and modes](shell/approvals-and-modes.md)
+- [Sessions](shell/sessions.md): resume, fork, compact
+- [Models and routing](shell/models-and-routing.md) and [settings](shell/settings.md)
+- [One-shot runs](shell/automation.md) without a screen
+- [Shell troubleshooting](shell/troubleshooting.md)
+
+In detail:
+
 - [Choose an approval mode: ask, trust, auto](guides/permission-modes.md)
 - [Undo a turn with `/rewind`](guides/rewind.md)
 - [Keep going with `/goal`](guides/goal.md)
@@ -67,6 +77,10 @@ In detail:
 
 ## CLI
 
+- [Overview](cli/index.md) and [everyday tasks](cli/everyday-tasks.md)
+- [Configuration](cli/configuration.md): files, variables, what wins
+- [Use keryx in scripts](cli/scripting.md): JSON output and exit codes
+- [Several shells and projects](cli/several-shells.md) at once
 - [Commands by task](./commands-by-task.md), the same list as `keryx help`
 - [CLI reference](./cli-reference.md): every command, flag and exit code
 

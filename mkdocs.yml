@@ -125,6 +125,16 @@ nav:
       - "Shared Agent Context (experimental)": guides/shared-agent-context.md
       - Module reference: modules.md
   - Shell:
+      - shell/index.md
+      - Your first session: shell/first-session.md
+      - Screen and keys: shell/interface.md
+      - Slash commands: shell/commands.md
+      - Approvals and modes: shell/approvals-and-modes.md
+      - Sessions: shell/sessions.md
+      - Models and routing: shell/models-and-routing.md
+      - Settings: shell/settings.md
+      - One-shot runs: shell/automation.md
+      - Shell troubleshooting: shell/troubleshooting.md
       - Choose an approval mode: guides/permission-modes.md
       - "Undo a turn with /rewind": guides/rewind.md
       - "Keep going with /goal": guides/goal.md
@@ -142,6 +152,11 @@ nav:
       - Lifecycle hooks: hooks.md
       - The agent harness: harness.md
   - CLI:
+      - cli/index.md
+      - Everyday tasks: cli/everyday-tasks.md
+      - Configuration: cli/configuration.md
+      - Use keryx in scripts: cli/scripting.md
+      - Several shells and projects: cli/several-shells.md
       - Commands by task: commands-by-task.md
       - CLI reference: cli-reference.md
   - Team Hub:
