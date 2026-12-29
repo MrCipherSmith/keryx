@@ -10,6 +10,7 @@ import {
   renderImportedAgentRules,
   renderProjectRulesSkillReadme,
 } from "../lib/templates";
+import type { ServiceBackupSession } from "../gdskills/service-backups";
 import { computeFencedRanges, hasMarkerLine, indexOfMarkerLine } from "./marker-matching";
 import { UnterminatedMetaprojectReferenceError } from "./managed-index-block";
 import { ruleImportSources, sharedEntrypointTargets, type EntrypointTargets } from "./entrypoint-targets";
@@ -48,6 +49,8 @@ export type SyncAgentRulesOptions = {
   /** Extra project-root files to import as rules besides the team files. Never a block target. */
   manifestSources?: string[];
   createDefault?: boolean;
+  /** Saves an edited `.metaproject` file before it is replaced; without it, files are replaced as they are. */
+  backups?: ServiceBackupSession;
   /** Receives what the block writers want the user to read: a skipped Codex, a migrated team file. */
   onNotice?: (line: string) => void;
 };
@@ -117,20 +120,21 @@ export async function syncAgentRules(
     ...(options.onNotice === undefined ? {} : { onNotice: options.onNotice }),
   });
 
+  const writeServiceFile = (rel: string, content: string): Promise<void> => options.backups === undefined
+    ? writeTextIfChanged(projectRoot, rel, content)
+    : options.backups.write(path.join(projectRoot, rel), content);
   const synced: SyncedAgentRule[] = [];
   for (const { source, sourcePath } of existingSources) {
     const ruleFile = ruleFileNameFor(source);
     const sourceContent = await readFile(sourcePath, "utf8");
-    await writeTextIfChanged(
-      projectRoot,
+    await writeServiceFile(
       `${metaprojectRel}/rules/${ruleFile}`,
       renderImportedAgentRules({ source, content: sourceContent }),
     );
     synced.push({ source, ruleFile, priority: "high", version: "1.0.0" });
   }
 
-  await writeTextIfChanged(
-    projectRoot,
+  await writeServiceFile(
     `${metaprojectRel}/skills/project-rules/README.md`,
     renderProjectRulesSkillReadme({ sources: synced.map((rule) => rule.source) }),
   );

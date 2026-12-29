@@ -1,3 +1,4 @@
+import { openServiceBackups, type ServiceBackupSession } from "../gdskills/service-backups";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { pathExists } from "../lib/fs";
@@ -121,6 +122,8 @@ export async function rulesCommand(args: string[] = [], projectRoot: string = pr
   // target the runtime no longer uses goes with that file below; it is
   // installed again in the team file once the manifest is persisted.
   const leavingRulesBlocks = await rulesBlocksLeavingLocalTargets(projectRoot, entrypoints.targets);
+  // Saves an edited service file before either intent replaces it.
+  const backups = await openServiceBackups(projectRoot);
 
   if (subcommand === "distill") {
     const result = await distillAgentEntrypoints(projectRoot, metaprojectRoot, {
@@ -128,10 +131,13 @@ export async function rulesCommand(args: string[] = [], projectRoot: string = pr
       targets: entrypoints.targets,
       manifestSources: entrypoints.importSources,
       onNotice,
+      backups,
     });
     await refreshRoutingEntrypoints(metaprojectRoot, manifest, result.sources, true, {
       intent: "rules distill",
       resolution: options.resolution,
+      backups,
+      onNotice,
     });
     await persistManifestEntrypoints(projectRoot, manifestPath, manifest, entrypoints);
     await reinstallRulesExport(projectRoot, leavingRulesBlocks, onNotice);
@@ -153,6 +159,7 @@ export async function rulesCommand(args: string[] = [], projectRoot: string = pr
     manifestSources: entrypoints.importSources,
     createDefault: true,
     onNotice,
+    backups,
   });
   const ruleSources = syncedRules.map((rule) => rule.source);
 
@@ -167,7 +174,7 @@ export async function rulesCommand(args: string[] = [], projectRoot: string = pr
     manifest,
     ruleSources,
     await hasDistilledEntrypoints(metaprojectRoot),
-    { intent: "rules sync", resolution: options.resolution },
+    { intent: "rules sync", resolution: options.resolution, backups, onNotice },
   );
 
   console.log(`# rules sync`);
@@ -243,35 +250,46 @@ async function refreshRoutingEntrypoints(
   manifest: MetaprojectManifest,
   ruleSources: string[],
   hasDistilled: boolean,
-  context: { intent: string; resolution: DivergenceResolution | undefined },
+  context: {
+    intent: string;
+    resolution: DivergenceResolution | undefined;
+    backups: ServiceBackupSession;
+    onNotice: (line: string) => void;
+  },
 ): Promise<void> {
-  await writeRoutingEntrypointPair(
-    metaprojectRoot,
-    {
-      enableGdgraph: moduleEnabled(manifest, "gdgraph"),
-      enableGdctx: moduleEnabled(manifest, "gdctx"),
-      enableGdwiki: moduleEnabled(manifest, "gdwiki"),
-      enableGdskills: moduleEnabled(manifest, "gdskills"),
-      enableHealth: moduleEnabled(manifest, "health"),
-      enableTesting: moduleEnabled(manifest, "testing"),
-      enableMemory: moduleEnabled(manifest, "memory"),
-      enableTasks: moduleEnabled(manifest, "tasks"),
-      enableSecurity: moduleEnabled(manifest, "security"),
-      enableMcp: moduleEnabled(manifest, "mcp"),
-      ruleSources,
-      hasDistilledEntrypoints: hasDistilled,
-    },
-    {
-      intent: context.intent,
-      steps: [rulesReadmeStep(metaprojectRoot, "managed")],
-      ...(context.resolution === undefined ? {} : { resolution: context.resolution }),
-      onNotice: (line) => {
-        if (line.trim().length > 0) {
-          console.log(line);
-        }
+  try {
+    await writeRoutingEntrypointPair(
+      metaprojectRoot,
+      {
+        enableGdgraph: moduleEnabled(manifest, "gdgraph"),
+        enableGdctx: moduleEnabled(manifest, "gdctx"),
+        enableGdwiki: moduleEnabled(manifest, "gdwiki"),
+        enableGdskills: moduleEnabled(manifest, "gdskills"),
+        enableHealth: moduleEnabled(manifest, "health"),
+        enableTesting: moduleEnabled(manifest, "testing"),
+        enableMemory: moduleEnabled(manifest, "memory"),
+        enableTasks: moduleEnabled(manifest, "tasks"),
+        enableSecurity: moduleEnabled(manifest, "security"),
+        enableMcp: moduleEnabled(manifest, "mcp"),
+        ruleSources,
+        hasDistilledEntrypoints: hasDistilled,
       },
-    },
-  );
+      {
+        intent: context.intent,
+        backups: context.backups,
+        steps: [rulesReadmeStep(metaprojectRoot, "managed")],
+        ...(context.resolution === undefined ? {} : { resolution: context.resolution }),
+        onNotice: (line) => {
+          if (line.trim().length > 0) {
+            console.log(line);
+          }
+        },
+      },
+    );
+  } finally {
+    // Also after a refused publication: files were replaced before it.
+    for (const warning of await context.backups.finish()) context.onNotice(warning);
+  }
 }
 
 function printHelp(): void {

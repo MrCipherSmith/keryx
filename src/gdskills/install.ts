@@ -8,6 +8,7 @@ import { pathExists } from "../lib/fs";
 import { ContainedWriteError, mkdirContained, writeContained } from "../lib/contained-write";
 import { CONTRACTS, contractPath } from "./contracts";
 import { preserveBeforeReplace, readKnownHashes, sha256Bytes, writeHashRecord } from "./install-backups";
+import { openServiceBackups, type ServiceBackupSession } from "./service-backups";
 import { openSkillBackups, readBundledFiles, replaceInstalledDirectory, type SkillBackupSession } from "./install-skill-backups";
 import {
   type GdskillsProfile,
@@ -18,7 +19,6 @@ import {
 } from "./catalog";
 import {
   bundledSkillSourcePath,
-  copyDirectoryContained,
   CORE_CLEANUP_ENTRIES,
   errorCodeOf,
   isErrnoException,
@@ -108,6 +108,8 @@ export type InstallGdskillsResult = {
 
 export type InstallGdskillsOptions = {
   createDataDirs?: boolean;
+  /** The caller's session for files outside `skills/gdskills/`; the caller finishes it and prints its warnings. */
+  serviceBackups?: ServiceBackupSession;
   /** Test seam: passed through to `installBundledRules`. */
   ruleSeams?: InstallBundledRulesSeams;
 };
@@ -156,6 +158,7 @@ export async function installGdskills(
   let installedSkills = 0;
   const projectRoot = path.dirname(metaprojectRoot);
   const backups = await openSkillBackups(projectRoot);
+  const serviceBackups = options.serviceBackups ?? await openServiceBackups(projectRoot);
 
   for (const skillEntry of skills) {
     const skillDir = path.join(skillsRoot, skillEntry.category, skillEntry.name);
@@ -211,7 +214,7 @@ export async function installGdskills(
   if (sharedWarning !== null) {
     skippedDestinationWarnings.push(sharedWarning);
   }
-  const rulesInstall = await installBundledRules(metaprojectRoot, options.ruleSeams);
+  const rulesInstall = await installBundledRules(metaprojectRoot, options.ruleSeams, serviceBackups);
   if (rulesInstall.warning !== null) {
     skippedDestinationWarnings.push(rulesInstall.warning);
   }
@@ -225,9 +228,13 @@ export async function installGdskills(
   );
 
   const manifestPath = path.join(metaprojectRoot, "modules", "gdskills.md");
-  await writeContained(metaprojectRoot, path.relative(metaprojectRoot, manifestPath), renderGdskillsManifest(profile));
+  const manifestText = renderGdskillsManifest(profile);
+  if (await serviceBackups.prepare("modules/gdskills.md", manifestText)) {
+    await writeContained(metaprojectRoot, path.relative(metaprojectRoot, manifestPath), manifestText);
+  }
 
-  skippedDestinationWarnings.push(...await installContracts(contractsRoot, metaprojectRoot));
+  skippedDestinationWarnings.push(...await installContracts(contractsRoot, metaprojectRoot, serviceBackups));
+  if (options.serviceBackups === undefined) skippedDestinationWarnings.push(...await serviceBackups.finish());
 
   // Every stale-build outcome is reported, removals included — but a removal
   // is the sweep working, so it goes to `notices` and only the outcomes that
@@ -367,8 +374,9 @@ export async function checkInstallDestination(
 }
 
 /**
- * Force-copy every bundled rule layer (`rules/core`, `rules/process`,
- * `rules/activity` — ADR-0001 D1) over the project's installed copy, and the
+ * Copy every bundled rule layer (`rules/core`, `rules/process`,
+ * `rules/activity` — ADR-0001 D1) over the project's installed copy, saving an
+ * edited file first (`service-backups.ts`), and the
  * rules of every stack pack the project's detected stack selects over
  * `rules/stacks/<pack>/` (P4), then clean up any core rule this bundle no
  * longer ships there, whether it was retired or moved to another layer or a
@@ -408,6 +416,7 @@ export type InstallBundledRulesSeams = {
 export async function installBundledRules(
   metaprojectRoot: string,
   seams: InstallBundledRulesSeams = {},
+  serviceBackups?: ServiceBackupSession,
 ): Promise<{
   outcomes: RetiredRuleOutcome[];
   overrideOutcomes: ProjectOverrideOutcome[];
@@ -419,12 +428,14 @@ export async function installBundledRules(
   const stacksSourceRoot = seams.stacksSourceRoot ?? bundledStacksSourcePath();
   const projectRoot = path.dirname(metaprojectRoot);
   const warnings: string[] = [];
+  const backups = serviceBackups ?? await openServiceBackups(projectRoot);
   let coreTarget: string | null = null;
   for (const layer of KERYX_RULE_LAYERS) {
-    const installed = await installBundledRuleLayer(metaprojectRoot, layer, sourcePathFor(layer));
+    const installed = await installBundledRuleLayer(metaprojectRoot, layer, sourcePathFor(layer), backups);
     if (installed.warning !== null) warnings.push(installed.warning);
     if (layer === "core") coreTarget = installed.target;
   }
+  if (serviceBackups === undefined) warnings.push(...await backups.finish());
   // The language and framework layers (ADR-0001 D1): every pack the project's
   // stack selects. Since P4 they carry rows core used to ship, so they install
   // with the layers rather than only through `keryx skills install`.
@@ -620,6 +631,7 @@ async function installBundledRuleLayer(
   metaprojectRoot: string,
   layer: KeryxRuleLayer,
   rulesSource: string,
+  backups: ServiceBackupSession,
 ): Promise<{ target: string | null; warning: string | null }> {
   const rulesTarget = path.join(metaprojectRoot, "rules", layer);
   if (!existsSync(rulesSource)) {
@@ -638,7 +650,12 @@ async function installBundledRuleLayer(
   if (mkdirWarning) {
     return { target: null, warning: mkdirWarning };
   }
-  await copyDirectoryContained(rulesSource, rulesTarget);
+  const files = await readBundledFiles(rulesSource);
+  const kept = new Set<string>();
+  for (const [file, bytes] of files) {
+    if (!(await backups.prepare(`rules/${layer}/${file}`, bytes))) kept.add(file);
+  }
+  await replaceInstalledDirectory({ source: rulesSource, target: rulesTarget, files, kept });
   return { target: rulesTarget, warning: null };
 }
 
@@ -680,7 +697,7 @@ async function preserveProjectSkillsSection(catalogPath: string, nextCatalog: st
  * directory copies, with a quieter failure mode: no error, just a modified file
  * the operator never named. `checkInstallFile` closes it here.
  */
-async function installContracts(contractsRoot: string, metaprojectRoot: string): Promise<string[]> {
+async function installContracts(contractsRoot: string, metaprojectRoot: string, backups: ServiceBackupSession): Promise<string[]> {
   // The directory itself first: a symlinked `contracts/` would send every
   // entry below through the link, and `mkdir(…, { recursive: true })` follows
   // it without complaint.
@@ -703,7 +720,10 @@ async function installContracts(contractsRoot: string, metaprojectRoot: string):
       // above), and writeContained's containment walk refuses an escaping
       // symlink anywhere on `relDestination`'s path, not just the final
       // component `checkInstallFile` already lstats.
-      await writeContained(metaprojectRoot, relDestination, await readFile(sourcePath));
+      const content = await readFile(sourcePath);
+      if (await backups.prepare(relDestination.split(path.sep).join("/"), content)) {
+        await writeContained(metaprojectRoot, relDestination, content);
+      }
       return null;
     }),
   );
