@@ -1,16 +1,14 @@
 # Workspace & Lifecycle
 
-`keryx` has exactly one product: the per-project `.metaproject/` workspace — a
-file-based "agent operating system" that materializes a repo's structure, quality,
-tests, conventions, and history as durable, human-editable Markdown plus
-machine-readable JSON. The CLI itself only performs deterministic mechanics
-(scaffold, refresh, score, checksum, render); the "thinking" is delegated to the
-agent skills the workspace ships.
+The per-project `.metaproject/` workspace holds a repo's structure, quality, tests,
+conventions, and history as Markdown that people can edit plus machine-readable JSON.
+The CLI performs deterministic mechanics (scaffold, refresh, score, checksum, render);
+the "thinking" is delegated to the agent skills the workspace ships. If you are new to
+it, start with [Metaproject](metaproject/index.md).
 
 This page is the contract for that directory: its layout, the source-of-truth vs
 generated split, the `metaproject.json` manifest, the agent entrypoints, and how
-`init` / `update` build and keep it fresh without ever destroying accumulated
-project knowledge.
+`init` / `update` build and refresh it.
 
 ## The `.metaproject/` directory layout
 
@@ -25,8 +23,10 @@ project knowledge.
 ├── *.config.json               # per-module config, seed-once: gdctx / health / testing / memory / security
 ├── core/                       # vendored runtime scripts per module (e.g. gdgraph build/query/cli)
 ├── templates/                  # scaffolded templates dir
-├── data/                       # GENERATED artifacts — NEVER written by init/update (see invariant)
-├── rules/                      # imported + distilled agent rules (source of truth)
+├── data/                       # GENERATED artifacts — run outputs of the modules (see invariant)
+├── rules/                      # agent rules
+│   ├── core/ process/ activity/ stacks/  # shipped by keryx — regenerated each run
+│   ├── project/                #   your rules — source of truth
 │   └── entrypoints/            #   distilled project rules + distilled index.md
 ├── skills/                     # installed bundled skills (SKILL.md) — regenerated each run
 │   └── project-rules/          #   project-rules skill readme
@@ -68,17 +68,20 @@ The central invariant of the whole system is a strict split inside `.metaproject
   `index.md`. These are *regenerated* by `init` / `update`, reconciled to the
   rendered template on every run.
 - **Data artifacts** — everything under `.metaproject/data/**`. These are module
-  run outputs and are **NEVER written by the lifecycle commands**. Each feature
-  module writes only its own `data/<module>/` subtree at runtime; the lifecycle
-  layer treats `data/` as read-only and, after a refresh, explicitly reports
-  "Data artifacts were left untouched."
+  run outputs. Each feature module writes its own `data/<module>/` subtree at
+  runtime. `update` does not rewrite or delete them and reports "Data artifacts were
+  left untouched". It only adds: a copy of an edited bundled skill or stack rule goes
+  to `data/gdskills/skill-backups/` or `data/gdskills/stack-rule-backups/`.
 
 This separation is what lets a self-update refresh the toolchain (new templates,
 new skills, new hook scripts) without destroying accumulated project knowledge
 (the graph, health history, test reports, wiki, memory, flows).
 
-Source-of-truth trees (`wiki/`, `memory/`, `project-skills/`, `rules/`) are seeded
-once by `init` or by module `new`/`create` commands, then owned by the human. The
+Source-of-truth trees (`wiki/`, `memory/`, `project-skills/`, `agents/`,
+`rules/project/`) are seeded once by `init` or by module `new`/`create` commands, then
+owned by the human. The other folders in `rules/` belong to keryx: `update` replaces
+edits there, see
+[What `update` does with your edits](metaproject/updates.md#what-update-does-with-your-edits). The
 tooling guards them: `writeTextIfMissing` seeds and never clobbers; gdwiki only
 overwrites still-unmodified generated drafts; gdskills `learn` never mutates a
 `SKILL.md` without an explicit `apply`; flow's `flow.json` is the CLI's exclusive
@@ -217,6 +220,7 @@ Current canonical lists:
 | health | run, status, gate, sources, explain, baseline, trend |
 | testing | init, analyze, run, status, context, explain, related, report |
 | security | status, scan, check-input, check-output, redact, report, policy, incidents |
+| sac | create, list, show, add-resource, archive, remove-resource, rename, overview, read, propose, confirm-review, review, handoff, collaboration, policy-readiness, catch-up, list-proposals, dismiss-candidate |
 
 **Naming skew to remember:** the manifest key `tasks` corresponds to the CLI verb
 `flow` (the flow command routes the `tasks` subcommand set), and the manifest key
@@ -411,7 +415,7 @@ settings files, so a hook in both would fire twice. A managed block that stays i
 a tracked file whose scope is local is reported by `keryx doctor` with the fix
 command.
 
-**The `rules-export` block** (0.3.47) follows the same cases in `keryx update`
+**The `rules-export` block** follows the same cases in `keryx update`
 and in `keryx init` over an existing project. A `<!-- keryx:rules -->` block a
 keryx before 0.3.47 left as an uncommitted edit in `CLAUDE.md` or `AGENTS.md`,
 whose runtime's scope is local, moves to `CLAUDE.local.md` or
@@ -504,8 +508,8 @@ share the managed-block / idempotent-writer mechanism that makes this safe:
    the dashboard HTML. Seed-once files (root `README.md`, core/rules READMEs) go
    through `writeTextIfMissing`.
 
-Re-running `init` over an existing workspace updates managed files but never
-clobbers seeded user files or anything under `data/`.
+Re-running `init` over an existing workspace updates managed files and leaves seeded
+user files and the results under `data/` as they are.
 
 ### What `update` does
 
@@ -524,7 +528,7 @@ errors if `.metaproject/` is missing):
      (`inferManifestFromExistingMetaproject`); if parseable, `normalizeManifest`
      migrates legacy `modules.wiki` → `modules.gdwiki`.
    - **Tasks backfill**: if the `tasks`/flow module is disabled and `--no-tasks`
-     wasn't passed, force-enable it — this upgrades pre-tasks workspaces created
+     wasn't passed, force-enable it — this upgrades workspaces created
      before the flow module existed.
    - **Entrypoints**: settle `agentEntrypoints` (a legacy array is rewritten to
      the entry form), move the ignore block and any keryx block or hooks out of
