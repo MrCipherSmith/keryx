@@ -5,7 +5,7 @@ This folder is the source of the documentation site: **<https://mrciphersmith.gi
 | Section | Start with |
 |---|---|
 | Start | [How keryx fits together](concepts.md), [Install and first run](onboarding.md), [Troubleshooting](troubleshooting.md) |
-| Desktop | [Keryx Desktop](desktop-app.md) |
+| Desktop | [Keryx Desktop](desktop/index.md) |
 | Metaproject | [Metaproject](metaproject/index.md) |
 | Shell | [The keryx shell](shell/index.md) |
 | CLI | [The keryx command line](cli/index.md) |

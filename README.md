@@ -102,7 +102,11 @@ npm install -g @mrciphersmith/keryx@latest
 keryx app install --relaunch
 ```
 
-See [Keryx Desktop](docs/docs/desktop-app.md).
+<p align="center">
+  <img src="https://raw.githubusercontent.com/MrCipherSmith/keryx/main/docs/docs/images/desktop/index-overview.png" alt="Keryx Desktop: the session list, a chat where the agent tested a page, and the page in the browser panel" width="880">
+</p>
+
+See [Keryx Desktop](docs/docs/desktop/index.md).
 
 ### Where to go next
 

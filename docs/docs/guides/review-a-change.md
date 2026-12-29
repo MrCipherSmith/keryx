@@ -7,7 +7,7 @@ keryx reviews a branch or a pull request with several specialised reviewers, che
 | You want | Do this |
 |---|---|
 | A review now, while you are at the keyboard | Ask the agent: "review this PR" or "review my branch" |
-| Pull requests as cards, with the review and its rounds in one window | [Keryx Desktop](../desktop-app.md#run-a-review-from-a-card) |
+| Pull requests as cards, with the review and its rounds in one window | [Keryx Desktop](../desktop/reviews.md#run-a-review-from-a-card) |
 | A comment on every pull request | [The GitHub Action](review-as-a-pr-bot.md) |
 | One review that runs without you, now or on a schedule | [`keryx review run --autonomous`](autonomous-review.md) |
 

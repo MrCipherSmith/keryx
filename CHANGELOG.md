@@ -7,7 +7,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Changed
 
-- Documentation: the site is now in sections (Desktop, Metaproject, Shell, CLI, Team Hub, Guides). The README is a short introduction, and its details moved to the pages. New pages explain how the parts fit together, how to run a flow, review a change, work in several checkouts, automate work, use MCP servers, keep private work in-house, and what to do when something fails. Facts from old versions were removed.
+- Documentation: the site is now in sections (Desktop, Metaproject, Shell, CLI, Team Hub, Guides). The README is a short introduction, and its details moved to the pages. New pages explain how the parts fit together, how to run a flow, review a change, work in several checkouts, automate work, use MCP servers, keep private work in-house, and what to do when something fails. Keryx Desktop has a section of 14 pages, and Desktop, the shell and the Team Hub have current screenshots. Facts from old versions were removed.
 
 ## [1.0.5] - 2026-12-29
 

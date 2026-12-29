@@ -14,7 +14,17 @@ If something does not work, run `keryx doctor` and look at [Troubleshooting](./t
 
 The macOS app: sessions, approvals, changes, pull request reviews, flows, a built-in browser and folios.
 
-- [Keryx Desktop](./desktop-app.md)
+- [Overview](desktop/index.md) and [how to install it](desktop/install.md)
+- [Work in a session](desktop/sessions.md), [approvals and questions](desktop/approvals.md), [side panel and changes](desktop/side-panel.md)
+- [Test your app in the built-in browser](desktop/browser.md)
+- [Pull requests](desktop/pull-requests.md) and [reviews](desktop/reviews.md)
+- [Flows and issues](desktop/flows-and-issues.md)
+- [Assistant and Telegram](desktop/assistant-and-telegram.md), [voice](desktop/voice.md)
+- [Settings](desktop/settings.md) and [troubleshooting](desktop/troubleshooting.md)
+- [Develop the app](desktop/develop.md)
+
+In detail:
+
 - [Use the assistant chat](guides/assistant-chat.md) across all your projects
 - [Use Desktop from Telegram](guides/desktop-telegram.md)
 - [Work on a GitHub issue](guides/desktop-issues.md)

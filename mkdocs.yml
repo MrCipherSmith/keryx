@@ -83,6 +83,7 @@ markdown_extensions:
 # Short pages at an old address. They stay for links from outside and from the
 # program itself, and point to the page that has the text now.
 not_in_nav: |
+  /desktop-app.md
   /team-hub.md
   /guides/team-hub-remote-sessions.md
   /guides/team-hub-session-sync.md
@@ -99,7 +100,20 @@ nav:
       - Troubleshooting: troubleshooting.md
       - Limitations: limitations.md
   - Desktop:
-      - Keryx Desktop: desktop-app.md
+      - desktop/index.md
+      - Install and update: desktop/install.md
+      - Work in a session: desktop/sessions.md
+      - Approvals and questions: desktop/approvals.md
+      - Side panel and changes: desktop/side-panel.md
+      - Test in the built-in browser: desktop/browser.md
+      - Pull requests: desktop/pull-requests.md
+      - Reviews: desktop/reviews.md
+      - Flows and issues: desktop/flows-and-issues.md
+      - Assistant and Telegram: desktop/assistant-and-telegram.md
+      - Voice: desktop/voice.md
+      - Settings: desktop/settings.md
+      - Troubleshooting Desktop: desktop/troubleshooting.md
+      - Develop the app: desktop/develop.md
       - Use the assistant chat: guides/assistant-chat.md
       - Use Desktop from Telegram: guides/desktop-telegram.md
       - Work on a GitHub issue: guides/desktop-issues.md
