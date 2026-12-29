@@ -3,8 +3,10 @@ import { onBrowserEvent, type BrowserEvent } from "../platform/panels";
 
 type PendingDialog = Extract<BrowserEvent, { kind: "dialog" }>;
 type Download = Extract<BrowserEvent, { kind: "download" }>;
-type PendingActivity = { dialogs: readonly PendingDialog[]; download: Download | null };
-const EMPTY: PendingActivity = { dialogs: [], download: null };
+type RunStep = Extract<BrowserEvent, { kind: "runStep" }>;
+/** `runs`: the agent's runs under way, each at the step it is on. */
+type PendingActivity = { dialogs: readonly PendingDialog[]; download: Download | null; runs: readonly RunStep[] };
+const EMPTY: PendingActivity = { dialogs: [], download: null, runs: [] };
 
 export type BrowserActivity = PendingActivity & {
   dismissDialog: (dialog: PendingDialog) => void;
@@ -31,7 +33,7 @@ export function useBrowserActivity(cwd: string, sessionId: string | null, onShow
       const next = change(pending);
       if (next === pending) return current;
       const scopes = new Map(current.scopes);
-      if (next.dialogs.length || next.download) scopes.set(scope, next);
+      if (next.dialogs.length || next.download || next.runs.length) scopes.set(scope, next);
       else scopes.delete(scope);
       return { ...current, scopes };
     });
@@ -68,6 +70,14 @@ export function useBrowserActivity(cwd: string, sessionId: string | null, onShow
               break;
             case "download":
               update(scope, (pending) => ({ ...pending, download: e }));
+              break;
+            case "runStep":
+              update(scope, (pending) => ({ ...pending, runs: [...pending.runs.filter((r) => r.run !== e.run), e] }));
+              break;
+            case "runEnded":
+              update(scope, (pending) => pending.runs.some((r) => r.run === e.run)
+                ? { ...pending, runs: pending.runs.filter((r) => r.run !== e.run) }
+                : pending);
               break;
           }
         });

@@ -47,6 +47,9 @@ pub struct ConsentRequest {
     pub url: String,
     /// The agent would act in the user's own Chrome, signed in as them (`chrome_*` tools).
     pub chrome: bool,
+    /// The agent's run that waits for the answer; the user can stop it from the question, which
+    /// covers the panel's own Stop.
+    pub run: Option<u64>,
 }
 
 /// Whether `url` is the user's own machine or a local test host.
@@ -167,7 +170,7 @@ fn ask(app: &AppHandle, window: &str, chrome: bool, action: &str, url: &str) -> 
     let id = consents.next.fetch_add(1, Ordering::SeqCst) + 1;
     let (tx, rx) = mpsc::channel();
     consents.waiting.lock().unwrap().insert(id, (window.to_string(), tx));
-    let req = ConsentRequest { id, action: action.into(), origin: origin.clone(), url: url.into(), chrome };
+    let req = ConsentRequest { id, action: action.into(), origin: origin.clone(), url: url.into(), chrome, run: super::cancel::run() };
     if app.emit_to(window, "panel://consent", req).is_err() {
         consents.waiting.lock().unwrap().remove(&id);
         return Err("Could not ask the user".into());
@@ -192,7 +195,7 @@ fn ask(app: &AppHandle, window: &str, chrome: bool, action: &str, url: &str) -> 
             Ok(())
         }
         Ok((false, _)) => Err(format!("The user did not allow the agent to {action} {origin}. Ask them what to do instead.")),
-        Err(_) => Err(format!("The user did not answer whether the agent may {action} {origin}; nothing was done.")),
+        Err(_) => super::cancel::check().and_then(|_| Err(format!("The user did not answer whether the agent may {action} {origin}; nothing was done."))),
     }
 }
 

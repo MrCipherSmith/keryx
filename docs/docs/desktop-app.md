@@ -936,6 +936,10 @@ subagents and tasks; the Pull requests indicator sits on the **GitHub** button.
   opens another page. Files are uploaded only to pages on
   your own machine, and the agent never types into password fields. A page the agent
   gave a size of its own is shown whole, scaled to fit the panel.
+  While a test runs, the address bar's place shows the step it is on and **Stop**, which
+  ends the run at that step; the question about an outside site has it too. The chat then has a card with the outcome, where and why the
+  test failed, and its video. The **Page size** menu shows the open page as on a phone,
+  a tablet or a desktop, or at the panel's size again; the size stays with the tab.
 - **Folios** lists the HTML pages the agent made in `.keryx/folios/`, shows one in an isolated frame and saves it
   as HTML or PDF. See [Make and share a page with folios](guides/desktop-folios.md).
 - **GitHub** shows compact pull request and issue lists; **Open PR board** or **Open Issues board** opens the

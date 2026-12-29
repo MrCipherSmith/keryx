@@ -242,6 +242,8 @@ pub trait Host {
     fn resize(&self, page: &Page, size: Option<(u32, u32)>) -> Result<(), String>;
     /// The files to upload, as absolute paths the agent may hand to a page at `addresses`.
     fn files(&self, names: &[String], addresses: &[String]) -> Result<Vec<String>, String>;
+    /// Step `at` (from 1) of a run of `of` steps begins; for the user to see.
+    fn step(&self, _at: usize, _of: usize, _title: &str) {}
     /// Save a screenshot and return its path.
     fn screenshot(&self, page: &Page, shot: &Shot) -> Result<String, String>;
 }
@@ -270,6 +272,8 @@ pub fn perform(page: &Page, host: &dyn Host, step: &Step, run: &Mark) -> Result<
     page.answer_dialogs(None);
     page.release();
     notes.splice(0..0, done?);
+    // Stopped while the page was still at it: the step is not known to be done.
+    super::cancel::check()?;
     // Another site's words are not read on the way either.
     if host.may_read(page) {
         notes.extend(page.dialogs_since(&mark).into_iter().map(|text| format!("{text} ({verdict})")));
@@ -508,6 +512,7 @@ fn all_steps(page: &Page, host: &dyn Host, steps: &[Step], limit: Duration) -> R
     // The last step opened a new page.
     let mut opened = false;
     for (i, step) in steps.iter().enumerate() {
+        host.step(i + 1, steps.len(), &step.title());
         if let Some(r) = page.recording() {
             r.step(page, format!("{}/{}  {}", i + 1, steps.len(), step.title()));
         }
@@ -542,9 +547,10 @@ fn all_steps(page: &Page, host: &dyn Host, steps: &[Step], limit: Duration) -> R
                 lines.push(format!("{} ok {} ({ms} ms){notes}", i + 1, step.title()));
             }
             Err(e) => {
-                lines.push(format!("{} FAILED {} ({ms} ms): {e}", i + 1, step.title()));
+                let how = if super::cancel::stopped() { "STOPPED" } else { "FAILED" };
+                lines.push(format!("{} {how} {} ({ms} ms): {e}", i + 1, step.title()));
                 if let Some(r) = page.recording() {
-                    r.caption(format!("{}/{}  FAILED  {}", i + 1, steps.len(), step.title()));
+                    r.caption(format!("{}/{}  {how}  {}", i + 1, steps.len(), step.title()));
                 }
                 failure = Some(i);
                 break;
@@ -556,13 +562,18 @@ fn all_steps(page: &Page, host: &dyn Host, steps: &[Step], limit: Duration) -> R
         0,
         match failure {
             None => format!("PASSED: {} steps in {total} ms", steps.len()),
+            Some(i) if super::cancel::stopped() => {
+                format!("STOPPED by the user at step {} of {} after {total} ms. Do not run it again by yourself: ask the user how to go on.", i + 1, steps.len())
+            }
             Some(i) => format!("FAILED at step {} of {} after {total} ms{}", i + 1, steps.len(), if i + 1 < steps.len() { "; the steps after it were not done" } else { "" }),
         },
     );
     lines.extend(reported(page, host, &mark));
     lines.extend(changed(page, host, opened));
-    if failure.is_some() && host.may_read(page) {
-        lines.push(match host.screenshot(page, &Shot::Viewport) {
+    if failure.is_some() && !super::cancel::stopped() && host.may_read(page) {
+        // Right after the outcome: a long page can take the end of the answer with it, and none of
+        // its words come before this.
+        lines.insert(1, match host.screenshot(page, &Shot::Viewport) {
             Ok(path) => format!("screenshot of the failure: {path}"),
             Err(e) => format!("no screenshot of the failure: {e}"),
         });

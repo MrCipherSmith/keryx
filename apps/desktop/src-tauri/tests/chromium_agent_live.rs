@@ -43,6 +43,12 @@ fn serve() -> u16 {
                     "/frame" => ("200 OK", FRAME.to_string()),
                     "/second" => ("200 OK", "<!doctype html><title>Second</title><h1>Second page</h1><button>Only here</button>".to_string()),
                     "/login" => ("200 OK", "<!doctype html><title>Login</title><input aria-label='User' autofocus oninput='document.title = value'><button onclick='document.title = 1'>Go on</button> outside words <input type='file'>".to_string()),
+                    // The page is there, a script it needs never comes.
+                    "/hangs" => ("200 OK", "<!doctype html>Hangs<script async src='/never'></script>".to_string()),
+                    "/never" => {
+                        std::thread::sleep(Duration::from_secs(20));
+                        ("200 OK", String::new())
+                    }
                     "/noisy" => ("200 OK", "<!doctype html><script>fetch('/their-missing'); setInterval(() => console.error('their secret'), 5)</script>Noisy".to_string()),
                     "/broken" => ("500 Internal Server Error", "<!doctype html><script>console.error('our mistake')</script>Broken".to_string()),
                     "/red" => ("200 OK", "<!doctype html><body style='background:red'>Red".to_string()),
@@ -65,6 +71,7 @@ fn serve() -> u16 {
 }
 
 struct Test {
+    cdp: std::sync::Arc<keryx_desktop_lib::chromium::cdp::Cdp>,
     page: Arc<Page>,
     base: String,
     shots: RefCell<usize>,
@@ -75,6 +82,8 @@ struct Test {
     agrees: RefCell<bool>,
     /// How long the user takes to agree.
     thinks: RefCell<Duration>,
+    /// The panel shows the page.
+    shown: RefCell<bool>,
     _browser: Chromium,
     _profile: tempfile::TempDir,
 }
@@ -89,11 +98,11 @@ fn open() -> Test {
     let (browser, cdp) = Chromium::launch_with_args(&chrome, profile.path(), true, &["--host-resolver-rules=MAP *.example 127.0.0.1"], Duration::from_secs(20)).expect("launch");
     // As the engine does.
     cdp.call(None, "Target.setDiscoverTargets", json!({ "discover": true })).unwrap();
-    let page = Browser::new(cdp).open_page().expect("open page");
+    let page = Browser::new(cdp.clone()).open_page().expect("open page");
     page.call("Emulation.setDeviceMetricsOverride", json!({ "width": 900, "height": 600, "deviceScaleFactor": 1, "mobile": false })).unwrap();
     let base = format!("http://127.0.0.1:{}/", serve());
     page.navigate(&base).expect("navigate");
-    Test { page, base, shots: RefCell::default(), site: RefCell::default(), agrees: RefCell::default(), thinks: RefCell::default(), asked: RefCell::default(), _browser: browser, _profile: profile }
+    Test { cdp, page, base, shots: RefCell::default(), site: RefCell::default(), agrees: RefCell::default(), thinks: RefCell::default(), shown: RefCell::default(), asked: RefCell::default(), _browser: browser, _profile: profile }
 }
 
 impl Host for Test {
@@ -117,7 +126,9 @@ impl Host for Test {
     }
     fn resize(&self, page: &Page, size: Option<(u32, u32)>) -> Result<(), String> {
         let (w, h) = size.unwrap_or((900, 600));
-        page.call("Emulation.setDeviceMetricsOverride", json!({ "width": w, "height": h, "deviceScaleFactor": 1, "mobile": false })).map(|_| ())
+        page.call("Emulation.setDeviceMetricsOverride", json!({ "width": w, "height": h, "deviceScaleFactor": 1, "mobile": false }))?;
+        // As the engine does.
+        if *self.shown.borrow() { page.cast(1800.0, 1200.0) } else { Ok(()) }
     }
     fn files(&self, names: &[String], addresses: &[String]) -> Result<Vec<String>, String> {
         if let Some(site) = addresses.iter().find_map(|a| consent::origin_key(a)) {
@@ -634,6 +645,29 @@ fn a_run_may_begin_by_leaving_an_outside_page() {
     assert_eq!(*t.asked.borrow(), 0);
 }
 
+/// The user's Stop ends the step that waits, and the page still loading does not hold it up.
+#[test]
+#[ignore = "needs Chrome"]
+fn the_user_stops_a_run() {
+    let t = open();
+    let plain = json!({ "action": "click", "target": { "role": "button", "name": "Plain" } });
+    let waits = json!({ "action": "expect", "text": "never here", "timeout_ms": 9000 });
+    let loads = json!({ "action": "navigate", "url": format!("{}hangs", t.base) });
+    for first in [waits, loads] {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let pressed = stop.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            pressed.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        let (shots, at) = (*t.shots.borrow(), Instant::now());
+        let e = cancel::stoppable(1, stop, || t.run(json!([first, plain]))).unwrap_err();
+        assert!(e.starts_with("STOPPED by the user at step 1 of 2") && e.contains("1 STOPPED") && at.elapsed() < Duration::from_secs(4), "{:?} {e}", at.elapsed());
+        assert_eq!(*t.shots.borrow(), shots);
+        assert!(cancel::check().is_ok());
+    }
+}
+
 /// The run's limit is for its own work.
 #[test]
 #[ignore = "needs Chrome"]
@@ -674,4 +708,52 @@ fn a_call_given_up_does_nothing_more() {
         assert!(cancel::during(call, || t.run(json!([step]))).unwrap_err().contains("given up"));
     }
     assert_eq!(t.page.mark().documents, documents);
+}
+
+/// The panel's own pictures of the page keep up with it after a recording: the last one shows the
+/// page at the size it has then.
+#[test]
+#[ignore = "needs Chrome"]
+fn the_panel_shows_the_page_as_it_is_after_a_recording() {
+    let t = open();
+    let cdp = t.cdp.clone();
+    let events = cdp.subscribe();
+    let session = t.page.session.clone();
+    let last = std::sync::Arc::new(std::sync::Mutex::new((0.0, 0.0, 0)));
+    let (seen, acks) = (last.clone(), cdp.clone());
+    std::thread::spawn(move || {
+        while let Ok(ev) = events.recv() {
+            if ev.method == "Page.screencastFrame" && ev.session.as_deref() == Some(session.as_str()) {
+                let m = &ev.params["metadata"];
+                let mut s = seen.lock().unwrap();
+                *s = (m["deviceWidth"].as_f64().unwrap(), m["deviceHeight"].as_f64().unwrap(), s.2 + 1);
+                drop(s);
+                let _ = acks.call(Some(&session), "Page.screencastFrameAck", json!({ "sessionId": ev.params["sessionId"] }));
+            }
+        }
+    });
+    t.page.call("Page.bringToFront", json!({})).unwrap();
+    t.page.cast(1800.0, 1200.0).unwrap();
+    *t.shown.borrow_mut() = true;
+    let dir = tempfile::tempdir().unwrap();
+    let mut wrong = Vec::new();
+    for (round, record) in [false, true, false, true].into_iter().enumerate() {
+        let recorder = record.then(|| Recorder::start(&t.page, None, &[(390, 700)]).unwrap());
+        t.run(json!([
+            { "action": "resize", "width": 390, "height": 700 },
+            { "action": "expect", "text": "Later" },
+            { "action": "resize", "width": 700, "height": 500 },
+            { "action": "expect", "text": "Later" },
+        ])).unwrap();
+        if let Some(r) = recorder {
+            r.finish(&dir.path().join("run.mp4")).unwrap();
+        }
+        t.resize(&t.page, None).unwrap();
+        std::thread::sleep(Duration::from_secs(1));
+        let s = *last.lock().unwrap();
+        if (s.0, s.1) != (900.0, 600.0) {
+            wrong.push((round, record, s));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
 }

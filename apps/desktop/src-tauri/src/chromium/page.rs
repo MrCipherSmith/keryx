@@ -643,6 +643,10 @@ impl Page {
             if Instant::now() >= deadline {
                 return busy;
             }
+            // Nobody waits any more; whoever goes on from here checks that too.
+            if super::cancel::check().is_err() {
+                return None;
+            }
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -660,7 +664,7 @@ impl Page {
     /// is answered before that), then until it has settled.
     fn wait_moved(&self, mark: &Mark) {
         let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline {
+        while Instant::now() < deadline && super::cancel::check().is_ok() {
             let logs = self.logs.lock().unwrap();
             if logs.moves > mark.moves {
                 break;
@@ -699,6 +703,17 @@ impl Page {
         self.call("Page.reload", json!({}))?;
         self.wait_moved(&mark);
         Ok(())
+    }
+
+    /// Have pictures of the page sent (`Page.screencastFrame`), the first one at once, of at most
+    /// `width` by `height` device pixels. To be done again after the page's size changed: Chrome can
+    /// stop sending pictures then, and would keep the old limit.
+    pub fn cast(&self, width: f64, height: f64) -> Result<(), String> {
+        let _ = self.call_within("Page.stopScreencast", json!({}), Duration::from_secs(5));
+        self.call(
+            "Page.startScreencast",
+            json!({ "format": "jpeg", "quality": 80, "maxWidth": width.round() as i64, "maxHeight": height.round() as i64, "everyNthFrame": 1 }),
+        ).map(|_| ())
     }
 
     /// Image bytes of the viewport, the whole page, or one element.

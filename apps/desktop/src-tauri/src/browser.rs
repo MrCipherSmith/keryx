@@ -54,6 +54,9 @@ pub struct BrowserTabInfo {
     pub title: String,
     pub loading: bool,
     pub active: bool,
+    /// The page's own width and height, when it is not the panel's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<(u32, u32)>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -95,6 +98,10 @@ pub enum BrowserEvent {
     /// A download of tab `id` (the user's own: others are stopped): `started`, then `completed`
     /// (saved at `path`) or `canceled`.
     Download { id: u64, file: String, state: String, path: Option<String> },
+    /// Step `step` of `of` of the agent's run `run` begins on tab `id` (`browser_run_stop` stops it).
+    RunStep { id: u64, run: u64, step: usize, of: usize, title: String },
+    /// Run `run` on tab `id` is over.
+    RunEnded { id: u64, run: u64 },
 }
 
 /// One option of a page's select, as the panel's menu lists it (text only; the page's own).
@@ -334,7 +341,7 @@ impl Browsers {
 
 fn info(t: &BrowserTab, active: Option<u64>) -> BrowserTabInfo {
     let load = t.load.lock().unwrap();
-    BrowserTabInfo { id: t.id, url: load.url.clone(), title: load.title.clone(), loading: load.loading, active: active == Some(t.id) }
+    BrowserTabInfo { id: t.id, url: load.url.clone(), title: load.title.clone(), loading: load.loading, active: active == Some(t.id), size: None }
 }
 
 pub(crate) fn emit_event(app: &AppHandle, window: &str, session_id: &Option<String>, event: BrowserEvent) {
@@ -999,6 +1006,36 @@ pub async fn browser_picker_set(app: AppHandle, view: Webview, id: u64, value: O
 pub async fn browser_show_download(app: AppHandle, view: Webview, path: String, session_id: Option<String>) -> Result<(), String> {
     let label = view.label().to_string();
     blocking(move || engine::show_download(&app, &label, &session_id, &path)).await
+}
+
+/// The user's Stop on the agent's run `run`: its step ends now and the ones after it are not done.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)]
+pub fn browser_run_stop(app: AppHandle, view: Webview, run: u64) {
+    app.state::<crate::chromium::tools::Runs>().stop(view.label(), run);
+}
+
+/// Give tab `id` a page size of the user's choice, or (no size) the panel's.
+#[tauri::command]
+pub async fn browser_resize(app: AppHandle, view: Webview, id: u64, size: Option<(u32, u32)>, session_id: Option<String>) -> Result<(), String> {
+    let label = view.label().to_string();
+    let size = size.map(|(w, h)| (w.clamp(200, 4000), h.clamp(200, 4000)));
+    blocking(move || engine::resize(&app, &label, &session_id, id, size)).await
+}
+
+/// The MP4 of a browser test, as raw bytes.
+#[tauri::command]
+pub async fn browser_recording(app: AppHandle, view: Webview, path: String) -> Result<tauri::ipc::Response, String> {
+    let root = app.state::<crate::panels::PanelRoots>().get(view.label()).ok_or("This project has no folder registered")?;
+    let read = move || std::fs::read(crate::chromium::tools::recording(&root, &path)?).map_err(|e| format!("Could not read the video: {e}"));
+    blocking(read).await.map(tauri::ipc::Response::new)
+}
+
+/// Show the video of a browser test in the Finder (no other file).
+#[tauri::command]
+pub async fn browser_show_recording(app: AppHandle, view: Webview, path: String) -> Result<(), String> {
+    let root = app.state::<crate::panels::PanelRoots>().get(view.label()).ok_or("This project has no folder registered")?;
+    blocking(move || engine::show_in_finder(&crate::chromium::tools::recording(&root, &path)?)).await
 }
 
 /// The Chromium engine's screencast of the active tab, for the panel's canvas.

@@ -4,6 +4,8 @@ import { BrandMark } from "../components/BrandMark";
 import type { ToolCallContent, ToolKind } from "../acp/types";
 import type { CommandItem, DelegateResultItem, Item, TerminalRunItem } from "./reducer";
 import type { Subagent } from "./activity";
+import { browserRunReport } from "./browserRun";
+import { BrowserRunCard } from "./BrowserRunCard";
 import { CommandCard } from "./CommandCard";
 import { DelegateResultCard } from "./DelegateResultCard";
 import { TerminalRunCard } from "./TerminalRunCard";
@@ -257,7 +259,12 @@ function ToolGroup({ items, spawned, onShowSubagent }: { items: ToolItem[]; spaw
   const folded = items.filter((t) => !spawned.has(t.toolCallId));
   const summary = summarizeTools(folded);
   const row = (t: ToolItem) => <ToolRow key={t.id} item={t} subagentId={spawned.get(t.toolCallId)} onShowSubagent={onShowSubagent} />;
-  if (folded.length < 2) return <div className="tool-group">{items.map(row)}</div>;
+  // A finished browser test says how it went, and shows its video, without a row being opened.
+  const tests = items.map((t) => {
+    const report = browserRunReport(t);
+    return report ? <BrowserRunCard key={`run-${t.id}`} report={report} /> : null;
+  });
+  if (folded.length < 2) return <><div className="tool-group">{items.map(row)}</div>{tests}</>;
   const { active } = summary;
   const target = active ? primaryInput(active.rawInput)?.value.split("\n")[0] : undefined;
   const now = active ? `${visibleProse(active.title)}${target && !active.title.includes(target) ? ` ${target}` : ""}` : "";
@@ -277,6 +284,7 @@ function ToolGroup({ items, spawned, onShowSubagent }: { items: ToolItem[]; spaw
         {open ? <div className="tool-group">{folded.map(row)}</div> : null}
       </div>
       {folded.length < items.length ? <div className="tool-group">{items.filter((t) => spawned.has(t.toolCallId)).map(row)}</div> : null}
+      {tests}
     </>
   );
 }

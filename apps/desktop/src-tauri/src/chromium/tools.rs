@@ -13,11 +13,13 @@ use super::external;
 use super::page::{Page, Shot};
 use super::record::{Recorder, Saved};
 use super::scenario::{self, Action, Host, Step};
-use crate::browser;
+use crate::browser::{self, BrowserEvent};
 use crate::panels::PanelRoots;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager};
 
 /// What the user is asked about an outside site's frame; the question goes on "a page on <site>".
@@ -147,6 +149,24 @@ fn save_video(app: &AppHandle, window: &str, id: u64, recorder: Recorder) -> Res
     Ok((path, saved))
 }
 
+/// The recording of a run that `path` names, in the project at `root`; no other file.
+pub fn recording(root: &Path, path: &str) -> Result<PathBuf, String> {
+    let gone = |_| "The video is not there any more; the newest 30 are kept.".to_string();
+    let real = Path::new(path).canonicalize().map_err(gone)?;
+    let dir = root.join(ARTEFACTS).join("recordings").canonicalize().map_err(gone)?;
+    let name = real.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if real.parent() != Some(&dir) || !name.starts_with("run-") || !name.ends_with(".mp4") || !real.is_file() {
+        return Err("This is not a video of a browser test of this project".into());
+    }
+    Ok(real)
+}
+
+/// `answer` with `more` (lines, each after a line break) right after its first line, the outcome.
+fn after_outcome(answer: &str, more: &str) -> String {
+    let (outcome, rest) = answer.split_at(answer.find('\n').unwrap_or(answer.len()));
+    format!("{outcome}{more}{rest}")
+}
+
 /// Remove all but the newest `keep` recordings of runs; a file under any other name is not ours.
 fn keep_newest(dir: &Path, keep: usize) {
     let mut ours: Vec<(u64, PathBuf)> = std::fs::read_dir(dir)
@@ -196,12 +216,14 @@ struct Target<'a> {
     id: u64,
     /// The outside site the user last agreed to (`consent::origin_key`).
     agreed: Mutex<Option<String>>,
+    /// The number of the run the panel shows, if it is one.
+    run: Option<u64>,
 }
 
 impl<'a> Target<'a> {
     /// Tab `id` on the outside site the user has just agreed to, if it is on one.
     fn on(app: &'a AppHandle, window: &'a str, session_id: &'a Option<String>, place: Place, id: u64, agreed: Option<String>) -> Target<'a> {
-        Target { app, window, session_id, place, id, agreed: Mutex::new(agreed) }
+        Target { app, window, session_id, place, id, agreed: Mutex::new(agreed), run: None }
     }
 
     fn chrome(&self) -> bool {
@@ -213,7 +235,57 @@ impl<'a> Target<'a> {
     }
 }
 
+/// The runs under way that the user can stop (`browser_run_stop`), by their number.
+#[derive(Default)]
+pub struct Runs {
+    next: AtomicU64,
+    live: Mutex<HashMap<u64, (String, Arc<AtomicBool>)>>,
+}
+
+impl Runs {
+    /// Stop run `run` of project view `window`; one that is over already is nothing to stop.
+    pub fn stop(&self, window: &str, run: u64) {
+        if let Some((_, stop)) = self.live.lock().unwrap().get(&run).filter(|(w, _)| w == window) {
+            stop.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+/// A run the panel shows from its first step until this is dropped.
+struct Shown<'a> {
+    app: &'a AppHandle,
+    window: &'a str,
+    session_id: &'a Option<String>,
+    tab: u64,
+    run: u64,
+    stop: Arc<AtomicBool>,
+}
+
+impl<'a> Shown<'a> {
+    fn begin(app: &'a AppHandle, window: &'a str, session_id: &'a Option<String>, tab: u64) -> Shown<'a> {
+        let runs = app.state::<Runs>();
+        let run = runs.next.fetch_add(1, Ordering::SeqCst) + 1;
+        let stop = Arc::new(AtomicBool::new(false));
+        runs.live.lock().unwrap().insert(run, (window.to_string(), stop.clone()));
+        Shown { app, window, session_id, tab, run, stop }
+    }
+}
+
+impl Drop for Shown<'_> {
+    fn drop(&mut self) {
+        self.app.state::<Runs>().live.lock().unwrap().remove(&self.run);
+        browser::emit_event(self.app, self.window, self.session_id, BrowserEvent::RunEnded { id: self.tab, run: self.run });
+    }
+}
+
 impl Host for Target<'_> {
+    fn step(&self, at: usize, of: usize, title: &str) {
+        if let Some(run) = self.run {
+            let event = BrowserEvent::RunStep { id: self.id, run, step: at, of, title: title.into() };
+            browser::emit_event(self.app, self.window, self.session_id, event);
+        }
+    }
+
     fn allow(&self, page: &Page) -> Result<(), String> {
         if self.may_read(page) {
             return Ok(());
@@ -381,7 +453,10 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
             // A run that opens a page first asks for that one, not for the page the tab shows now.
             let verb = (steps[0].action != Action::Navigate).then_some("run a test on");
             let (id, page) = with_geometry(verb, true)?;
-            let target = Target::on(app, window, session_id, place, id, agreed.take());
+            let mut target = Target::on(app, window, session_id, place, id, agreed.take());
+            // The panel shows its own browser's runs only.
+            let shown = (!chrome).then(|| Shown::begin(app, window, session_id, id));
+            target.run = shown.as_ref().map(|s| s.run);
             let size = if chrome { None } else { engine::size_of(app, window, id) };
             let recorder = arg_bool(params, "record").then(|| {
                 if chrome {
@@ -390,7 +465,12 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
                 let sizes: Vec<_> = steps.iter().filter_map(|s| s.width.zip(s.height)).collect();
                 Recorder::start(&page, target.site(), &sizes)
             });
-            let result = scenario::run(&page, &target, &steps, scenario::RUN_LIMIT);
+            let run = || scenario::run(&page, &target, &steps, scenario::RUN_LIMIT);
+            let result = match &shown {
+                Some(s) => super::cancel::stoppable(s.run, s.stop.clone(), run),
+                None => run(),
+            };
+            drop(shown);
             // The run is what was asked for: without its video it is still told as it went.
             // Nobody asks for the video of a run that was given up.
             let recorder = recorder.filter(|_| super::cancel::check().is_ok());
@@ -407,8 +487,8 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
                 let _ = target.resize(&page, size);
             }
             match result {
-                Ok(text) => Ok(with_tabs(text + &video, id, &before)),
-                Err(text) => Err(with_tabs(text + &video, id, &before)),
+                Ok(text) => Ok(with_tabs(after_outcome(&text, &video), id, &before)),
+                Err(text) => Err(with_tabs(after_outcome(&text, &video), id, &before)),
             }
         }
         "browser_tab" => {
@@ -574,6 +654,33 @@ mod tests {
         let mut left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         left.sort();
         assert_eq!(left, ["demo.mp4", "run-1-tab-mine.mp4", "run-10-tab-1.mp4", "run-11-tab-2.mp4"]);
+    }
+
+    #[test]
+    fn a_video_is_told_right_after_the_outcome() {
+        assert_eq!(after_outcome("PASSED: 1 steps in 2 ms\n1 ok", "\nvideo"), "PASSED: 1 steps in 2 ms\nvideo\n1 ok");
+        assert_eq!(after_outcome("The page cannot be read", "\nvideo"), "The page cannot be read\nvideo");
+        assert_eq!(after_outcome("a\nb", ""), "a\nb");
+    }
+
+    #[test]
+    fn only_a_recording_of_the_project_is_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        let recordings = artefact_dir(&root, "recordings").unwrap();
+        for file in [recordings.join("run-a-tab-1.mp4"), recordings.join("mine.mp4"), root.join("run-b-tab-1.mp4"), dir.path().join("run-c-tab-1.mp4")] {
+            std::fs::write(file, "x").unwrap();
+        }
+        let shown = |path: PathBuf| recording(&root, path.to_str().unwrap());
+        assert!(shown(recordings.join("run-a-tab-1.mp4")).is_ok());
+        for bad in [recordings.join("mine.mp4"), root.join("run-b-tab-1.mp4"), recordings.join("../../../../run-c-tab-1.mp4"), recordings.join("run-z-tab-1.mp4")] {
+            assert!(shown(bad.clone()).is_err(), "{}", bad.display());
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.path().join("run-c-tab-1.mp4"), recordings.join("run-d-tab-1.mp4")).unwrap();
+            assert!(shown(recordings.join("run-d-tab-1.mp4")).is_err());
+        }
     }
 
     #[test]
