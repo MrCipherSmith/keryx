@@ -34,7 +34,7 @@ import {
   type TriggerEntry,
 } from "./config";
 import { nextCronRuns, parseCadence } from "./cron";
-import { DIGEST_DEFAULT_REPOS, DIGEST_DEFAULT_TOPIC, DIGEST_DEFAULT_MEMORY_MB } from "./digest-config";
+import { DIGEST_DEFAULT_TOPIC, DIGEST_DEFAULT_MEMORY_MB } from "./digest-config";
 import { DIGEST_TOOL_IDS, grantedToolSpec } from "./granted-tools";
 import {
   currentRunner,
@@ -58,6 +58,7 @@ import { gateArgumentPaths, GATE_MAX_STDERR_BYTES, pinGate } from "./gate";
 import { GATE_MAX_ITEMS } from "./gate-guard";
 import { verifyStoredSchedule } from "./schedule-verify";
 import { cardSafe } from "../lib/card-safe";
+import { reviewRepositories } from "../review/board-github";
 
 /** Shown on the card whenever the shell gets the host network. Kept in step with trigger-dispatch's NETWORK_ON_WARNING. */
 export const FULL_NETWORK_CARD_WARNING =
@@ -221,12 +222,18 @@ export async function draftSchedule(request: ScheduleRequest, ctx: DraftContext)
   if (!cadence.ok) return { ok: false, problems: [`cadence: ${cadence.reason}`] };
   const isDigest = request.digest !== undefined;
   const tools = isDigest && (request.tools ?? []).length === 0 ? [...DIGEST_TOOL_IDS] : [...(request.tools ?? [])];
-  const repos = isDigest && (request.repos ?? []).length === 0 ? [...DIGEST_DEFAULT_REPOS] : [...(request.repos ?? [])];
+  const problems: string[] = [];
+  const repos = [...(request.repos ?? [])];
+  if (isDigest && repos.length === 0) {
+    // The project's own repository (`origin` first), shown on the card. Never a fixed one: it would be somebody else's.
+    const own = (await reviewRepositories(ctx.projectRoot).catch(() => []))[0];
+    if (own !== undefined) repos.push(own);
+    else problems.push("repos: this project has no GitHub.com remote, so name the repository to watch with --repo owner/name");
+  }
   const programs = [...new Set(tools.map((id) => grantedToolSpec(id)?.program).filter((p): p is string => p !== undefined))];
   const resolve = ctx.resolveProgram ?? ((p: string) => resolveOnPath(p));
   const bins: Record<string, string> = {};
   const binDigests: Record<string, BinaryPin> = {};
-  const problems: string[] = [];
   // Flow 302: refuse before anything else runs — a provider with no usable credential must never reach
   // a stored entry or an installed timer. (A provider that reports no token usage is NOT refused: its
   // runs report "cost unknown". Owner decision 2026-11-18: cost is reported, never a gate.)

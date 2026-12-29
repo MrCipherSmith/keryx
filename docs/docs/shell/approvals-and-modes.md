@@ -68,6 +68,7 @@ or by `keryx permissions list` in a terminal.
 | Overwrites or deletes a remote branch | `git push --force`, `git push --delete` |
 | Publishes | `npm publish`, `gh release create`, `gh pr merge` |
 | Empties a database | `DROP TABLE`, `DELETE` without `WHERE` |
+| Deletes infrastructure | `terraform destroy`, `kubectl delete`, `docker compose down -v` |
 
 ![The question for rm -rf ./build in trust mode: "this can delete files, discard changes or publish something", with Allow once, Always allow and Deny](../images/shell/approval-work-loss.png)
 
@@ -75,8 +76,7 @@ For all but the first row, **Always allow** can remember exactly this command.
 
 !!! warning "keryx reads the command, not what it does"
     A deletion inside a script, a `make` target or inline code is not seen. A plain
-    `rm file`, `git rebase`, `docker compose down -v` and `terraform destroy` run without a
-    question. Commit your work before you use `trust`.
+    `rm file`, `git rebase` and `terraform apply` run without a question. Commit your work before you use `trust`.
 
 The full list is in [Which commands trust asks about](../guides/permission-modes.md#which-commands-trust-asks-about).
 `/rewind` restores files in the project folder. It does not undo anything outside it:

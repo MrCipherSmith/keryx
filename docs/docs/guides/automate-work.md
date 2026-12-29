@@ -62,7 +62,7 @@ keryx schedule remove pr-check
 
 ### Ready-made schedules
 
-- `keryx schedule add --digest` sends a [GitHub and board digest](scheduled-digest.md) to Telegram. Always name your repositories with `--repo`.
+- `keryx schedule add --digest` sends a [GitHub and board digest](scheduled-digest.md) to Telegram. It covers this project's GitHub repository; name others with `--repo`.
 - `keryx schedule add --review-pr <url>` [reviews a pull request](autonomous-review.md) with nobody at the keyboard.
 - `--gate <program>` runs a check of your own first, and starts the model only when there is something to do.
 

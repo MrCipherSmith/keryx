@@ -21,8 +21,6 @@ import { DIGEST_TOOL_IDS } from "./granted-tools";
 
 /** The service topic the digest goes to when the project has no remote session. */
 export const DIGEST_DEFAULT_TOPIC = "Digest";
-/** The repository a first-version digest watches. More are config (`grants.repos`). */
-export const DIGEST_DEFAULT_REPOS: readonly string[] = ["MrCipherSmith/keryx"];
 /** Default ceiling of one run's resident-memory growth, in MiB. */
 export const DIGEST_DEFAULT_MEMORY_MB = 512;
 

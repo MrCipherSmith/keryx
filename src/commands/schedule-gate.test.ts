@@ -84,6 +84,23 @@ describe("draftSchedule with a gate", () => {
     expect(drafted.problems).toContain("gate: a gate belongs to a free-form agent task — not to a digest or a review");
   });
 
+  test("a digest without --repo watches the project's own repository, and is refused when there is none", async () => {
+    const gh = path.join(aside, "gh");
+    await writeFile(gh, "#!/bin/sh\n", "utf8");
+    await chmod(gh, 0o755);
+    const git = (...args: string[]) => expect(Bun.spawnSync(["git", "-C", root, ...args]).exitCode).toBe(0);
+    const draft = () => draftSchedule(request({ prompt: "", digest: {} }), { projectRoot: root, host: HOST, resolveProgram: () => gh, accountOf: async () => "me" });
+    git("init", "-q");
+    const refused = await draft();
+    expect(refused.ok ? [] : refused.problems).toContain("repos: this project has no GitHub.com remote, so name the repository to watch with --repo owner/name");
+    git("remote", "add", "fork", "https://github.com/someone/app.git");
+    git("remote", "add", "origin", "git@github.com:acme/app.git");
+    const drafted = await draft();
+    if (!drafted.ok) throw new Error(drafted.problems.join("; "));
+    expect(drafted.draft.entry["action"]).toMatchObject({ grants: { repos: ["acme/app"] } });
+    expect(drafted.draft.card.join("\n")).toContain("product board for acme/app;");
+  });
+
   test("a gate on a review is refused", async () => {
     const drafted = await draftSchedule(request({ prompt: "", review: { ref: "https://github.com/o/r/pull/1" }, gate: { command: ["/bin/sh"] } }), { projectRoot: root, host: HOST });
     expect(drafted.ok).toBe(false);

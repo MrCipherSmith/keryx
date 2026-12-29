@@ -166,8 +166,8 @@ ECONNREFUSED, …) starts nothing; any other failure (exit code, timeout, output
 (default 60).
 
 "add --digest" creates a GitHub and board digest instead of a free-form task. It reads open
-issues and PRs, reviews waiting for you and failed CI for each --repo (default
-MrCipherSmith/keryx) through read-only gh tools, plus the flow board's product index, and
+issues and PRs, reviews waiting for you and failed CI for each --repo (default: this
+project's GitHub repository, from its git remote) through read-only gh tools, plus the flow board's product index, and
 sends what changed, what is stuck and what needs your decision to Telegram: into this
 project's remote session topic, or the "Digest" topic (--topic renames it) when there is
 none. It needs no --prompt. \`keryx serve\` runs it; there is no OS timer, so keep serve
