@@ -25,6 +25,7 @@ All notable changes to `keryx` are documented here. The format follows
 ### Fixed
 
 - Keryx Desktop: the agent's click no longer counts as done when something covers the element, or when it is disabled or hidden: it waits for a moment, then says what is in the way. Typing into a select no longer reports success without choosing anything.
+- Keryx Desktop: with browser tabs open in two sessions, a page no longer stops drawing on macOS. The agent's clicks on such a page failed after 30 seconds, and the panel could show an old picture.
 - Keryx Desktop: on the WebKit engine, a browser tool that needs Chromium says so instead of "Unknown tool".
 - Keryx Desktop: a question whether the agent may use a site closes when the agent has stopped waiting, so a late **Allow once** no longer starts what the agent already took for failed. In a Keryx session the agent now waits as long as the question does; before, it gave up after a minute.
 - Keryx Desktop: the request to show a folio no longer says that it can delete or overwrite data. It still asks as before.

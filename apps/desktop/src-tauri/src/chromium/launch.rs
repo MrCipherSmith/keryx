@@ -62,6 +62,9 @@ pub fn args(profile: &Path, headless: bool, user_agent: Option<&str>) -> Vec<Str
     }
     if headless {
         a.push("--headless=new".into());
+        // All windows lie at the same place. macOS calls one of them covered, and Chrome then stops
+        // drawing its page, which another session's agent may be testing or the panel showing.
+        a.push("--disable-backgrounding-occluded-windows".into());
     }
     a.push("about:blank".into());
     a

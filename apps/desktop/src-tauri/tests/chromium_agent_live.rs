@@ -793,3 +793,40 @@ fn the_panel_shows_the_page_as_it_is_after_a_recording() {
     }
     assert!(wrong.is_empty(), "{wrong:?}");
 }
+
+/// Two sessions have a tab each, and the panel shows one at a time. The agent of the other goes on
+/// with its own: that page still draws, moves and answers. (Chrome on macOS stopped it.)
+#[test]
+#[ignore = "needs Chrome"]
+fn a_tab_the_panel_does_not_show_is_tested_as_well() {
+    let mut t = open();
+    let other = Browser::new(t.cdp.clone()).open_page().unwrap();
+    other.call("Emulation.setDeviceMetricsOverride", json!({ "width": 900, "height": 600, "deviceScaleFactor": 1, "mobile": false })).unwrap();
+    other.navigate(&t.base).unwrap();
+    let show = |page: &Page, before: Option<&Page>| {
+        if let Some(b) = before {
+            b.call("Page.stopScreencast", json!({})).unwrap();
+        }
+        page.call("Page.bringToFront", json!({})).unwrap();
+        page.cast(1800.0, 1200.0).unwrap();
+    };
+    let first = t.page.clone();
+    show(&first, None);
+    show(&other, Some(&first));
+    show(&first, Some(&other));
+    // The one that is not shown.
+    t.page = other;
+    let base = t.base.clone();
+    for round in 0..3 {
+        std::thread::sleep(Duration::from_secs(1));
+        assert_eq!(t.eval("document.visibilityState"), json!("visible"), "round {round}");
+        let began = Instant::now();
+        t.run(json!([
+            { "action": "navigate", "url": format!("{base}second") },
+            { "action": "click", "target": { "role": "button", "name": "Only here" } },
+            { "action": "navigate", "url": base },
+            { "action": "expect", "text": "Later" },
+        ])).unwrap();
+        assert!(began.elapsed() < Duration::from_secs(5), "round {round}: {:?}", began.elapsed());
+    }
+}
