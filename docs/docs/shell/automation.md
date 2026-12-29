@@ -26,7 +26,7 @@ refused and the agent goes on without it.
 | You want | Start with |
 |---|---|
 | Reading and explaining only | the default mode; edits and commands are refused |
-| Edits and ordinary commands | `--trust`; [destructive commands](approvals-and-modes.md#what-trust-does-not-catch) are refused |
+| Edits and ordinary commands | `--trust`; commands that [cannot be taken back](approvals-and-modes.md#what-trust-asks-about) are refused |
 | Everything | `--auto`, in a container or a throw-away checkout only |
 
 Remove tools the task does not need:
@@ -74,21 +74,24 @@ keryx shell -p "Run the tests and fix what fails" --trust \
 Long fields are cut at 4000 characters; `--events-max-field <n>` changes that. The file
 holds prompts and tool output, so treat it like a log with private content.
 
-!!! warning "The exit code does not tell you whether it worked"
-    `--print` exits with `0` even when the model call failed or a tool was refused.
-    Check the last `turn_end` event.
+## Check whether it worked
+
+`--print` exits with `0` when the model answered and with `1` when it did not: a provider
+error, a stopped turn or an empty reply. The reason is in `errorMessage` of the last
+`turn_end` event.
+
+A refused tool or a failed test does not change the exit code, because the model still
+answers. If the result matters, check it yourself after the run, for example with your
+tests.
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
 
 log="$(mktemp)"
-keryx shell -p "Update the changelog for the last commit" --trust \
-  --retry-limit 60 --events-file "$log"
-
-error="$(jq -rs 'map(select(.type == "turn_end")) | last | .errorMessage // empty' "$log")"
-if [ -n "$error" ]; then
-  echo "keryx failed: $error" >&2
+if ! keryx shell -p "Update the changelog for the last commit" --trust \
+  --retry-limit 60 --events-file "$log"; then
+  jq -rs 'map(select(.type == "turn_end")) | last | .errorMessage // "no answer"' "$log" >&2
   exit 1
 fi
 jq -rs 'map(select(.type == "turn_end")) | last | .text' "$log"

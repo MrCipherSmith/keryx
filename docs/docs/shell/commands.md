@@ -15,9 +15,8 @@ Type `/` to open the menu and keep typing to filter it. `↑` and `↓` choose,
 terminal, `keryx help /rewind` explains one command.
 
 !!! tip "The menu runs the highlighted line"
-    `/mo` matches `/model`, `/models` and `/mode`, and `Enter` runs the
-    highlighted one. For `/mode`, choose it with `↓`, or type the argument too:
-    `/mode trust`.
+    A command typed in full comes first: `/mode` runs `/mode`. With only a part of
+    the name, such as `/mo`, `Enter` runs the first match, `/model`.
 
 ## The ones to learn first
 

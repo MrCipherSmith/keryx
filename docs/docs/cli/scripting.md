@@ -33,7 +33,7 @@ Treat every code other than `0` as a failure. These cases are easy to get wrong:
 
 | Command | Behaviour |
 |---|---|
-| `keryx shell --print` | `0` even when the model call failed. Check the [events file](../shell/automation.md#read-the-result). |
+| `keryx shell --print` | `1` when the model gave no answer. `0` also when a tool was refused. See [Check whether it worked](../shell/automation.md#check-whether-it-worked). |
 | `keryx health gate` | `1` when the gate fails, and also when there is no report yet. Run `keryx health run` first. |
 | `keryx doctor` | `0` with warnings; `1` only when a check fails. |
 | `keryx version check` | `0` also when the registry cannot be reached. |
