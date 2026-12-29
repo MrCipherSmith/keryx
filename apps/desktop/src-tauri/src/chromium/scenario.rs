@@ -571,7 +571,9 @@ fn all_steps(page: &Page, host: &dyn Host, steps: &[Step], limit: Duration) -> R
     lines.extend(reported(page, host, &mark));
     lines.extend(changed(page, host, opened));
     if failure.is_some() && !super::cancel::stopped() && host.may_read(page) {
-        lines.push(match host.screenshot(page, &Shot::Viewport) {
+        // Right after the outcome: a long page can take the end of the answer with it, and none of
+        // its words come before this.
+        lines.insert(1, match host.screenshot(page, &Shot::Viewport) {
             Ok(path) => format!("screenshot of the failure: {path}"),
             Err(e) => format!("no screenshot of the failure: {e}"),
         });

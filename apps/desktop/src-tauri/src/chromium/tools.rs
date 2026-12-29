@@ -161,6 +161,12 @@ pub fn recording(root: &Path, path: &str) -> Result<PathBuf, String> {
     Ok(real)
 }
 
+/// `answer` with `more` (lines, each after a line break) right after its first line, the outcome.
+fn after_outcome(answer: &str, more: &str) -> String {
+    let (outcome, rest) = answer.split_at(answer.find('\n').unwrap_or(answer.len()));
+    format!("{outcome}{more}{rest}")
+}
+
 /// Remove all but the newest `keep` recordings of runs; a file under any other name is not ours.
 fn keep_newest(dir: &Path, keep: usize) {
     let mut ours: Vec<(u64, PathBuf)> = std::fs::read_dir(dir)
@@ -481,8 +487,8 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
                 let _ = target.resize(&page, size);
             }
             match result {
-                Ok(text) => Ok(with_tabs(text + &video, id, &before)),
-                Err(text) => Err(with_tabs(text + &video, id, &before)),
+                Ok(text) => Ok(with_tabs(after_outcome(&text, &video), id, &before)),
+                Err(text) => Err(with_tabs(after_outcome(&text, &video), id, &before)),
             }
         }
         "browser_tab" => {
@@ -648,6 +654,13 @@ mod tests {
         let mut left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         left.sort();
         assert_eq!(left, ["demo.mp4", "run-1-tab-mine.mp4", "run-10-tab-1.mp4", "run-11-tab-2.mp4"]);
+    }
+
+    #[test]
+    fn a_video_is_told_right_after_the_outcome() {
+        assert_eq!(after_outcome("PASSED: 1 steps in 2 ms\n1 ok", "\nvideo"), "PASSED: 1 steps in 2 ms\nvideo\n1 ok");
+        assert_eq!(after_outcome("The page cannot be read", "\nvideo"), "The page cannot be read\nvideo");
+        assert_eq!(after_outcome("a\nb", ""), "a\nb");
     }
 
     #[test]
