@@ -322,6 +322,7 @@ export const HELP_GROUPS: readonly HelpEntry[] = [
 
   // ---- Project knowledge ----------------------------------------------------
   { kind: "cli", name: "hub", group: "Project knowledge", summary: "Connect, sync and exchange revisions with the Team Hub prototype." },
+  { kind: "cli", name: "folio", group: "Project knowledge", summary: "Publish an HTML page to the Team Hub and choose who can open it." },
   { kind: "cli", name: "metaproject-explorer", group: "Project knowledge", summary: "Read the project graph and wiki for Desktop." },
   { kind: "cli", name: "gdgraph", group: "Project knowledge", summary: "Build and query the code dependency graph." },
   { kind: "cli", name: "ctx", group: "Project knowledge", summary: "Run compact context commands and save raw output." },

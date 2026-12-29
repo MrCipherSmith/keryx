@@ -83,6 +83,7 @@ Generated. Do not hand-edit: regenerate with `bun scripts/generate-commands-by-t
 | CLI command | Summary |
 |---|---|
 | `keryx hub` | Connect, sync and exchange revisions with the Team Hub prototype. |
+| `keryx folio` | Publish an HTML page to the Team Hub and choose who can open it. |
 | `keryx metaproject-explorer` | Read the project graph and wiki for Desktop. |
 | `keryx gdgraph` | Build and query the code dependency graph. |
 | `keryx ctx` | Run compact context commands and save raw output. |

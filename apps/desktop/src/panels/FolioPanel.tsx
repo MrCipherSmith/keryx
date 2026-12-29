@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, IconButton } from "../components/Button";
 import { Icon } from "../components/Icon";
-import { EmptyState } from "../components/ui";
-import { folioList, folioOpen, folioSave, type Folio, type FolioFormat, type OpenFolio } from "../platform/folios";
+import { EmptyState, overlayOpen } from "../components/ui";
+import { folioHub, folioList, folioOpen, folioSave, type Folio, type FolioFormat, type OpenFolio } from "../platform/folios";
 import { FOLIO_FOLDER, onOpenFolioRequest } from "./folioBus";
+import { FolioShareDialog } from "./FolioShareDialog";
 import { useWorktreeRefresh } from "./useWorktreeRefresh";
 import "./FolioPanel.css";
 
@@ -12,8 +13,9 @@ export interface FolioApi {
   list: (cwd: string) => Promise<Folio[]>;
   open: (cwd: string, path: string) => Promise<OpenFolio>;
   save: (cwd: string, path: string, format: FolioFormat) => Promise<string | null>;
+  hub: typeof folioHub;
 }
-const REAL_API: FolioApi = { list: folioList, open: folioOpen, save: folioSave };
+const REAL_API: FolioApi = { list: folioList, open: folioOpen, save: folioSave, hub: folioHub };
 
 const message = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
 const changed = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -97,6 +99,7 @@ function FolioView({ cwd, path, visible, revision, api, onBack }: FolioViewProps
   const [shown, setShown] = useState<OpenFolio | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [saving, setSaving] = useState<FolioFormat | null>(null);
   const [saved, setSaved] = useState<{ ok: boolean; text: string } | null>(null);
   const alive = useRef(true);
@@ -119,7 +122,7 @@ function FolioView({ cwd, path, visible, revision, api, onBack }: FolioViewProps
   useEffect(() => {
     if (!expanded) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.key !== "Escape" || e.defaultPrevented || overlayOpen()) return;
       e.preventDefault();
       setExpanded(false);
     };
@@ -150,12 +153,14 @@ function FolioView({ cwd, path, visible, revision, api, onBack }: FolioViewProps
           <Icon name="arrowLeft" size={13} />
         </IconButton>
         <strong className="folio-title" title={path}>{title}</strong>
+        <Button size="sm" onClick={() => setSharing(true)}>Share</Button>
         <Button size="sm" disabled={saving !== null} onClick={() => void save("html")}>Save HTML</Button>
         <Button size="sm" disabled={saving !== null} onClick={() => void save("pdf")}>{saving === "pdf" ? "Saving PDF…" : "Save PDF"}</Button>
         <IconButton size="sm" aria-pressed={expanded} onClick={() => setExpanded((on) => !on)} label="Fill the window" title={expanded ? "Back to the side panel" : "Fill the window"}>
           <Icon name={expanded ? "x" : "expand"} size={13} />
         </IconButton>
       </div>
+      {sharing ? <FolioShareDialog cwd={cwd} path={path} title={title} hub={api.hub} onClose={() => setSharing(false)} /> : null}
       {saved ? (
         <div className={saved.ok ? "files-note" : "files-error"} role={saved.ok ? "status" : "alert"}>{saved.text}</div>
       ) : null}

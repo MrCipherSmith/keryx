@@ -16,6 +16,8 @@ import tokensEn from "./tokens.en";
 import tokensRu from "./tokens.ru";
 import libraryEn from "./library.en";
 import libraryRu from "./library.ru";
+import foliosEn from "./folios.en";
+import foliosRu from "./folios.ru";
 import pushEn from "./push.en";
 import pushRu from "./push.ru";
 export const localeKey = "keryx.hub.locale";
@@ -39,6 +41,7 @@ void i18n
         remote: remoteEn,
         tokens: tokensEn,
         library: libraryEn,
+        folios: foliosEn,
         push: pushEn,
       },
       ru: {
@@ -50,6 +53,7 @@ void i18n
         remote: remoteRu,
         tokens: tokensRu,
         library: libraryRu,
+        folios: foliosRu,
         push: pushRu,
       },
     },

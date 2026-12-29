@@ -54,6 +54,11 @@ const EXCLUSIONS: ReadonlyArray<{ verb: string; reason: string }> = [
       "the local answer path for remote approvals (flow 369): allow/deny is a consent decision and must never be a callable operation for an agent — a descriptor would advertise it to exactly the caller the approval exists to gate; the same reason learn accept is excluded",
   },
   {
+    verb: "folio",
+    reason:
+      "publishes a page from this computer and says who can open it; that is a consent decision of the person whose Hub token it uses, and a descriptor would advertise it as an ordinary operation",
+  },
+  {
     verb: "permissions",
     reason:
       "the saved shell rules (flow 396): removing one changes what runs without asking, a consent decision that must stay with the human at a terminal and never be a callable operation for the agent the rules gate",

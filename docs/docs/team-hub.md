@@ -309,6 +309,22 @@ or `stopped`, with a reason.
 
 Full walk-through: [Session sync to the Team Hub](guides/team-hub-session-sync.md).
 
+## Folios
+
+A [folio](guides/desktop-folios.md) is one self-contained HTML page. A person publishes it from Keryx Desktop (**Share**) or with `keryx folio publish`, and chooses who can open it:
+
+| Level | Who can open the page | Address |
+|---|---|---|
+| `private` (the default) | its owner | the **Folios** page of the project |
+| `hub` | everyone signed in who can open the project | the same |
+| `link` | anyone who has the link, without signing in | `/f/<random token>` |
+
+Only the owner changes the level. Taking the `link` level away ends that link for good. An operator can delete any folio. Of a private one they see only the owner, the size and the date, not the title or the page: a project that holds a folio cannot be deleted, and its owner may have left. Agent keys can neither read nor publish folios.
+
+The Hub serves a folio isolated: its scripts reach no cookie, no storage and no Hub API, and the page loads nothing from the network. Whoever runs the Hub can read every folio, private ones included.
+
+`private` is personal only with a sign-in per person. With a shared token, everyone who holds it counts as the owner. In `cloudflare` mode the `link` level needs one more setting: [Folios open by link](team-hub-deployment.md#folios-open-by-link).
+
 ## Shared context, MCP and Flows
 
 - **Shared metaproject.** `keryx hub import` uploads Markdown documents of six kinds

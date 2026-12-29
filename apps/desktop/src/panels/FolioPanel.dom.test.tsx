@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import { registerDom, unregisterDom } from "../test/dom";
+import type { HubFolio } from "../platform/folios";
 import type { FolioApi } from "./FolioPanel";
 import { notifyWorktreeChanged } from "./useWorktreeRefresh";
 
@@ -36,10 +37,12 @@ beforeEach(async () => {
   await act(() => root.render(null));
 });
 
+const unexpected = async (): Promise<never> => { throw new Error("unexpected Hub call"); };
 const api = (over: Partial<FolioApi> = {}): FolioApi => ({
   list: async () => [{ path: PLAN, title: "Q1 plan", modified: 1_800_000_000_000 }],
   open: async () => ({ url: "about:blank#1", title: "Q1 plan" }),
   save: async () => null,
+  hub: { find: async () => null, publish: unexpected, setAccess: unexpected, unpublish: unexpected },
   ...over,
 });
 const mount = (a: FolioApi, visible = true) =>
@@ -122,6 +125,50 @@ test("filling the window keeps the same frame, and Escape goes back", async () =
   await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })));
   expect(host.querySelector(".folio-view")!.getAttribute("data-expanded")).toBe("false");
   expect(frame()).toBe(before);
+});
+
+const HUB_FOLIO: HubFolio = { id: "f1", name: "plan.html", access: "private", url: "https://hub.example/?folio=f1", mine: true, sharedOwner: false };
+const choose = (access: string) => click(host.querySelector(`input[type="radio"][value="${access}"]`)!);
+const linkShown = () => host.querySelector<HTMLInputElement>('input[aria-label="Link"]')?.value;
+
+test("sharing publishes only on the button, privately unless a wider level is chosen, and shows the link", async () => {
+  const calls: unknown[][] = [];
+  await mount(api({ hub: {
+    find: async () => null,
+    publish: async (...args) => (calls.push(["publish", ...args]), { ...HUB_FOLIO, access: args[2] ?? "link", url: "https://hub.example/f/abc" }),
+    setAccess: async (...args) => (calls.push(["access", ...args]), { ...HUB_FOLIO, access: args[2] }),
+    unpublish: async (...args) => void calls.push(["unpublish", ...args]),
+  } }));
+  await click(host.querySelector(".folio-row")!);
+  await click(button("Share"));
+  expect(host.querySelector<HTMLInputElement>('input[value="private"]')!.checked).toBe(true);
+  expect(calls).toEqual([]);
+  await choose("link");
+  await click(button("Publish to the Hub"));
+  expect(linkShown()).toBe("https://hub.example/f/abc");
+
+  // While another level is chosen but not applied, the link that is about to change is not offered.
+  await choose("private");
+  expect(linkShown()).toBeUndefined();
+  expect(host.textContent).toContain("stops working for good");
+  await click(button("Change access"));
+  await click(button("Update the page"));
+  await click(button("Remove from the Hub"));
+  expect(button("Publish to the Hub").hasAttribute("disabled")).toBe(false);
+  expect(calls).toEqual([["publish", "/p", PLAN, "link"], ["access", "/p", "f1", "private"], ["publish", "/p", PLAN, "private"], ["unpublish", "/p", "f1"]]);
+});
+
+test("a project without a Hub says why and can be asked again; a shared token is named", async () => {
+  const answers: Array<() => Promise<HubFolio | null>> = [async () => { throw "This checkout is not connected to a Team Hub."; }, async () => ({ ...HUB_FOLIO, sharedOwner: true })];
+  await mount(api({ hub: { find: () => answers.shift()!(), publish: async () => { throw "The Hub did not answer"; }, setAccess: unexpected, unpublish: unexpected } }));
+  await click(host.querySelector(".folio-row")!);
+  await click(button("Share"));
+  expect(host.querySelector('[role="alert"]')!.textContent).toContain("not connected");
+  await click(button("Retry"));
+  expect(host.textContent).toContain("everyone who holds the same Hub token");
+  await click(button("Update the page"));
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe("The Hub did not answer");
+  expect(linkShown()).toBe(HUB_FOLIO.url);
 });
 
 test("only HTML files directly in the folder are folios", () => {

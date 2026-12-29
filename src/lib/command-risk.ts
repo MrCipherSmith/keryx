@@ -1083,7 +1083,7 @@ export function touchesSchedulerControl(command: string): boolean {
  * included; no answer is remembered, and a pattern for any of them is refused.
  */
 export function touchesHumanConfirmation(command: string): boolean {
-  return touchesSacConfirmReview(command) || touchesFlowConfirm(command) || touchesSchedulerControl(command) || touchesCoverageWaiver(command) || touchesChunkEstimateAnswer(command) || touchesReviewPublish(command) || touchesOperatorDecision(command) || touchesHcDialogControl(command);
+  return touchesSacConfirmReview(command) || touchesFlowConfirm(command) || touchesSchedulerControl(command) || touchesCoverageWaiver(command) || touchesChunkEstimateAnswer(command) || touchesReviewPublish(command) || touchesFolioSharing(command) || touchesOperatorDecision(command) || touchesHcDialogControl(command);
 }
 
 /**
@@ -1689,6 +1689,18 @@ export function touchesReviewPublish(raw: string): boolean {
     if (group?.toLowerCase() !== "review" || verb === undefined) return false;
     const subcommand = verb.toLowerCase();
     return subcommand === "publish" || subcommand === "desk-publish" || wordIsOpaque(verb);
+  });
+}
+
+/**
+ * `keryx folio publish` and `keryx folio access` can put a page on the internet for anyone who has its link, under the
+ * person's Hub token, so they ask like {@link touchesReviewPublish}. Pure.
+ */
+export function touchesFolioSharing(raw: string): boolean {
+  return anySimpleCommand(joinContinuations(raw), (words) => {
+    const [group, verb] = keryxArgs(words) ?? [];
+    if (group?.toLowerCase() !== "folio" || verb === undefined) return false;
+    return ["publish", "access"].includes(verb.toLowerCase()) || wordIsOpaque(verb);
   });
 }
 

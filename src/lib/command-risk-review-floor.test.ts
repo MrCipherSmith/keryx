@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { touchesChunkEstimateAnswer, touchesCoverageWaiver, touchesHumanConfirmation, touchesOperatorDecision, touchesReviewPublish } from "./command-risk";
+import { touchesChunkEstimateAnswer, touchesCoverageWaiver, touchesFolioSharing, touchesHumanConfirmation, touchesOperatorDecision, touchesReviewPublish } from "./command-risk";
 import { isTrustRoutineCommand } from "./trust-routine-command";
 
 function deepBashC(command: string, levels: number): string {
@@ -166,6 +166,14 @@ describe("readiness waiver and review publish floors (flow 451)", () => {
       expect(touchesReviewPublish(command)).toBe(true);
       expect(touchesHumanConfirmation(command)).toBe(true);
     }
+  });
+
+  test("publishing a folio or changing who can open it asks in every mode; reading and removing do not", () => {
+    for (const command of ["keryx folio publish a.html --access link --yes", "keryx folio access f1 link --yes", "keryx folio pub''lish a.html", "keryx folio $VERB a.html"]) {
+      expect(touchesFolioSharing(command)).toBe(true);
+      expect(touchesHumanConfirmation(command)).toBe(true);
+    }
+    for (const command of ["keryx folio list", "keryx folio unpublish f1", "echo keryx folio publish"]) expect(touchesFolioSharing(command)).toBe(false);
   });
 
   test("a read-only review scope can use desk-publish as the name of a Git ref", () => {

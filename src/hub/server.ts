@@ -18,6 +18,7 @@ import { DEFAULT_SESSION_SYNC_LIMITS, HUB_MAX_REQUEST_BYTES, PERSONAL_TOKEN_PREF
 import { createPersonalTokensHttp } from "./session-sync/personal-tokens-http";
 import { createHubPush, isPresenceSeconds, PUSH_PRESENCE_SECONDS_RULE, resolvePushConfig, validatePushConfig, type PushConfig, type PushDependencies } from "./push";
 import { parseEndpointHosts } from "./push/endpoint-policy";
+import { createFoliosHttp } from "./folios/http";
 import { createSessionSyncHttp } from "./session-sync/http";
 import { authorizeAgentRequest, resolveNamedAgent, validateAgentCredentialsConfiguration } from "./agent-credentials";
 export type HubServerConfig = HubConfig & { accessSessionSeconds?: number; mutationQueue?: Partial<MutationQueueLimits>; workManagement?: { enabled: boolean; repositories?:WorkRepositoryConfig[]; observerFetch?:(request:Request)=>Promise<Response> }; publicOrigin?: string; cloudflareAccess?: CloudflareAccessConfig; accessDependencies?: AccessDependencies; observeRemoteTransport?:(observation:import("./remote-v2").RemoteTransportObservation)=>void; remoteBudgets?:Partial<import('./remote-v2/budgets').RemoteBudgets>; sessionSync?: Partial<SessionSyncLimits>; push?: Partial<PushConfig>; pushDependencies?: PushDependencies };
@@ -194,6 +195,7 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
   const retentionTimer = setInterval(sweepSyncedSessions, 60 * 60 * 1000);
   retentionTimer.unref();
   const personalTokens = createPersonalTokensHttp({ tokens: store.personalTokens, authenticate, serialized, readJson, respond: json, now });
+  const folios = createFoliosHttp({ folios: store.folios, project: (id) => store.project(id), authenticate, serialized, readJson, respond: json, publicOrigin: config.publicOrigin, now });
   const deliveries = createDeliveryService({store,dataDir:config.dataDir,serialized,deliver:config.gitDelivery ?? deliverRevision,inspect:inspectGitPublication});
   async function externalDelivery(request: Request, path: string[], body: unknown, key: string, digest: string): Promise<Response> {
     const actor = (await authenticate(request)).actor;
@@ -230,6 +232,7 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
       return handleHubMcp(request, { actor, apiFetch: application.fetch });
     }
     if (url.pathname === "/healthz" && request.method === "GET") return json({ ok: true });
+    const folioPage = folios.publicPage(request, url.pathname); if (folioPage) return folioPage;
     if (!url.pathname.startsWith("/hub/v1/")) {
       if (request.method !== "GET") fail(404, "not-found", "Route not found");
       const asset = webAssets[url.pathname]; if (!asset) fail(404, "not-found", "Route not found");
@@ -321,6 +324,7 @@ export function createHubApplication(config: HubServerConfig): HubApplication {
     denyConfinedProjectWrite(identity.actor, path, request.method);
     if (path[0]==='projects' && path[1] && identity.actor.projectIds && !identity.actor.projectIds.includes(path[1])) fail(403,'project-scope-denied','Project access denied');
     const syncedSessionsResponse = await syncedSessions.handle(request, path, identity); if (syncedSessionsResponse) return syncedSessionsResponse;
+    const foliosResponse = await folios.handle(request, path, identity); if (foliosResponse) return foliosResponse;
     const isProjectDeletion = path.length === 3 && path[0] === "projects" && path[2] === "deletion";
     if (isProjectDeletion) {
       if (identity.actor.kind !== "human" || identity.actor.role !== "operator" || identity.actor.readOnly)
