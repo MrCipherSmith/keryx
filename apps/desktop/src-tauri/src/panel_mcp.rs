@@ -554,9 +554,12 @@ fn call_tool(app: &AppHandle, scope: &PanelScope, params: &Value) -> Value {
         n if n.starts_with("chrome_") => chromium::tools::call_in_chrome(app, window, n, params),
         other => Err(format!("Unknown tool {other}")),
     };
+    // Whatever shows a test password (a page, the server's own output): the agent gets its name.
+    let env = app.state::<crate::bridge::AppState>().user_environment();
+    let hidden = |text| chromium::secret::hide(&env, text);
     match result {
-        Ok(text) => text_result(text, false),
-        Err(e) => text_result(e, true),
+        Ok(text) => text_result(hidden(text), false),
+        Err(e) => text_result(hidden(e), true),
     }
 }
 

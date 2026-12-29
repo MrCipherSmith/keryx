@@ -140,11 +140,9 @@ pub fn serve(app: &AppHandle, window: &str, folder: &str, script: Option<&str>, 
     let ptys = app.state::<PtyManager>();
     let key = (window.to_string(), found.folder.clone(), found.script.clone());
     let known = app.state::<DevServers>().0.lock().unwrap().get(&key).copied();
-    if let Some(pty) = known.and_then(|id| ptys.get(window, id).ok()).filter(|p| !p.has_exited()) {
-        if !restart {
-            return ready(&pty, START);
-        }
-        ptys.close(window, pty.id);
+    let running = known.and_then(|id| ptys.get(window, id).ok()).filter(|p| !p.has_exited());
+    if let Some(pty) = running.as_ref().filter(|_| !restart) {
+        return ready(pty, START);
     }
     if !settings::browser_project(app, &project).dev_servers.contains(&found) {
         consent::confirm_command(app, window, &found)?;
@@ -157,6 +155,10 @@ pub fn serve(app: &AppHandle, window: &str, folder: &str, script: Option<&str>, 
             return Err("package.json changed while the user was asked; nothing was started. Call this again.".into());
         }
     }
+    // Only now: a user who does not agree to a changed script keeps the server that runs.
+    if let Some(old) = running {
+        ptys.close(window, old.id);
+    }
     let pty = open(app, window, &dir, &found)?;
     app.state::<DevServers>().0.lock().unwrap().insert(key, pty.id);
     let _ = tauri::Emitter::emit_to(app, window, "panel://terminal", pty.info());
@@ -167,6 +169,8 @@ fn open(app: &AppHandle, window: &str, dir: &Path, found: &Command) -> Result<Ar
     let mut env = app.state::<AppState>().user_environment();
     // The page is opened in the panel, not in the user's own browser.
     env.insert("BROWSER".into(), "none".into());
+    // Nobody is there to answer oh-my-zsh when it asks about its update at the start of the shell.
+    env.insert("DISABLE_AUTO_UPDATE".into(), "true".into());
     // The project's own, for every session: one server serves them all.
     let spec = OpenSpec { window, session_id: None, owner: Owner::Agent, cwd: dir, env: &env, cols: 120, rows: 32, program: None, title: Some(&found.command), on_exit: None };
     app.state::<PtyManager>().open_command(spec, &found.command)
