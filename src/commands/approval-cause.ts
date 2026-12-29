@@ -12,6 +12,7 @@ export const APPROVAL_CAUSES = [
   "hook-ask",
   "untrusted-content",
   "not-in-routine-list",
+  "loses-work",
   "mode-ask",
 ] as const;
 
@@ -27,6 +28,8 @@ export type ApprovalCauseFlags = {
   hcLaunch?: boolean;
   hookAsk?: boolean;
   untrusted?: boolean;
+  /** The command loses work or releases something (`losesWork`). */
+  losesWork?: boolean;
   /** The call is a shell command, so an untrusted-content ask means "not in the routine list". */
   shell?: boolean;
 };
@@ -39,17 +42,19 @@ export function classifyApprovalCause(flags: ApprovalCauseFlags): ApprovalCause 
   if (flags.hcLaunch === true) return "hc-launch";
   if (flags.hookAsk === true) return "hook-ask";
   if (flags.untrusted === true) return flags.shell === true ? "not-in-routine-list" : "untrusted-content";
+  if (flags.losesWork === true) return "loses-work";
   return "mode-ask";
 }
 
 const CAUSE_LINES: Readonly<Record<ApprovalCause, string>> = {
-  destructive: "why: destructive command — no mode lifts this",
+  destructive: "why: destructive command — only auto mode runs it without asking",
   credentials: "why: touches credentials or needs your confirmation — no mode lifts this",
   publish: "why: a git-publish lease applies — no mode lifts this",
   "hc-launch": "why: this starts another agent outside keryx's limits — no mode lifts this",
   "hook-ask": "why: a policy hook asked about this call",
   "untrusted-content": "why: this turn holds untrusted external content",
   "not-in-routine-list": "why: untrusted external content in this turn, and the command is not in the routine list",
+  "loses-work": "why: this can delete files, discard changes or publish something",
   "mode-ask": "why: the permission mode asks before this call",
 };
 
@@ -76,6 +81,7 @@ export function causeOfMeta(tool: string, meta: ApprovalMeta | undefined): Appro
     hcLaunch: meta.hcLaunch !== undefined,
     hookAsk: meta.hookAsk === true,
     untrusted: meta.untrustedOrigin === true,
+    losesWork: meta.losesWork === true,
     shell: SHELL_TOOL_NAMES.has(tool),
   });
 }

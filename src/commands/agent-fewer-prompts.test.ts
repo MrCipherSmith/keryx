@@ -206,6 +206,14 @@ test("AC3: in review-auto a floor call after untrusted content still reaches the
   expect(ran).toEqual([]);
 });
 
+test("review-auto leaves a command that loses work to the human", async () => {
+  setReviewSystem("review-auto");
+  const ran: string[] = [];
+  const { asked } = await run("trust", shellRounds(["rm -rf ./build"], false), [shellTool(ran)]);
+  expect(asked).toHaveLength(1);
+  expect(ran).toEqual([]);
+});
+
 // AC4: a refusal is remembered across spellings
 
 const WAVE_SPELLINGS = [
@@ -266,6 +274,9 @@ test("AC5: the agent names the cause of each prompt", async () => {
     return asked.map((a) => a.meta?.cause);
   };
   expect(await seen("trust", ["rm -rf ~"], false)).toEqual(["destructive"]);
+  expect(await seen("trust", ["rm -rf ./build", "git reset --hard", "npm publish"], false)).toEqual(["loses-work", "loses-work", "loses-work"]);
+  expect(await seen("trust", ["rm file.txt", "git push origin topic"], false)).toEqual([]);
+  expect(await seen("auto", ["rm -rf ./build"], false)).toEqual([]);
   expect(await seen("trust", ["cat ~/.config/keryx/auth.json"], false)).toEqual(["credentials"]);
   expect(await seen("trust", ["keryx harness wave --spec tier.json"], true)).toEqual(["not-in-routine-list"]);
   expect(await seen("ask", ["keryx harness wave --spec tier.json"], false)).toEqual(["mode-ask"]);

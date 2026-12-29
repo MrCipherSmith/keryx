@@ -5,6 +5,17 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `trust` mode asks before a command that cannot be taken back: a recursive delete, `git reset --hard` and other git commands that throw changes or a branch away, a forced or deleting push to any branch, publishing a package or a release, merging a pull request, dropping data in a database. **Always allow** can still remember such a command, but only exactly as written: a saved `rm *` or `git *` no longer answers for `rm -rf ./build` or `git reset --hard`, in any mode. An unattended run in `trust` refuses these commands.
+- `keryx shell --print` exits 1 when the model gave no answer: a provider error, a stopped turn or an empty reply. It used to exit 0.
+
+### Fixed
+
+- Typing a slash command in full and pressing Enter runs that command. `/mode` opened the model picker, and `/flow` ran `/flows`.
+- The approval line for a destructive command no longer says that no mode lifts it: `auto` runs such commands.
+- The decision reminder in the terminal sidebar is in English, and `keryx bus --help` lists `pause` and `resume`.
+
 ## [1.0.5] - 2026-12-29
 
 CLI 1.0.5 with Keryx Desktop 0.6.5. The agent tests a page in Keryx Desktop's built-in browser by itself: it starts the app, clicks through the page in one call, checks the result and can record a video. You see each step, can stop the test, and can save a passed one as a Playwright test. A folio can be published to the Team Hub, for yourself, for people signed in there, or for anyone with the link.

@@ -30,6 +30,7 @@
 // agent offered no `reject_once` (the spec reads `cancelled` as "do not run").
 
 import { commandTouchesAgentCredentials, hcAgentLaunchesOf, isDestructiveCommand, touchesAgentCredentials, touchesHumanConfirmation } from "../../lib/command-risk";
+import { losesWork } from "../../lib/work-loss";
 import { commandTouchesOwnerFiles, pathsTouchOwnerFiles } from "../../lib/owner-files";
 import { withoutPlainReads } from "../../assistant/shell-answerable";
 import {
@@ -72,6 +73,8 @@ export interface AcpToolCallClassification {
   readonly credentials: boolean;
   readonly sacReviewConfirmation: boolean;
   readonly hcAgentLaunch?: boolean;
+  /** The command loses work or releases something (`losesWork`): `trust` asks. */
+  readonly losesWork?: boolean;
   /** A location targets a managed flow-state file — refused regardless of approval. */
   readonly flowFile: boolean;
   /** Some location resolves outside the disposable worktree. */
@@ -143,6 +146,8 @@ export function classifyAcpToolCall(toolCall: AcpToolCallUpdate, worktree: strin
       const command = commandTextOf(toolCall.rawInput);
       const destructive = command.length > 0 && isDestructiveCommand(command);
       if (destructive) reasons.push("the command is classified destructive");
+      const workLoss = command.length > 0 && losesWork(command);
+      if (workLoss) reasons.push("can delete files, discard changes or publish something");
       const credentials = pathCredentials || (command.length > 0 && (commandTouchesAgentCredentials(command) || commandTouchesOwnerFiles(withoutPlainReads(command), worktree)));
       // Flow 299: `flow confirm` shares SAC's confirm-review floor.
       const sacReviewConfirmation = command.length > 0 && touchesHumanConfirmation(command);
@@ -155,6 +160,7 @@ export function classifyAcpToolCall(toolCall: AcpToolCallUpdate, worktree: strin
         credentials,
         sacReviewConfirmation,
         hcAgentLaunch,
+        losesWork: workLoss,
         reasons,
       };
     }
@@ -184,6 +190,7 @@ export function decideAcpPermission(
     credentials: classification.credentials,
     sacReviewConfirmation: classification.sacReviewConfirmation,
     hcAgentLaunch: classification.hcAgentLaunch === true,
+    losesWork: classification.losesWork === true,
     readOnly: false,
   });
 }

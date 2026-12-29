@@ -499,6 +499,12 @@ function cutRedirections(raw: string, found: Redirection[]): string {
 /** The opening of a heredoc, and its delimiter in whichever quoting; `<<<` is a here-string and has no body. */
 const HEREDOC_OPENING = /(?<!<)<<-?(?!<)\s*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([\w.-]+))/g;
 
+/** Whether every heredoc `command` seems to open is also closed by a line of its own. */
+export function heredocsAreClosed(command: string): boolean {
+  const lines = new Set(command.split("\n").map((line) => line.trim()));
+  return [...command.matchAll(HEREDOC_OPENING)].every((match) => lines.has(match[1] ?? match[2] ?? match[3]!));
+}
+
 /**
  * `command` without the lines of its heredocs (to the delimiter line, or the end of the text when it never comes). The
  * opening is found on the raw text, quotes not considered, so a `<<x` in a quoted word can drop lines that are really

@@ -1057,6 +1057,24 @@ otuiTest("AC1: composer submissions and `/`-menu selections both reach the submi
   h.destroy();
 });
 
+otuiTest("Enter runs the command typed in full, not a longer or earlier one that starts with it", async () => {
+  const otui = requireOtui();
+  const h = await mountChrome(otui, { width: 90, height: 20 });
+  const submitted: string[] = [];
+  h.chrome.onSubmit((line) => {
+    submitted.push(line);
+  });
+  for (const typed of ["/mode", "/flow", "/mo"]) {
+    await h.mockInput.pressKeys([...typed]);
+    await h.flush();
+    h.mockInput.pressEnter();
+    await h.flush();
+  }
+  // A part of a name still runs the first match.
+  expect(submitted).toEqual(["/mode", "/flow", "/model"]);
+  h.destroy();
+});
+
 test("composerMaxRowsForViewport: one third of the terminal, at least one row", () => {
   expect(composerMaxRowsForViewport(24)).toBe(8);
   expect(composerMaxRowsForViewport(9)).toBe(3);

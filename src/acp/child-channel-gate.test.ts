@@ -191,20 +191,20 @@ describe("the gate's floors and its decision (§2.4)", () => {
 
   test("AC17 every other request is decided by resolveApprovalDecision with the session's mode", async () => {
     const worktree = await scratch();
-    const cases: { request: ChildPermissionRequest; risk: "read" | "write" | "shell" | "destructive"; destructive: boolean; credentials: boolean }[] = [
+    const cases: { request: ChildPermissionRequest; risk: "read" | "write" | "shell" | "destructive"; destructive: boolean; credentials: boolean; losesWork?: boolean }[] = [
       { request: { tool: "Read", kind: "read", paths: ["notes.txt"], input: {} }, risk: "read", destructive: false, credentials: false },
       { request: { tool: "Edit", kind: "edit", paths: ["notes.txt"], input: {} }, risk: "write", destructive: false, credentials: false },
       { request: exec("python3 -c 'print(6*7)'"), risk: "shell", destructive: false, credentials: false },
       // Whatever the classifier makes of it: the gate passes its class on unchanged.
-      { request: exec("rm -rf build"), risk: isDestructiveCommand("rm -rf build") ? "destructive" : "shell", destructive: isDestructiveCommand("rm -rf build"), credentials: false },
+      { request: exec("rm -rf build"), risk: isDestructiveCommand("rm -rf build") ? "destructive" : "shell", destructive: isDestructiveCommand("rm -rf build"), credentials: false, losesWork: true },
       { request: exec("ls -la src"), risk: "shell", destructive: false, credentials: false },
       { request: exec("cat .claude/permissions.json"), risk: "shell", destructive: false, credentials: true },
     ];
     for (const mode of MODES) {
-      for (const { request, risk, destructive, credentials } of cases) {
+      for (const { request, risk, destructive, credentials, losesWork = false } of cases) {
         const classification = classifyChildRequest(request, worktree);
         expect(classification.floor).toBeUndefined();
-        const expected = resolveApprovalDecision({ mode, risk, destructive, credentials, sacReviewConfirmation: false, readOnly: false });
+        const expected = resolveApprovalDecision({ mode, risk, destructive, credentials, losesWork, sacReviewConfirmation: false, readOnly: false });
         expect({ tool: request.tool, command: request.command, mode, decision: decideChildRequest(classification, mode) }).toEqual({ tool: request.tool, command: request.command, mode, decision: expected });
       }
     }

@@ -313,6 +313,15 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
   // substitutes the OLD text back in before comparing against the immutable
   // pre-flow-303 capture, which still carries the original wording.
   const REPLACED_LINES: ReadonlyArray<readonly [string, string]> = [
+    // `bus pause` and `bus resume` were missing from the help.
+    [
+      "  keryx bus list [--json] | log [--since <seq>] [--limit N] [--json] | send <@name|@all> [--kind <k>] [--reply-to <id>] <text> | prune\n",
+      "  keryx bus list [--json] | log [--since <seq>] [--limit N] [--json] | send <@name|@all> [--kind <k>] [--reply-to <id>] <text> | pause <@name|@all> --reason <text> [--scope <s>] [--ttl <t>] | resume <leaseId> | prune\n",
+    ],
+    [
+      "  bus       Agent bus: list peers and leases, read the log, send a message, prune\n",
+      "  bus       Agent bus: list peers and leases, read the log, send a message, pause and resume peers, prune\n",
+    ],
     [
       "  agents    Manage optional global agent bootstrap instructions\n",
       "  agents    Manage optional global agent bootstrap instructions, and the agent catalog (list/show/export/verify/generate)\n",

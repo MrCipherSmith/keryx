@@ -103,7 +103,10 @@ test("B2: an EXACT stored pattern cannot auto-approve a destructive command", ()
   expect(isShellCommandAllowed("sudo whoami", ["sudo *"])).toBe(false);
   expect(isShellCommandAllowed("docker run --privileged alpine", ["docker *"])).toBe(false);
   // Non-destructive commands under the same patterns still work.
-  expect(isShellCommandAllowed("rm -rf ./dist", ["rm *"])).toBe(true);
+  expect(isShellCommandAllowed("rm ./dist/a.js", ["rm *"])).toBe(true);
+  // One that loses work needs a grant of exactly itself (work-loss.test.ts).
+  expect(isShellCommandAllowed("rm -rf ./dist", ["rm *"])).toBe(false);
+  expect(isShellCommandAllowed("rm -rf ./dist", ["rm -rf ./dist"])).toBe(true);
 });
 
 test("B2 save: a destructive command cannot be remembered at all", () => {

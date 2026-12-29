@@ -736,7 +736,7 @@ export const HELP_GROUPS: readonly HelpEntry[] = [
     kind: "cli",
     name: "bus",
     group: "External agents, ACP and MCP",
-    summary: "Agent bus: list peers and leases, read the log, send a message, prune.",
+    summary: "Agent bus: list peers and leases, read the log, send a message, pause and resume peers, prune.",
   },
   {
     kind: "cli",

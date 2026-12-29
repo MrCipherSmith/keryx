@@ -191,7 +191,15 @@ test("--print: a local model server still works without --provider, and gets no 
   const server = listen(true);
   const run = await runShell(["--base-url", server.url], ["anthropic", "openai", "gemini", "openrouter"], server.url);
   expect(run.stdout).toContain("local reply");
+  expect(run.code).toBe(0);
   expect(carriesAKey(server.seen)).toBe(false);
+}, 60_000);
+
+test("--print: exits 1 when the model call failed", async () => {
+  const server = listen();
+  const run = await runShell(["--provider", "openai", "--model", "some-model", "--base-url", ADDRESS, "--retry-limit", "1"], ["openai"], server.url);
+  expect(run.stdout).toContain("[error]");
+  expect(run.code).toBe(1);
 }, 60_000);
 
 test("a saved baseUrl is applied only to the provider it was saved with", () => {

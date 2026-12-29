@@ -294,7 +294,7 @@ export const USAGE_BODY = `Usage:
                                                Agent Client Protocol agent server over stdio
   keryx app status [--json] | install | update [--pre] [--dir <folder>] [--wait-pid <pid>] [--relaunch] | build
                                                Install, update or build the Keryx desktop app (macOS) from GitHub Releases
-  keryx bus list [--json] | log [--since <seq>] [--limit N] [--json] | send <@name|@all> [--kind <k>] [--reply-to <id>] <text> | prune
+  keryx bus list [--json] | log [--since <seq>] [--limit N] [--json] | send <@name|@all> [--kind <k>] [--reply-to <id>] <text> | pause <@name|@all> --reason <text> [--scope <s>] [--ttl <t>] | resume <leaseId> | prune
                                                Agent bus: peers, events and messages shared across this clone's worktrees
   keryx report --to @name [--from <name>] "<text>"
                                                One-way, unverified report to a live keryx shell over the bus
@@ -548,7 +548,7 @@ Commands:
   folio     Publish an HTML page (a folio) to the Team Hub and choose who can open it
   acp       Speak ACP v1 (newline-delimited JSON-RPC) over stdio, for an ACP client (e.g. an editor)
   app       Install, update, build or check the Keryx desktop app (macOS)
-  bus       Agent bus: list peers and leases, read the log, send a message, prune
+  bus       Agent bus: list peers and leases, read the log, send a message, pause and resume peers, prune
   version   Check whether a newer npm release is available
   harness   Run a single provider turn (harness run) and print structured events
   init      Initialize .metaproject in the current project
