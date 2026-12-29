@@ -35,6 +35,7 @@ const PATHS = {
   clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2",
   file: "M14 3H6v18h12V7zM14 3v4h4",
   folio: "M5 3h14v18H5zM9 8h6M9 12h6M9 16h3",
+  screen: "M3 5h13v10H3zM7 19h5M18 9h4v10h-4z",
   expand: "M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6",
   fileDiff: "M14 3H6v18h12V7zM14 3v4h4M9 11h6M12 8v6M9 17h6",
   activity: "M3 12h4l3-8 4 16 3-8h4",

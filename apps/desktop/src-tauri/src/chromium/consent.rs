@@ -192,7 +192,7 @@ fn ask(app: &AppHandle, window: &str, chrome: bool, action: &str, url: &str) -> 
             Ok(())
         }
         Ok((false, _)) => Err(format!("The user did not allow the agent to {action} {origin}. Ask them what to do instead.")),
-        Err(_) => Err(format!("The user did not answer whether the agent may {action} {origin}; nothing was done.")),
+        Err(_) => super::cancel::check().and_then(|_| Err(format!("The user did not answer whether the agent may {action} {origin}; nothing was done."))),
     }
 }
 

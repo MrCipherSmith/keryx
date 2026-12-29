@@ -381,7 +381,7 @@ pub struct Engines {
 }
 
 fn tab_info(t: &Tab, active: Option<u64>) -> BrowserTabInfo {
-    BrowserTabInfo { id: t.id, url: t.url.clone(), title: t.title.clone(), loading: t.loading, active: active == Some(t.id) }
+    BrowserTabInfo { id: t.id, url: t.url.clone(), title: t.title.clone(), loading: t.loading, active: active == Some(t.id), size: t.size }
 }
 
 fn app_chrome_dirs(app: &AppHandle) -> Vec<PathBuf> {
@@ -1047,6 +1047,7 @@ pub(crate) fn resize(app: &AppHandle, label: &str, session_id: &Option<String>, 
     if let (None, None, Some(page)) = (size, panel, page) {
         page.call("Emulation.clearDeviceMetricsOverride", json!({}))?;
     }
+    emit_tab(app, &v, id);
     Ok(())
 }
 
@@ -1374,7 +1375,11 @@ pub(crate) fn show_download(app: &AppHandle, label: &str, session_id: &Option<St
     if !v.state.lock().unwrap().saved.iter().any(|(p, scope)| p == &path && scope == session_id) {
         return Err("This is not a file the browser panel downloaded".into());
     }
-    let status = std::process::Command::new("/usr/bin/open").arg("-R").arg(&path).status().map_err(|e| format!("Could not show the file: {e}"))?;
+    show_in_finder(&path)
+}
+
+pub(crate) fn show_in_finder(path: &Path) -> Result<(), String> {
+    let status = std::process::Command::new("/usr/bin/open").arg("-R").arg(path).status().map_err(|e| format!("Could not show the file: {e}"))?;
     if status.success() {
         Ok(())
     } else {

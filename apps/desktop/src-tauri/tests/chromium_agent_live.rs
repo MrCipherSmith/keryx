@@ -43,6 +43,12 @@ fn serve() -> u16 {
                     "/frame" => ("200 OK", FRAME.to_string()),
                     "/second" => ("200 OK", "<!doctype html><title>Second</title><h1>Second page</h1><button>Only here</button>".to_string()),
                     "/login" => ("200 OK", "<!doctype html><title>Login</title><input aria-label='User' autofocus oninput='document.title = value'><button onclick='document.title = 1'>Go on</button> outside words <input type='file'>".to_string()),
+                    // The page is there, a script it needs never comes.
+                    "/hangs" => ("200 OK", "<!doctype html>Hangs<script async src='/never'></script>".to_string()),
+                    "/never" => {
+                        std::thread::sleep(Duration::from_secs(20));
+                        ("200 OK", String::new())
+                    }
                     "/noisy" => ("200 OK", "<!doctype html><script>fetch('/their-missing'); setInterval(() => console.error('their secret'), 5)</script>Noisy".to_string()),
                     "/broken" => ("500 Internal Server Error", "<!doctype html><script>console.error('our mistake')</script>Broken".to_string()),
                     "/red" => ("200 OK", "<!doctype html><body style='background:red'>Red".to_string()),
@@ -632,6 +638,29 @@ fn a_run_may_begin_by_leaving_an_outside_page() {
     t.page.navigate(&t.outside("noisy")).unwrap();
     t.run(json!([{ "action": "navigate", "url": t.base }, { "action": "expect", "no_console_errors": true }])).unwrap();
     assert_eq!(*t.asked.borrow(), 0);
+}
+
+/// The user's Stop ends the step that waits, and the page still loading does not hold it up.
+#[test]
+#[ignore = "needs Chrome"]
+fn the_user_stops_a_run() {
+    let t = open();
+    let plain = json!({ "action": "click", "target": { "role": "button", "name": "Plain" } });
+    let waits = json!({ "action": "expect", "text": "never here", "timeout_ms": 9000 });
+    let loads = json!({ "action": "navigate", "url": format!("{}hangs", t.base) });
+    for first in [waits, loads] {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let pressed = stop.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            pressed.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        let (shots, at) = (*t.shots.borrow(), Instant::now());
+        let e = cancel::stoppable(stop, || t.run(json!([first, plain]))).unwrap_err();
+        assert!(e.starts_with("STOPPED by the user at step 1 of 2") && e.contains("1 STOPPED") && at.elapsed() < Duration::from_secs(4), "{:?} {e}", at.elapsed());
+        assert_eq!(*t.shots.borrow(), shots);
+        assert!(cancel::check().is_ok());
+    }
 }
 
 /// The run's limit is for its own work.

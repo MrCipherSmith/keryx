@@ -63,6 +63,8 @@ export interface BrowserTab {
   title: string;
   loading: boolean;
   active: boolean;
+  /** The page's own width and height, when it is not the panel's. */
+  size?: [number, number];
 }
 
 export interface Bounds {
@@ -94,7 +96,10 @@ type BrowserTabEvent =
   /** The user opened the context menu on tab `id` where the page has none: what is under the pointer. */
   | { kind: "contextMenu"; id: number; link: string | null; selection: boolean; editable: boolean }
   /** A download the user started on tab `id`: `started`, then `completed` (saved at `path`) or `canceled`. */
-  | { kind: "download"; id: number; file: string; state: "started" | "completed" | "canceled"; path: string | null };
+  | { kind: "download"; id: number; file: string; state: "started" | "completed" | "canceled"; path: string | null }
+  /** Step `step` of `of` of the agent's run `run` begins on tab `id`; `browserRunStop` stops the run. */
+  | { kind: "runStep"; id: number; run: number; step: number; of: number; title: string }
+  | { kind: "runEnded"; id: number; run: number };
 
 /** The input types the panel draws a picker for. */
 export type PickerInput = "date" | "datetime-local" | "month" | "week" | "time" | "color";
@@ -171,6 +176,13 @@ export const browserDialogAnswer = (id: number, accept: boolean, text?: string, 
   invoke<void>("browser_dialog_answer", { id, accept, text: text ?? null, sessionId });
 /** The value the user chose in tab `id`'s date, time or color picker; `null` closes it unchanged. */
 export const browserPickerSet = (id: number, value: string | null, sessionId: string | null = null) => invoke<void>("browser_picker_set", { id, value, sessionId });
+/** End the agent's run `run` at the step it is on. */
+export const browserRunStop = (run: number) => invoke<void>("browser_run_stop", { run });
+/** Give tab `id` a page size of its own, or (`null`) the panel's. */
+export const browserResize = (id: number, size: [number, number] | null, sessionId: string | null = null) => invoke<void>("browser_resize", { id, size, sessionId });
+/** The MP4 of a browser test of this project; the host refuses any other file. */
+export const browserRecording = (path: string) => invoke<ArrayBuffer>("browser_recording", { path });
+export const browserShowRecording = (path: string) => invoke<void>("browser_show_recording", { path });
 /** Show a file the panel's browser downloaded in the Finder (the host refuses any other path). */
 export const browserShowDownload = (path: string, sessionId: string | null = null) => invoke<void>("browser_show_download", { path, sessionId });
 /** The option the user chose in tab `id`'s select menu (its index); `null` closes the menu unchanged. */

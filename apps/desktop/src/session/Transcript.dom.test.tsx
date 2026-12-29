@@ -358,6 +358,20 @@ test("a tool's output is shown once, and a diff it printed is coloured", async (
   expect(Array.from(body?.querySelectorAll(".tool-label") ?? []).map((l) => l.textContent)).not.toContain("Output");
 });
 
+test("a finished browser test has a card of its own, also when its call is folded with others", async () => {
+  const call = (id: number, title: string, rawOutput: string): Item => ({
+    kind: "tool", id, toolCallId: `t${id}`, title, toolKind: "other", status: "completed",
+    content: [{ type: "content", content: { type: "text", text: rawOutput } }], rawOutput, autoApproved: false, startedAt: 0, endedAt: 10,
+  });
+  const failed = "FAILED at step 2 of 3 after 900 ms; the steps after it were not done\n1 ok navigate http://localhost:1/ (9 ms)\n2 FAILED click button \"Save\" (800 ms): not found\nnothing changed on the page\nvideo of the run for the user: /p/.keryx/browser/recordings/run-a-tab-1.mp4 (1.0 s, 9 KB)";
+  await show([call(1, "read_file", "x"), call(2, "mcp__keryx-panels__browser_run", failed)]);
+  const card = host.querySelector(".browser-run-card");
+  expect(card?.getAttribute("data-outcome")).toBe("failed");
+  expect(card?.textContent).toContain("at step 2 of 3");
+  expect(card?.textContent).toContain("not found");
+  expect([...card!.querySelectorAll("button")].map((b) => b.textContent?.trim())).toEqual(["Watch video", "Show in Finder"]);
+});
+
 test("a disabled Edit button says why: a turn is running", async () => {
   await act(() => root.render(createElement(Transcript, {
     items: [{ kind: "user", id: 1, text: "original message" }],

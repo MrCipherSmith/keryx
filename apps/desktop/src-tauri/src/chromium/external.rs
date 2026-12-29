@@ -207,7 +207,7 @@ pub fn list(app: &AppHandle, window: &str) -> Vec<BrowserTabInfo> {
         .into_iter()
         .map(|(id, page)| {
             let (url, title) = page.url_and_title();
-            BrowserTabInfo { id, url, title, loading: false, active: false }
+            BrowserTabInfo { id, url, title, loading: false, active: false, size: None }
         })
         .collect()
 }
