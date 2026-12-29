@@ -5,6 +5,28 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.5] - <release date>
+
+CLI 1.0.5 with Keryx Desktop 0.6.5. The agent tests a page in Keryx Desktop's built-in browser by itself: it clicks through the page in one call, checks the result and can record a video. A folio can be published to the Team Hub, for yourself, for people signed in there, or for anyone with the link.
+
+Before you update:
+
+- Update the CLI and Keryx Desktop together. With an older CLI, the agent gives up on a browser question after a minute.
+- Testing a page and the video need the Chromium engine of the built-in browser.
+- Publishing a folio needs the Team Hub on 1.0.5 too. Behind Cloudflare Access, links that work without a sign-in also need one setting there: `docs/docs/team-hub-deployment.md`.
+
+### Live check
+
+- Run by: <name>
+- Build: <keryx version and commit, Desktop version>
+- Result: <pass | fail: step N, what happened | skipped: why>
+
+Not checked at the release:
+
+- <the browser: what steps 5 and 6 leave open>
+- Folios were not published to a real Team Hub behind Cloudflare Access, and **Share** was not pressed in Keryx Desktop on a Mac.
+- That a folio follows the theme chosen in Keryx was not looked at on a Mac.
+
 ### Added
 
 - Keryx Desktop: the agent tests a page in the built-in browser with one call. The new `browser_run` tool does a list of steps (open, fill, select, check, press, scroll, drag, upload, resize) with checks in between, stops at the first step that fails, and answers with each step's outcome, what changed on the page, new console errors and failed requests. A screenshot is taken only of a failure. Needs the Chromium engine.
