@@ -63,10 +63,9 @@ Two things make this acceptable rather than alarming, and you should check both:
 
 - **It is disclosed.** `allowedDomains` in the output is the effective list, not
   the one you typed. Read it.
-- **Credentials cannot cause restriction.** Since `0.2.2` the posture is decided
-  only by what the operator asked for; a saved key that merely exists no longer
-  turns an ordinary command into a restricted run. Before that, it did — on
-  macOS it widened the run, and on Linux it blocked the command outright.
+- **Credentials cannot cause restriction.** The posture is decided
+  only by what the operator asked for; a saved key that merely exists does
+  not turn an ordinary command into a restricted run.
 
 `decisions` is the proxy's allow/deny ruling per connection. It is empty here
 because nothing connected.
@@ -99,11 +98,6 @@ should print `{"outcome":{"kind":"completed","exitCode":0, …}}`.
 
 - The deadline kill is **leader-only** — a contained process's grandchildren are
   not group-reaped.
-- There is no macOS Seatbelt job in CI until `0.2.1`; from that release a
-  macOS real-host job exercises Tier 2.
-- The TLS-termination allowlist bypass fixed in `0.2.1` is worth knowing about
-  if you are on an older build: the CONNECT target was checked and the
-  decrypted request's `Host` header was not.
 
 ## Where to go next
 

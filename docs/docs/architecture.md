@@ -1,14 +1,7 @@
 # Architecture
 
-> Last re-checked against the source on **2026-11-16** (`0.4.31`) for the items
-> corrected in that pass (CLI routing, `src/lib` layering, serve routes, completion
-> gates, providers, the two tool systems); other sections date from `0.2.157`. Where this
-> document and the code disagree, the code wins and the disagreement is a bug
-> in this file — the
-> [documentation audit](https://github.com/MrCipherSmith/keryx/blob/main/docs/report/release-readiness-2026-08-03/documentation-audit.md)
-> and the
-> [documentation remediation package](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/keryx-docs-remediation/README.md)
-> list the ones found so far.
+> Where this document and the code disagree, the code wins and the disagreement
+> is a bug in this file. Please report it.
 
 ## System overview
 
@@ -22,8 +15,7 @@ Two HTTP surfaces do exist, and both are **opt-in and off until you start
 them**: `keryx serve-mcp --http` (localhost-only, additionally gated on
 `http.enabled` in the module manifest) and `keryx serve`, the loopback-bound
 remote entry over the agent harness. Neither runs unless configured and
-launched. Earlier revisions of this document said "no HTTP server, and no
-network service"; that stopped being true when remote entry shipped.
+launched.
 
 The core idea: instead of an agent re-deriving a project's structure, quality,
 tests, conventions, and history from raw files on every task, keryx materializes
@@ -95,10 +87,10 @@ src/eval/        fixture-corpus precision/recall acceptance gates
 src/mcp/         stdio-first protocol surface over the service facades
 ```
 
-- **Layer 1 (`cli.ts`)** is a thin dispatcher over an exported `CLI_ROUTES` table (`src/cli-registry.ts`, 67 entries, looked up by name rather than an if-chain), each awaiting its handler. That table — not the hand-written `printHelp`, which has drifted — is the honest surface; `keryx commands --json` projects it. Top-level errors are caught only under `import.meta.main` and mapped to `exitCode = 1`. Handlers set `process.exitCode` and never call `process.exit`.
+- **Layer 1 (`cli.ts`)** is a thin dispatcher over an exported `CLI_ROUTES` table (`src/cli-registry.ts`, looked up by name rather than an if-chain), each awaiting its handler. That table — not the hand-written `printHelp`, which has drifted — is the honest surface; `keryx commands --json` projects it. Top-level errors are caught only under `import.meta.main` and mapped to `exitCode = 1`. Handlers set `process.exitCode` and never call `process.exit`.
 - **Layer 2 (`commands/*.ts`)** handlers are deliberately thin: ad-hoc flag parsing, a `switch`/if-chain over the subcommand, a call into the feature service, then console/JSON rendering. They own `process.exitCode`.
 - **Layer 3 (`<feature>/`)** holds domain logic as stateless free functions over a `cwd` argument (no classes, no DI container). Some modules add an optional service-facade object (`createGdWikiService`, `createCodeHealthService`, `createMemoryService`) for DI/testing symmetry; `flow` uniquely uses constructor dependency injection (`tracker`, `healthGate`, `now`) for a genuinely testable state machine. Presentation strings live in per-module `templates.ts`; the type surface in `types.ts`.
-- **Layer 4 (`src/lib/`)** is the bottom layer everything imports (`fs` alone has 32 importers). It is mostly self-contained but not dependency-free: the serve stack (`serve-turn.ts`, `serve-runner.ts`, `serve-server.ts`, `serve-approvals-broker.ts`), `model-choice.ts`, `narrate.ts`, `import-policy.ts` and `project-sandbox-policy.ts` import `src/harness/`, and a few others import `security`, `session`, `learning`, `review` or `gdskills`.
+- **Layer 4 (`src/lib/`)** is the bottom layer everything imports. It is mostly self-contained but not dependency-free: the serve stack (`serve-turn.ts`, `serve-runner.ts`, `serve-server.ts`, `serve-approvals-broker.ts`), `model-choice.ts`, `narrate.ts`, `import-policy.ts` and `project-sandbox-policy.ts` import `src/harness/`, and a few others import `security`, `session`, `learning`, `review` or `gdskills`.
 
 ### Two invariants
 
@@ -151,8 +143,7 @@ tenth and eleventh, real and **off by default** — both toggleable with
 `keryx modules enable <name>`, which is what separates them from the commands
 below. `review`, `serve`, `orient`, `sync`, `trigger`, `schedule` and
 `governance` are commands — no manifest entry, not toggleable by
-`keryx modules`. Conflating the two is a recurring documentation error,
-including in earlier revisions of this file.
+`keryx modules`.
 
 `slate` is a third shape again: a real feature with an `expose.modules` entry
 and no CLI verb of its own, reached only through its MCP tools.
@@ -410,19 +401,18 @@ flowchart TB
 
 **Tier 2 does not exist on Linux and does not degrade there — it refuses.** A
 sentence like "keryx sandboxes commands" is misleading because it flattens that.
-The Linux refusal is asserted by a live CI job; since `0.2.1` a macOS real-host
-job exercises Tier 2, so the platform where the allowlist actually runs is no
-longer the platform with no live test.
+The Linux refusal is asserted by a live CI job, and a macOS real-host
+job exercises Tier 2.
 
 Two further things a reader needs:
 
 - **In the default configuration the load-bearing layer is the approval gate**
   (`src/commands/agent.ts`, `src/lib/shell-permissions.ts`), because `shell_exec`
   containment defaults to `off`.
-- **The network posture is an operator decision.** Since `0.2.2` it is resolved
+- **The network posture is an operator decision.** It is resolved
   by `resolveNetworkRestriction`, which takes the operator's intent and not the
-  ambient environment — a credential that merely exists on the machine can no
-  longer choose it.
+  ambient environment — a credential that merely exists on the machine does
+  not choose it.
 
 ## The `.metaproject/` workspace contract
 
@@ -660,7 +650,7 @@ keryx shells out to external tools but hard-depends on none — all are optional
 | **git** | cli-core, health, testing, flow | Hook install; runtime fetch/checkout; churn/changed-file detection; AC/commit refs. Absent → hooks no-op, changed-set empty. |
 | **gh (GitHub CLI)** | flow, testing | flow: fetch issue body, verify PR draft/checks, post completion comment. testing: (via git) changed files. Absent → gates `skipped`. |
 | **eslint** | health | Lint findings (error→P1, warning→P2). |
-| **oxlint** | health | Lint findings in the same shape, from `.oxlintrc.*`/`package.json` (flow 352). Optional: a project needs one linter, not both. |
+| **oxlint** | health | Lint findings in the same shape, from `.oxlintrc.*`/`package.json`. Optional: a project needs one linter, not both. |
 | **tsc** | health | `tsc --noEmit` type diagnostics (error→P0). |
 | **bun test / project runner** | testing, health | Run the project's *existing* runner; health reuses the normalized report. |
 | **coverage (Istanbul)** | health | Import `coverage-summary.json` → coverage penalty + soft-floor gate. |

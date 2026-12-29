@@ -313,11 +313,11 @@ test("the docs index lists exactly the guides the mkdocs nav publishes", async (
 test("the docs index lists exactly the top-level pages the mkdocs nav publishes", async () => {
   const [index, mkdocs] = await Promise.all([readFile(DOCS_INDEX, "utf8"), readFile(MKDOCS, "utf8")]);
 
-  // Nav entries for top-level pages are indented exactly two spaces (nested
-  // "Guides:" entries are indented six); `index.md` is the current page and
-  // never links to itself, so it is excluded from the expectation.
+  // A page in the docs root has no folder in its nav path, at whatever depth the
+  // nav groups it; `index.md` is the current page and never links to itself, so
+  // it is excluded from the expectation.
   const navPages = new Set(
-    Array.from(mkdocs.matchAll(/^ {2}- [^\n]*: ([a-z0-9-]+\.md)$/gm), (m) => m[1]).filter(
+    Array.from(mkdocs.matchAll(/^ +- [^\n]*: ([a-z0-9-]+\.md)$/gm), (m) => m[1]).filter(
       (name): name is string => name !== undefined && name !== "index.md",
     ),
   );

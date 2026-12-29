@@ -104,7 +104,7 @@ export PATH="$HOME/.local/bin:$PATH"
 Pin a ref:
 
 ```bash
-export KERYX_REF="v0.1.0"
+export KERYX_REF="v1.0.4"   # any tag from the Releases page
 curl -fsSL https://raw.githubusercontent.com/MrCipherSmith/keryx/main/install | bash
 # or: curl -fsSL https://raw.githubusercontent.com/MrCipherSmith/keryx/main/install.ts | bun -
 ```
@@ -453,7 +453,7 @@ keryx security policy validate
 keryx flow check
 ```
 
-Codex does not currently have a dedicated security-hook adapter. Security CLI
+Codex has no dedicated security-hook adapter. Security CLI
 gates and Git hooks still apply; use the runtime security-hook installer only for
 the supported runtimes listed in section 6.
 
@@ -1035,7 +1035,7 @@ Validate the package before completion and report its path and status.
 ### Update documentation from current implementation
 
 ```text
-Update the English-only documentation for <AREA>. Treat current source and live CLI
+Update the documentation for <AREA>. Treat current source and live CLI
 help as the source of truth, use the wiki and graph for navigation, and distinguish
 implemented behavior from planned requirements. Update documentation indexes, check
 all local links, scan changed documentation for Cyrillic, and produce a change report.
@@ -1197,5 +1197,4 @@ locks, or reproducible storage artifacts.
 - [ ] Flow consistency passes.
 - [ ] Optional MCP, symbol, and TIA capabilities are verified if enabled.
 - [ ] The dashboard is current.
-- [ ] Repository documentation is English-only.
 - [ ] No commit, push, tag, or release has occurred without explicit approval.

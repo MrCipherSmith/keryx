@@ -11,12 +11,9 @@
 # publishing it would bury the eight pages a reader actually needs under two
 # hundred they do not.
 #
-# The build runs with `--strict` in CI, so a broken internal link fails the job
-# rather than shipping a site with dead ends. A page missing from the nav does
-# NOT fail it: MkDocs reports omitted files at `info` level by default
-# (`validation.nav.omitted_files`), which `--strict` does not promote. Keep the
-# nav complete by hand: a page left out still builds but is reachable only by
-# direct link.
+# The build runs with `--strict` in CI. With the `validation` settings below, a
+# broken internal link, a link to a missing heading and a page missing from the
+# nav each fail the job rather than shipping a site with dead ends.
 site_name: keryx
 site_description: One project-local brain for your AI agents and your team.
 site_url: https://mrciphersmith.github.io/keryx/
@@ -35,6 +32,13 @@ site_dir: .site
 exclude_docs: |
   README.md
 
+validation:
+  nav:
+    omitted_files: warn
+  links:
+    anchors: warn
+    unrecognized_links: warn
+
 theme:
   name: material
   palette:
@@ -49,10 +53,15 @@ theme:
         icon: material/brightness-4
         name: Switch to light mode
   features:
+    - navigation.tabs
     - navigation.sections
+    - navigation.indexes
+    - navigation.footer
     - navigation.top
     - content.code.copy
     - search.suggest
+    - search.highlight
+    - toc.follow
 
 markdown_extensions:
   - admonition
@@ -72,69 +81,89 @@ markdown_extensions:
           format: !!python/name:pymdownx.superfences.fence_code_format
 
 nav:
-  # `README.md` is deliberately absent. MkDocs maps a directory's `README.md`
-  # onto its `index.md`, so listing both makes them collide and the README is
-  # dropped. `index.md` is the landing page here; the README stays in the
-  # repository for people browsing on GitHub.
-  - Start here: index.md
-  - Onboarding: onboarding.md
-  - Guides:
-      - Give an agent context: guides/give-an-agent-context.md
-      - Diagnose shell startup: guides/shell-startup.md
-      - Make agents follow my project rules: guides/apply-project-rules.md
-      - Build and review interfaces with UX guidelines: guides/build-and-review-ui.md
-      - What every agent is told (agent conduct): guides/agent-conduct.md
-      - Choose an approval mode (ask, trust, auto): guides/permission-modes.md
-      - "Undo a turn with /rewind": guides/rewind.md
-      - "Keep a record of what an agent recommended and what you chose": guides/recommendation-journal.md
-      - Run an agent without giving it your machine: guides/contain-an-agent.md
-      - Give a subagent a name instead of a paragraph: guides/agent-catalog.md
-      - "ACP client: drive a foreign agent under keryx's policy": guides/acp-client.md
-      - "Let an external agent write (claude-cli)": guides/external-agent-write.md
-      - Run Keryx in the Herdr app: guides/herdr.md
-      - Agent web search: guides/web-search.md
-      - Use local SearXNG for web search: guides/use-local-searxng.md
-      - Drive keryx from a bot: guides/drive-keryx-remotely.md
-      - Use Keryx Desktop from Telegram: guides/desktop-telegram.md
-      - Use the assistant chat in Desktop: guides/assistant-chat.md
-      - Answer a remote approval from a bot: guides/answer-remote-approvals.md
-      - "Run Keryx sessions on your machines from Team Hub (beta)": guides/team-hub-remote-sessions.md
-      - Session sync to the Team Hub: guides/team-hub-session-sync.md
-      - "Run a flow's tasks in lanes (task-prs)": guides/flow-task-lanes.md
-      - Review with a durable record: guides/review-with-a-record.md
-      - Review as a pull request bot: guides/review-as-a-pr-bot.md
-      - Review a pull request with nobody at the keyboard: guides/autonomous-review.md
-      - Let the review arbiter answer policy questions: guides/review-arbiter.md
-      - Jev in the delivery loop: guides/jev-in-the-delivery-loop.md
-      - Get a GitHub and board digest on a schedule: guides/scheduled-digest.md
-      - Work on a GitHub issue in Desktop: guides/desktop-issues.md
-      - Explore project knowledge in Desktop: guides/desktop-metaproject.md
+  # `README.md` is deliberately absent, see `exclude_docs` above. Every other
+  # page must be listed: `validation.nav.omitted_files` fails the build when one
+  # is not. Keep `index.md` in step, `src/cli-reference-coverage.test.ts` compares
+  # the two.
+  - Start:
+      - Welcome: index.md
+      - How keryx fits together: concepts.md
+      - Install and first run: onboarding.md
+      - Troubleshooting: troubleshooting.md
+      - Limitations: limitations.md
+  - Desktop:
+      - Keryx Desktop: desktop-app.md
+      - Use the assistant chat: guides/assistant-chat.md
+      - Use Desktop from Telegram: guides/desktop-telegram.md
+      - Work on a GitHub issue: guides/desktop-issues.md
+      - Explore project knowledge: guides/desktop-metaproject.md
       - Make and share a page with folios: guides/desktop-folios.md
-      - Take work in from GitHub as cards in Telegram: guides/work-intake.md
-      - Shared Agent Context (experimental): guides/shared-agent-context.md
-      - "/goal: deterministic starts, autonomous continuation": guides/goal.md
-      - Slate for external agents: guides/slate.md
+      - Telegram module internals: desktop-telegram-module.md
+  - Metaproject:
+      - Workspace and lifecycle: workspace-and-lifecycle.md
+      - Give an agent context: guides/give-an-agent-context.md
+      - Make agents follow my project rules: guides/apply-project-rules.md
+      - "What every agent is told (agent conduct)": guides/agent-conduct.md
+      - Name your subagents: guides/agent-catalog.md
+      - Build and review interfaces: guides/build-and-review-ui.md
       - Keep the wiki current: guides/keep-the-wiki-current.md
-      - Run keryx in CI: guides/run-in-ci.md
-      - Move skills, rules, agents, and memory between projects and machines: guides/portability.md
-      - Write a rubric (judge) eval scenario: guides/write-a-rubric-scenario.md
-  - Architecture: architecture.md
-  - The agent harness: harness.md
-  - Keryx for macOS (desktop app): desktop-app.md
-  - Desktop Telegram module: desktop-telegram-module.md
-  - Shell exit preservation: shell-preservation.md
-  - Interactive shell recovery: shell-recovery.md
-  - Integrations: integrations.md
-  - Lifecycle hooks: hooks.md
-  - Modules: modules.md
-  - Jev in review (what we measured): jev-in-review.md
-  - Self-learning loop: learning.md
-  - CLI reference: cli-reference.md
-  - Commands by task: commands-by-task.md
-  - Workspace and lifecycle: workspace-and-lifecycle.md
-  - "Team Hub: how it works": team-hub.md
-  - "Team Hub: как он устроен (RU)": team-hub.ru.md
-  - Self-hosting the Team Hub: team-hub-deployment.md
-  - Limitations: limitations.md
-  - Complete setup and agent workflows: complete-setup-and-agent-workflows.md
-  - Agent installation playbook: agent-installation-playbook.md
+      - Self-learning loop: learning.md
+      - Move skills, rules and memory between projects: guides/portability.md
+      - "Shared Agent Context (experimental)": guides/shared-agent-context.md
+      - Write a rubric eval scenario: guides/write-a-rubric-scenario.md
+      - Module reference: modules.md
+  - Shell:
+      - Choose an approval mode: guides/permission-modes.md
+      - "Undo a turn with /rewind": guides/rewind.md
+      - "Keep going with /goal": guides/goal.md
+      - Slate for external agents: guides/slate.md
+      - Record recommendations and choices: guides/recommendation-journal.md
+      - Web search: guides/web-search.md
+      - Web search with your own SearXNG: guides/use-local-searxng.md
+      - Contain an agent: guides/contain-an-agent.md
+      - Drive a foreign ACP agent: guides/acp-client.md
+      - Let an external agent write: guides/external-agent-write.md
+      - Run Keryx in Herdr: guides/herdr.md
+      - Diagnose shell startup: guides/shell-startup.md
+      - When the provider fails: shell-recovery.md
+      - What is saved on exit: shell-preservation.md
+      - Lifecycle hooks: hooks.md
+      - The agent harness: harness.md
+  - CLI:
+      - Commands by task: commands-by-task.md
+      - CLI reference: cli-reference.md
+  - Team Hub:
+      - How it works: team-hub.md
+      - Install and operate: team-hub-deployment.md
+      - "Run sessions on your machines (beta)": guides/team-hub-remote-sessions.md
+      - Session sync: guides/team-hub-session-sync.md
+      - "Как устроен Team Hub (RU)": team-hub.ru.md
+  - Guides:
+      - Manage work:
+          - Run a piece of work as a flow: guides/run-a-flow.md
+          - Run tasks in lanes, one pull request each: guides/flow-task-lanes.md
+          - Work in several checkouts: guides/work-in-several-checkouts.md
+      - Review:
+          - Review a change: guides/review-a-change.md
+          - Review reference: guides/review-with-a-record.md
+          - Review every pull request with a bot: guides/review-as-a-pr-bot.md
+          - Review with nobody at the keyboard: guides/autonomous-review.md
+          - Let an arbiter answer policy questions: guides/review-arbiter.md
+          - Jev in the delivery loop: guides/jev-in-the-delivery-loop.md
+          - "Jev in review: what we measured": jev-in-review.md
+      - Automate and connect:
+          - Automate work with schedules and triggers: guides/automate-work.md
+          - Get a GitHub and board digest on a schedule: guides/scheduled-digest.md
+          - Take work in from GitHub: guides/work-intake.md
+          - Run keryx in CI: guides/run-in-ci.md
+          - Give the agent tools from MCP servers: guides/use-mcp-servers.md
+          - Connect other coding agents: integrations.md
+          - Drive keryx from a bot: guides/drive-keryx-remotely.md
+          - Answer a remote approval: guides/answer-remote-approvals.md
+      - Privacy:
+          - Keep private work in-house: guides/keep-work-in-house.md
+      - Set up in detail:
+          - Complete setup guide: complete-setup-and-agent-workflows.md
+          - Playbook for an agent that installs keryx: agent-installation-playbook.md
+  - Internals:
+      - Architecture: architecture.md
