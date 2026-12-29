@@ -5,6 +5,12 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Discuss a new flow before it is created. The new skill `flow-draft` leads the talk: options first, then one question at a time, then arguments against the choice. The answers go into a draft that keryx also shows as a page, and `keryx flow init --draft <name>` creates the flow from it with its criteria frozen. A draft with an open question, no fact about the project, or a criterion nobody can check creates nothing.
+- The discussion starts from the project: with the first draft, and with `keryx flow draft look "<words>"`, keryx gives the agent what the wiki, the code graph, memory and past flows hold about the idea.
+- Desktop: **Discuss a new flow** on the Flows board. The draft's page opens in the centre and the same chat moves to its right; the page follows each answer, keeps your place and highlights what changed. **Create flow** stands above it.
+
 ### Changed
 
 - Work intake speaks English everywhere: the `/intake` window, the sidebar line, `keryx intake`, and the cards, buttons and replies in Telegram. The last row of a question in the shell is now `Other answer…` (before: `Свой ответ…`), like the button in Telegram. Cards sent before the update keep their old text, and their buttons still work. `--json` output is the same, except for the human-readable texts inside it (`line`, `disabledReason`).

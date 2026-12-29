@@ -14,6 +14,7 @@ know CLI commands - recognize the intent and route it yourself.
 |---|---|---|
 | "Создай фло: <описание проблемы>" / "create a flow for ..." | init from description | `keryx flow init --title "<формализованный заголовок>"`, then follow [init.md](init.md) |
 | "Создай фло на основании <issue URL>" / "make a flow from this issue" / вставил issue-ссылку + "сделай" | init from issue | `keryx flow init --issue <url>`, then [init.md](init.md) |
+| "Обсудим новый flow / помоги продумать идею" / "talk an idea through before a flow" | discuss first | the gdskills `flow-draft` skill: it builds a draft, then `keryx flow init --draft <name>` |
 | "Заведи стори / инициализируй задачу / start a story" | init | ask for a problem description or issue link if missing, then init |
 | "Какие фло активны? / статус по фло / where are we on 003" | status | `keryx flow list` / `flow status <id>` |
 | "Отметь задачу T2 / добавь задачу в фло" | manage | [manage.md](manage.md): `flow task done/add` |

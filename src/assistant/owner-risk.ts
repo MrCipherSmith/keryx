@@ -946,6 +946,7 @@ export interface JudgedCall {
 /** keryx's own tools of kind `edit` that keep records of its own (an errand, a preference, a slate note, a workspace card), and write no project file. */
 const RECORD_TOOLS: ReadonlySet<string> = new Set([
   "errand_start", "errand_note", "errand_finish", "preference_save", "preference_remove", "slate_write_seed", "slate_note", "workspace_create", "workspace_propose",
+  "flow_draft",
 ]);
 
 /** Whether `call` writes files: `apply_patch`, or an edit a child agent asks for under a name of its own. */

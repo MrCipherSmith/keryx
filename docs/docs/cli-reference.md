@@ -5171,6 +5171,8 @@ of flow state.
 ```
 keryx flow init (--issue <url> | --title "<t>") [--slug <s>] [--base <branch>] [--owner "<name>"] [--outcome-author agent|human] [--origin <kind> --quote "<verbatim>" --source "<ref>"]
     [--delivery single-pr|task-prs]
+keryx flow init --draft <name> [--json]
+keryx flow draft list|show|look|apply|check|render
 keryx flow list
 keryx flow status <id> [--json]
 keryx flow freeze <id>
@@ -5213,6 +5215,21 @@ keryx flow renumber <dir> --to <id> --reason "<why>"
 keryx flow repair-reviews
 keryx flow schema [--out <path>]
 ```
+
+**Drafts.** A new flow can be discussed before it exists. The draft is a Markdown
+file, `.keryx/flow-drafts/<name>.md`, changed one item at a time by the agent's
+`flow_draft` tool or by `keryx flow draft apply`; keryx writes its page to
+`.keryx/folios/flow-<name>.html` after each change. The skill is `flow-draft`.
+
+| Command | What it does |
+|---|---|
+| `flow draft list [--json]` | Every draft and its state: in discussion, ready, or the flow made from it. |
+| `flow draft show <name> [--json]` | The draft. With `--json`, its flow and what is missing. |
+| `flow draft look "<words>"` | What the wiki, the code graph, memory and past flows hold about an idea. No model is used. |
+| `flow draft apply <name> --changes '<json list>' \| --file <path\|->` | Applies the same changes as `flow_draft`: all of them or none. |
+| `flow draft check <name> [--json]` | What is missing before a flow can be created. Exit code 1 while something is. |
+| `flow draft render <name>` | Writes the page again after the draft was edited by hand. |
+| `flow init --draft <name>` | Creates the flow from a ready draft and freezes its criteria. Does not start it. A draft makes one flow. |
 
 | Subcommand | Flags / args | Description |
 |---|---|---|

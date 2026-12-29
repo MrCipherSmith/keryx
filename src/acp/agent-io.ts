@@ -113,6 +113,7 @@ const TOOL_KIND_BY_NAME: Readonly<Record<string, AcpToolKind>> = {
   workspace_show: "read",
   workspace_create: "edit",
   workspace_propose: "edit",
+  flow_draft: "edit",
   ask_user: "think",
   prepare_review: "think",
   slate_read: "read",

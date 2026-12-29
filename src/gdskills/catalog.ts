@@ -403,6 +403,11 @@ export const BUNDLED_GDSKILLS: BundledSkill[] = [
     "Compare pragmatic, innovative, and critical perspectives.",
     "Recommend a path with risks and next steps.",
   ]),
+  skill("flow-draft", "planning", ["recommended", "full"], "Discuss a problem or an idea with a person and build the flow's draft and its folio page as you talk: facts, options, a critical interview, criteria; then create the flow from the draft.", [
+    "Record every answer in the draft before the next question; ask one question at a time, with a recommendation.",
+    "Mark what the person did not say as an assumption, and record the options that were refused.",
+    "Create the flow only when `keryx flow draft check` reports ready and the person agrees; do not start it.",
+  ]),
   skill("interviewer", "planning", ["recommended", "full"], "Scope a vague or expensive request before any context is collected (job-orchestrator 0.1.5, custom intent); for implementation specifics after context exists, use interview.", [
     "Ask only questions that materially affect implementation.",
     "Prefer short multiple-choice options with a recommended default.",

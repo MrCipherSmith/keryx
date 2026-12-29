@@ -107,6 +107,7 @@ export const GROUP_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map
     "flow",
     [
       "init",
+      "draft",
       "list",
       "status",
       "freeze",

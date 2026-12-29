@@ -1,3 +1,5 @@
+import { runFlowDraft, FLOW_DRAFT_HELP } from "./flow-draft";
+import { createFlowFromDraft } from "../flow/draft/service";
 import { acceptedGateArgs, confirmCompletionExceptions, confirmOperatorAction } from "./flow-completion-confirm";
 import { randomInt } from "node:crypto";
 import path from "node:path";
@@ -357,6 +359,8 @@ export async function flowCommand(args: string[]): Promise<void> {
     switch (command) {
       case "init":
         return await runInit(args.slice(1));
+      case "draft":
+        return await runFlowDraft(args.slice(1));
       case "list":
         return await runList(args.slice(1));
       case "status":
@@ -429,6 +433,7 @@ function baseBranchOption(value: string | undefined): string | undefined {
 }
 
 async function runInit(args: string[]): Promise<void> {
+  if (args.some((arg) => arg === "--draft" || arg.startsWith("--draft="))) return runInitFromDraft(args);
   const result = await getService().init({
     cwd: process.cwd(),
     title: optionValue(args, "--title"),
@@ -486,6 +491,32 @@ async function runInit(args: string[]): Promise<void> {
     `Write hard, verifiable criteria in ${style.cyan("acceptance-criteria.md")}.`,
     `Freeze and start: ${style.cyan(`keryx flow freeze ${result.flow.id}`)} then ${style.cyan(`flow start ${result.flow.id}`)}.`,
   ]);
+}
+
+/** `flow init --draft <name>`: everything the draft holds comes from the draft, so a flag that repeats it is refused. */
+async function runInitFromDraft(args: string[]): Promise<void> {
+  const slug = optionValue(args, "--draft");
+  if (slug === undefined) throw new Error("Usage: keryx flow init --draft <name>   (keryx flow draft list names them)");
+  const repeated = ["--title", "--issue", "--slug", "--origin", "--quote", "--source", "--new"].filter((flag) => args.some((arg) => arg === flag || arg.startsWith(`${flag}=`)));
+  if (repeated.length > 0) throw new Error(`--draft does not go with ${repeated.join(", ")}: the draft holds that`);
+  const result = await createFlowFromDraft(getService(), slug, {
+    cwd: process.cwd(),
+    baseBranch: baseBranchOption(optionValue(args, "--base")),
+    delivery: deliveryFlag(args),
+    owner: optionValue(args, "--owner"),
+    requireConfirmation: args.includes("--require-confirmation"),
+    outcomeAuthor: outcomeAuthorFlag(args),
+  });
+  if (args.includes("--json")) {
+    console.log(JSON.stringify({ id: result.flow.id, dir: path.basename(result.dir), status: result.flow.status, notes: result.contextNotes }));
+    return;
+  }
+  banner("flow init", `Created flow ${result.flow.id} from draft ${slug}`);
+  console.log(`  ${style.green(symbols.ok)} ${style.bold(result.flow.title)}`);
+  note(result.dir);
+  console.log(`  status: ${flowStatusLabel(result.flow.status)}`);
+  for (const contextNote of result.contextNotes) console.log(`  ${style.cyan(symbols.bullet)} ${contextNote}`);
+  nextSteps([`Start it: ${style.cyan(`keryx flow start ${result.flow.id}`)}.`]);
 }
 
 /**
@@ -1956,6 +1987,8 @@ function printHelp(): void {
   helpTitle("keryx flow", "agent-first managed work (flows)");
   helpUsage([
     'keryx flow init (--issue <url> | --title "<t>") [--slug <s>] [--base <branch>] [--owner "<name>"] [--require-confirmation]',
+    "keryx flow init --draft <name> [--base <branch>] [--owner \"<name>\"] [--json]   (from a discussion draft; freezes its criteria)",
+    ...FLOW_DRAFT_HELP,
     "keryx flow list [--json]   (a closed flow shows [closed:<kind>] and its reason)",
     "keryx flow status <id> [--json]",
     "keryx flow freeze <id>",

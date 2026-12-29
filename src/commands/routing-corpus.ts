@@ -264,11 +264,14 @@ export const KNOWN_ROUTING_GAPS: readonly RoutingGap[] = [
  * `folio` adds four positives, all ranking first, and moves no existing case:
  * 294/296 -> 298/300.
  *
+ * `flow-draft` adds four positives, all ranking first, and moves no existing
+ * case: 298/300 -> 302/304.
+ *
  * Raise `RANK1_FIRST` (and `RANK1_TOTAL` if the corpus grew) when routing
  * improves; never lower either without saying which cases regressed.
  */
-export const RANK1_FIRST = 298;
-export const RANK1_TOTAL = 300;
+export const RANK1_FIRST = 302;
+export const RANK1_TOTAL = 304;
 
 export const ROUTING_CORPUS: readonly RoutingCase[] = [
   // ---------------------------------------------------------------- core
@@ -1122,6 +1125,19 @@ export const ROUTING_CORPUS: readonly RoutingCase[] = [
     negatives: [
       { prompt: "architecture review of this module", owner: "review-architecture" },
       { prompt: "clarify requirements", owner: "interviewer" },
+    ],
+  },
+  {
+    skill: "flow-draft",
+    positives: [
+      "let's discuss a new flow for scheduled runs",
+      "I have an idea, talk it through with me and write the draft of the flow as we go",
+      "обсудим новый flow про расписания",
+      "давай обсудим мою идею, из неё потом сделаем новый flow",
+    ],
+    negatives: [
+      { prompt: "brainstorming ideas for the caching layer", owner: "brainstorm" },
+      { prompt: "ask me questions first, the request is vague", owner: "interviewer" },
     ],
   },
   {

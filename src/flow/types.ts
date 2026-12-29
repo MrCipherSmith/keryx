@@ -611,6 +611,19 @@ export type FlowInitInput = {
   originSource?: string | undefined;
   /** Opt this flow into the confirmation gate (flow 299). See `FlowGates.confirmation`. */
   requireConfirmation?: boolean | undefined;
+  /** Documents and tasks to write instead of the templates (`flow init --draft`). */
+  content?: FlowPackageContent | undefined;
+};
+
+/** A new flow's documents, already filled. `context` goes under Agent Findings, after what `flow init` collects. */
+export type FlowPackageContent = {
+  description: string;
+  context: string;
+  plan: string;
+  /** Full `- ACn: … [verify: …]` lines. */
+  criteria: string[];
+  /** Absent: the default checklist. */
+  tasks?: readonly { id: string; title: string; kind: TaskKind; dependsOn?: string[]; origin?: "scaffold" }[] | undefined;
 };
 export type FlowInitResult = {
   flow: FlowState;

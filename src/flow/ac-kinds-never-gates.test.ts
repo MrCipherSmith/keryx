@@ -178,6 +178,9 @@ describe("where a kind is read", () => {
     "src/commands/research-sync-kinds.ts",
     "src/flow/ac-kinds.ts",
     "src/flow/check-ac.ts",
+    // A draft refuses a criterion whose verify text would not parse, and its page shows the kind; neither gates a flow.
+    "src/flow/draft/folio.ts",
+    "src/flow/draft/model.ts",
     "src/flow/service.ts",
     // Reads sensitivity for a task's tier and criterion ids for `flow task plan --ac`.
     "src/flow/task-plan.ts",

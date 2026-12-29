@@ -61,7 +61,7 @@ import { describeIdentity, ownerIdentity, resolveSignerIdentity } from "./identi
 import { moveFlowDirWithReviewRecords } from "../review/flow-move";
 import { acFileUnchangedSinceHead, acRelativePathFor } from "./ac-reseal";
 import { flowStateSchema } from "./schema";
-import { collectContext } from "./context";
+import { AGENT_FINDINGS_PLACEHOLDER, collectContext } from "./context";
 import { findIssueFlows, issueSourceUrl } from "./issue-source";
 export { findIssueFlows, issueSourceUrl } from "./issue-source";
 export { FLOW_DELIVERY_MODES, readDelivery } from "./delivery";
@@ -1136,21 +1136,22 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
               ? { outcomeAuthor: DEFAULT_OUTCOME_AUTHOR }
               : {}),
           ...(origin === undefined ? {} : { origin }),
-          tasks: DEFAULT_TASKS.map((task) => ({ ...task, status: "todo" })),
+          tasks: (input.content?.tasks ?? DEFAULT_TASKS).map((task) => ({ ...task, status: "todo" })),
           history: [{ at: createdAt, event: "created" }],
         };
 
         const sourceLabel = input.issue ?? "user description";
-        await writeFileAtomic(path.join(absolute, "description.md"), renderDescription(
+        await writeFileAtomic(path.join(absolute, "description.md"), input.content?.description ?? renderDescription(
             title,
             originDraft === undefined ? sourceLabel : `${sourceLabel} (origin: ${originDraft.kind})`,
             originDraft,
           ),
         );
-        await writeFileAtomic(path.join(absolute, "context.md"), context.markdown);
-        await writeFileAtomic(path.join(absolute, "plan.md"), renderPlan());
-        await writeFileAtomic(path.join(absolute, "tasks.md"), renderTasksDoc());
-        await writeFileAtomic(path.join(absolute, "acceptance-criteria.md"), renderAcceptanceCriteria());
+        await writeFileAtomic(path.join(absolute, "context.md"),
+          context.markdown.replace(AGENT_FINDINGS_PLACEHOLDER, (hint) => input.content?.context ?? hint));
+        await writeFileAtomic(path.join(absolute, "plan.md"), input.content?.plan ?? renderPlan());
+        await writeFileAtomic(path.join(absolute, "tasks.md"), renderTasksDoc(input.content?.tasks));
+        await writeFileAtomic(path.join(absolute, "acceptance-criteria.md"), renderAcceptanceCriteria(input.content?.criteria));
         await writeFileAtomic(path.join(absolute, "journal.md"), renderJournal(createdAt));
         await writeFlow(input.cwd, dir, flow);
         // Right after the package becomes valid: a local package is git-ignored, so the ledger is all a sibling worktree sees.

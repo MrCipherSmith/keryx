@@ -9,6 +9,9 @@ import { searchEntries } from "../memory/search";
 import { collectEntries } from "../memory/store";
 import type { TrackerAdapter, TrackerRef } from "./types";
 
+/** What stands under Agent Findings until somebody writes there. */
+export const AGENT_FINDINGS_PLACEHOLDER = "_(flow-init skill appends here)_";
+
 // Deterministic context collection for `flow init` (spec section 5, D7).
 // The flow-init skill layers cognitive work (formalization, brainstorm,
 // interview) on top of this.
@@ -160,7 +163,7 @@ ${sections.join("\n\n") || "_No deterministic context available yet._"}
 
 ## Agent Findings
 
-_(flow-init skill appends here)_
+${AGENT_FINDINGS_PLACEHOLDER}
 `;
 
   return { markdown, notes, issueTitle };

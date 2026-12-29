@@ -21,6 +21,10 @@ Every dispatch's `constraints` carries the mandatory agent-conduct entry: the
 
 ## Workflow
 
+A flow made from a discussion draft (`keryx flow init --draft <name>`, its
+`discussion.html` is in the package) is already filled and frozen: skip this
+skill and start it when the person asks.
+
 1. Create the package: `keryx flow init --issue <url>` or
    `--title "<problem>"`, adding `--owner "<name>"` when the accountable human
    is already known (never inferred; set later with `flow owner set` if not).

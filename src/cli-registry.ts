@@ -398,6 +398,8 @@ export const USAGE_BODY = `Usage:
   keryx memory index
   keryx memory ingest --from-review <path>
   keryx flow init (--issue <url> | --title "<t>")
+  keryx flow init --draft <name>
+  keryx flow draft <list|show|look|apply|check|render>
   keryx flow list
   keryx flow status <id>
   keryx flow complete <id> [--comment]

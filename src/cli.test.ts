@@ -88,6 +88,8 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
   // `help` — one USAGE_BODY line per subcommand (it has four: install,
   // uninstall, doctor, matrix) plus one Commands: summary row.
   const NEW_LINES = [
+    "  keryx flow init --draft <name>\n",
+    "  keryx flow draft <list|show|look|apply|check|render>\n",
     "  keryx help [group|command]                   Grouped command help by task (--help/-h keep this flat usage)\n",
     "  keryx folio publish <file.html>|list|access <id> <level>|unpublish <id>\n",
     "                                               Put an HTML page on the Team Hub for yourself, the Hub or anyone with its link\n",
@@ -397,6 +399,14 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
       '  keryx flow task lane <id> <taskId> --clear --reason "<why>"   (take off a lane recorded by mistake; journaled)\n',
       // Flow 571: every task that can start now.
       '  keryx flow next <id> --ready [--json]   (every task that can start now: dependencies done, no open attempt, no file shared with work in flight; a task without recorded files is listed alone; states the worker limit flow.max_task_workers and does not cut the list to it)\n',
+      // A flow discussed as a draft before it exists.
+      "  keryx flow init --draft <name> [--base <branch>] [--owner \"<name>\"] [--json]   (from a discussion draft; freezes its criteria)\n",
+      "  keryx flow draft list [--json]\n",
+      "  keryx flow draft show <name> [--json]   (--json: its flow and what is missing)\n",
+      "  keryx flow draft look \"<words>\"   (what the wiki, code graph, memory and past flows hold about an idea)\n",
+      "  keryx flow draft apply <name> --changes '<json list>' | --file <path|->   (the changes the flow_draft tool takes)\n",
+      "  keryx flow draft check <name> [--json]   (what is missing before the flow can be created; exit 1 while something is)\n",
+      "  keryx flow draft render <name>   (write the page again after the draft was edited by hand)\n",
       // Flow 469: only these additions and the declared implemented-line change are allowed.
       '  keryx flow base set <id> --base <branch> --reason "<why>"\n',
       '    [--accept-gate <gate|review:condition>]... --reason "<why>" [--answered-by <host:ref>] (fresh operator approval; no blanket --force)\n',
