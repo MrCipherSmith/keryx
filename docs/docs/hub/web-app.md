@@ -34,7 +34,7 @@ Without a project selected, **Flows** and **Machines** show all your projects to
 
 ![The Documents page listing a specification, wiki pages, a memory entry and a rule, each marked as unreviewed](../images/hub/web-app-documents.png)
 
-Documents come from a checkout with `keryx hub import`, or one at a time with **Import document**. Imported documents are marked **Unreviewed** until a person approves them. Open one to read it; **Propose an edit** starts a change that somebody reviews under **Proposals**. The preview shows headings, lists and code; tables appear as plain text.
+Documents come from a checkout with `keryx hub import`, or one at a time with **Import document**. Imported documents are marked **Unreviewed** until a person approves them. Open one to read it; **Propose an edit** starts a change that somebody reviews under **Proposals**. The preview shows headings, lists, tables and code.
 
 ## Flows
 

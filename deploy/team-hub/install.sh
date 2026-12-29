@@ -337,7 +337,7 @@ case $mode in
   cloudflare) printf '     Cloudflare Access asks you to sign in first, then the Hub asks for the operator token.\n' >&2 ;;
 esac
 cat >&2 <<EOF
-  2. Create a project, then Machines -> New pairing. It gives a one-use, expiring code. On the
+  2. Create a project, then Machines -> Create enrollment code. It gives a one-use, expiring code. On the
      developer's machine:
        KERYX_PAIR_CODE=<code> keryx hub machine pair --url $url --code-env KERYX_PAIR_CODE
   3. For an agent that talks to the Hub over MCP or the API, issue it its own key:

@@ -98,6 +98,17 @@ it('keeps a link in the first Markdown heading usable in preview', async () => {
   expect(await screen.findByRole('link', { name: 'Open runbook' })).toHaveAttribute('href', 'https://example.com/runbook');
 });
 
+it('shows a Markdown table as a table and leaves single tildes alone', async () => {
+  const content = '# Limits\n\n| Route | Limit |\n|---|---|\n| `/orders` | ~5 or ~6 |';
+  mocks.get.mockImplementation((path: string) => Promise.resolve(
+    path.endsWith('/documents') ? { documents: [{ ...document, content }] } : project,
+  ));
+  const { container } = await mount(<DocumentsView />);
+  expect(await screen.findByRole('columnheader', { name: 'Route' })).toBeInTheDocument();
+  expect(screen.getByRole('cell', { name: '~5 or ~6' })).toBeInTheDocument();
+  expect(container.querySelector('del')).toBeNull();
+});
+
 it('keeps specification search and returns focus to the same card after reading a document', async () => {
   const wiki = { ...document, id: 'wiki', path: 'wiki/example.md', kind: 'wiki' };
   mocks.get.mockImplementation((path: string) => Promise.resolve(

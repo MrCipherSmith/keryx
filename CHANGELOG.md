@@ -17,6 +17,8 @@ All notable changes to `keryx` are documented here. The format follows
 - `keryx skills update` no longer loses your edits in an imported skill. An edited `SKILL.md`, and a template that differs from the source's, is saved under `.metaproject/data/gdskills/project-skill-backups/<module>/<name>/` before it is replaced, and the output says where. A skill whose edited `SKILL.md` cannot be saved is skipped with its templates.
 - Typing a slash command in full and pressing Enter runs that command. `/mode` opened the model picker, and `/flow` ran `/flows`.
 - The approval line for a destructive command no longer says that no mode lifts it: `auto` runs such commands.
+- The Team Hub shows a Markdown table as a table, in documents, sessions and run results. It was shown as plain text.
+- The Team Hub installer names the control that pairs a machine as the web application does: **Create enrollment code**.
 - The decision reminder in the terminal sidebar is in English, and `keryx bus --help` lists `pause` and `resume`.
 
 ## [1.0.5] - 2026-12-29
