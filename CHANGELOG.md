@@ -14,7 +14,8 @@ Before you update:
 - Update the CLI and Keryx Desktop together. Desktop 0.6.6 has no changes of its own; it brings keryx 1.0.6 inside.
 - Install 1.0.6 before you run `keryx update` in a project where you edited rules or skills. Version 1.0.5 replaces them without a copy.
 - The first `keryx update` with 1.0.6 can save many files you never edited, because there is no record yet of what an older keryx wrote. They are in `.metaproject/data/service-backups/`.
-- An unattended run in `trust` now refuses the commands that `trust` asks about, because nobody can answer. Check your schedules and scripts that delete folders, force a push or publish.
+- An unattended run in `trust` now refuses the commands that `trust` asks about, because nobody can answer. Check your schedules and scripts that delete folders, force a push, publish, or take down infrastructure (`terraform destroy`, `kubectl delete`, `docker compose down -v`).
+- A scheduled digest created without `--repo` before 1.0.6 still watches `MrCipherSmith/keryx`. Look with `keryx schedule show <name>`, and create it again if it should watch your project.
 - A script that calls `keryx shell --print` now gets exit code 1 when the model gave no answer.
 - The table fix needs the Team Hub itself on 1.0.6.
 
@@ -32,8 +33,9 @@ Known limits:
 ### Changed
 
 - Documentation: the site is now in sections (Desktop, Metaproject, Shell, CLI, Team Hub, Guides). The README is a short introduction, and its details moved to the pages. New pages explain how the parts fit together, how to run a flow, review a change, work in several checkouts, automate work, use MCP servers, keep private work in-house, and what to do when something fails. Keryx Desktop has a section of 14 pages, and Desktop, the shell and the Team Hub have current screenshots. Facts from old versions were removed.
-- `trust` mode asks before a command that cannot be taken back: a recursive delete, `git reset --hard` and other git commands that throw changes or a branch away, a forced or deleting push to any branch, publishing a package or a release, merging a pull request, dropping data in a database. **Always allow** can still remember such a command, but only exactly as written: a saved `rm *` or `git *` no longer answers for `rm -rf ./build` or `git reset --hard`, in any mode. An unattended run in `trust` refuses these commands.
+- `trust` mode asks before a command that cannot be taken back: a recursive delete, `git reset --hard` and other git commands that throw changes or a branch away, a forced or deleting push to any branch, publishing a package or a release, merging a pull request, dropping data in a database, `terraform destroy`, `kubectl delete`, `docker compose down -v`. **Always allow** can still remember such a command, but only exactly as written: a saved `rm *` or `git *` no longer answers for `rm -rf ./build` or `git reset --hard`, in any mode. An unattended run in `trust` refuses these commands.
 - `keryx shell --print` exits 1 when the model gave no answer: a provider error, a stopped turn or an empty reply. It used to exit 0.
+- `keryx schedule add --digest` without `--repo` watches this project's own GitHub repository, taken from its git remotes. It used to watch `MrCipherSmith/keryx` in every project. A project without a GitHub.com remote has to name one with `--repo`. Digests you already created keep their repositories; `keryx schedule show <name>` lists them.
 
 ### Fixed
 

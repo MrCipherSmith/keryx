@@ -17,6 +17,12 @@ const LOSES: readonly string[] = [
   "npm publish", "npm -w pkg publish", "bun publish", "cargo publish", "twine upload dist/*", "gh release create v1", "gh -R o/r release delete v1", "gh pr merge 3",
   // A database.
   "psql -c 'drop table x'", "npx prisma migrate reset", "psql db <<EOF\ndrop table x;\nEOF",
+  // Infrastructure.
+  "terraform destroy", "terraform -chdir=infra destroy -auto-approve", "terraform apply -destroy", "tofu destroy", "TF_LOG=1 terraform destroy",
+  "kubectl delete pod x", "kubectl -n prod --context=eu delete -f a.yaml", "kubectl --context prod delete ns x", "kubectl delete pod x --dry-run=none",
+  "kubectl get pods -o name | xargs kubectl delete",
+  "docker compose down -v", "docker compose -f a.yml -p app down --volumes", "docker --context eu compose down --rmi all -v", "docker-compose down -v",
+  "podman compose down -v", "docker compose down -vt 5", "docker compose down --volumes=true", "cd infra && terraform destroy",
   // Behind shell syntax.
   "cd a && rm -rf b", "bash -c 'rm -rf x'", "(rm -rf x)", "echo $(rm -rf x)", "bash <<'EOF'\nrm -rf x\nEOF", "echo '<<x'\nrm -rf y", "cat > a <<EOF\nhi\nEOF\nrm -rf b",
 ];
@@ -27,7 +33,12 @@ const KEEPS: readonly string[] = [
   "git clean -n", "git stash", "git stash pop", "git branch -d x", "git log -- src",
   "git push", "git push -u origin x", "git push origin HEAD:x", "git push --dry-run --force",
   "npm publish --dry-run", "npm test publish", "gh release view v1", "gh pr view 1", "psql -c 'select 1'",
+  "terraform plan -destroy", "terraform apply", "terraform apply -destroy=false", "terraform workspace select destroy", "terraform destroy -help",
+  "kubectl get pods", "kubectl describe pod delete", "kubectl -n delete get pods", "kubectl config delete-context x", "kubectl delete pod x --dry-run=client",
+  "docker compose down", "docker compose down --remove-orphans", "docker compose down --volumes=false", "docker compose --dry-run down -v", "docker compose up -d",
+  "docker compose logs -f down", "docker run -v a:/b alpine",
   // The words as text.
+  "echo 'terraform destroy'", "rg 'kubectl delete' docs", "git commit -m 'docker compose down -v'",
   "echo 'rm -rf x'", "rg 'rm -rf' src", "git commit -m 'rm -rf x; git reset --hard'", "cat > a.md <<'EOF'\nrm -rf x\nEOF", "git commit -F - <<'EOF'\ndrop: git clean -fd\n\nrm -rf old\nEOF",
 ];
 
@@ -47,4 +58,5 @@ test("a command that loses work is remembered as written, never by its first wor
   expect(isShellCommandAllowed(command, ["rm *", "rm -rf *"])).toBe(false);
   expect(isShellCommandAllowed("rm file.txt", ["rm *"])).toBe(true);
   expect(isShellCommandAllowed("git reset --hard", ["git *"])).toBe(false);
+  expect(isShellCommandAllowed("kubectl delete pod x", ["kubectl *"])).toBe(false);
 });

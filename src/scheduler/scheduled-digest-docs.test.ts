@@ -9,7 +9,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { DELIVERY_MAX_ATTEMPTS } from "../scheduler/digest-delivery";
 import { DIGEST_STUCK_DAYS } from "../scheduler/digest-content";
-import { DIGEST_DEFAULT_MEMORY_MB, DIGEST_DEFAULT_REPOS, DIGEST_DEFAULT_TOPIC } from "../trigger/digest-config";
+import { DIGEST_DEFAULT_MEMORY_MB, DIGEST_DEFAULT_TOPIC } from "../trigger/digest-config";
 import { DIGEST_TOOL_IDS } from "../trigger/granted-tools";
 
 const REPO = path.resolve(import.meta.dir, "..", "..");
@@ -46,7 +46,7 @@ describe("AC9: the guide", () => {
     expect(guide).toContain("--max-seconds");
     expect(guide).toContain("--memory-mb");
     // the defaults the docs state are the defaults the code uses
-    expect(guide).toContain(`| Repositories | \`--repo owner/name\`, repeatable | \`${DIGEST_DEFAULT_REPOS.join(", ")}\` |`);
+    expect(guide).toContain(`| Repositories | \`--repo owner/name\`, repeatable | this project's GitHub repository |`);
     expect(guide).toContain(`| Topic | \`--topic <name>\` | \`${DIGEST_DEFAULT_TOPIC}\` |`);
     expect(guide).toContain(`| Memory limit | \`--memory-mb\` | ${DIGEST_DEFAULT_MEMORY_MB} |`);
     expect(guide).toContain("Only the repositories you list are ever read");

@@ -3352,8 +3352,8 @@ closed, effect not checked" chain, in Telegram. See the guide
 - **Who runs it.** `keryx serve`. A digest has **no OS timer** (`install: none`), so `pause`,
   `resume` and `remove` touch no timer, and serve must be running. A missed time runs once when
   serve comes back, and a time is claimed before the run starts, so it is never run twice.
-- **Configuration.** `--every` is the schedule; `--repo` (repeatable, default
-  `MrCipherSmith/keryx`) is the only set of repositories it may read; `--topic` (default
+- **Configuration.** `--every` is the schedule; `--repo` (repeatable, default: this
+  project's GitHub repository, from its git remotes; refused when there is none) is the only set of repositories it may read; `--topic` (default
   `Digest`) is the service topic used when the project has no live remote session, otherwise the
   digest goes into that session's topic. `--prompt` is not needed. A digest defaults its tools to
   `gh.pr.list`, `gh.issue.list`, `gh.pr.review-requested` and `gh.run.failed`.
