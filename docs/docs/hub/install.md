@@ -107,7 +107,7 @@ Open the address the installer printed.
 1. Paste the operator token and choose **Sign in**. In `local` mode on a remote server, open a tunnel first: `ssh -N -L 8787:127.0.0.1:8787 <server>`, then `http://127.0.0.1:8787`.
 2. Choose **Create project** and give it a name your team recognises.
 3. Connect a checkout: [Connect a project](project-context.md). The project id is in the address of the project's page, after `project=`.
-4. If people should run sessions on their machines from the Hub, [connect a machine](machines.md). The installer's closing text says "Machines -> New pairing"; the control is called **Create enrollment code**.
+4. If people should run sessions on their machines from the Hub, [connect a machine](machines.md).
 5. Run `~/keryx-team-hub/hubctl status`. It shows the release, the service health and the last backup.
 
 ```text

@@ -497,8 +497,12 @@
   }
   .markdown table {
     display: block;
+    margin: 0.7em 0;
     overflow: auto;
     width: 100%;
+  }
+  .markdown :is(th, td) code {
+    overflow-wrap: break-word;
   }
   .markdown th,
   .markdown td {
