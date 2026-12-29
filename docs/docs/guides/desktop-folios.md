@@ -6,6 +6,8 @@ A **folio** is one self-contained HTML page the agent makes for you: a report, a
 
 Ask in a session, in your own words: "make a folio with the plan for the quarter", "show the module dependencies as a folio". The agent writes the page to `.keryx/folios/` in the project and opens it in the **Folios** group of the side panel.
 
+![A chat where the agent made a page, and the page open in the Folios group with Share, Save HTML and Save PDF above it](../images/desktop/folios-panel.png)
+
 To change it, say what to change. The page on screen reloads when the file changes.
 
 The **Folios** button in the strip at the window's right edge lists every folio of the project, newest first. A link to a folio in a session's messages opens it there too. **Fill the window** gives the page the whole window; Esc or the same button goes back.
