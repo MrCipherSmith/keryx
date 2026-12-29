@@ -57,15 +57,15 @@ class World {
     const deferred = this.cards.filter((c) => c.state === "decided" && c.choice === "later");
     const decided = this.cards.filter((c) => (c.state === "decided" && c.choice !== "later") || c.state === "taken");
     const line = !this.configured
-      ? "Intake: не настроен"
+      ? "Intake: not set up"
       : !this.enabled
-      ? "Intake: выкл"
+      ? "Intake: off"
       : this.paused
-        ? `Intake: ${waiting.length} ждут | пауза`
-        : `Intake: ${waiting.length} ждут | следующий опрос 12:05`;
+        ? `Intake: ${waiting.length} waiting | paused`
+        : `Intake: ${waiting.length} waiting | next poll 12:05`;
     return {
       configured: this.configured,
-      ...(this.configured ? {} : { disabledReason: "intake не настроен в этом проекте: создайте .metaproject/data/intake/config.json" }),
+      ...(this.configured ? {} : { disabledReason: "intake is not set up in this project: create .metaproject/data/intake/config.json" }),
       problems: [],
       enabled: this.enabled,
       paused: this.paused,
@@ -90,13 +90,13 @@ class World {
   decide = async (root: string, id: string, action: IntakeAction, options: IntakeDecideOptions): Promise<IntakeDecideResult> => {
     this.decisions.push({ root, id, action, options });
     const hit = this.cards.find((c) => c.id === id);
-    if (hit === undefined || (hit.state !== "sent" && hit.state !== "failed")) return { ok: false, message: "Карточка уже решена." };
+    if (hit === undefined || (hit.state !== "sent" && hit.state !== "failed")) return { ok: false, message: "The card is already decided." };
     this.cards = this.cards.map((c) =>
       c.id === id
         ? { ...c, state: "decided", choice: action, decidedBy: options.decidedBy, decidedAt: "2026-10-04T12:01:00.000Z" }
         : c,
     );
-    return { ok: true, message: `Готово: ${action}` };
+    return { ok: true, message: `Done: ${action}` };
   };
   /** Another surface decided the card: the Telegram button, say. */
   decideElsewhere(id: string, action: IntakeAction): void {
@@ -109,7 +109,7 @@ class World {
   polls = 0;
   poll = async (): Promise<IntakePollResult> => {
     this.polls += 1;
-    return { runId: "r1", outcome: "ok", detail: "найдено 1 событие", baseline: false, newEvents: 1, cardIds: [], sent: 1, collapsed: 0, held: 0, failures: [], notes: [], costUsd: 0 };
+    return { runId: "r1", outcome: "ok", detail: "found 1 event", baseline: false, newEvents: 1, cardIds: [], sent: 1, collapsed: 0, held: 0, failures: [], notes: [], costUsd: 0 };
   };
 }
 
@@ -157,13 +157,13 @@ test("routeIntakeCommand: idle and busy reach the handler; other lines do not", 
 test("projectIntakePanel: the row is status.line; off, paused and waiting read differently", () => {
   const world = new World([card("c1"), card("c2")]);
   const on = projectIntakePanel(world.snapshot(), 200);
-  expect(on.rows).toEqual(["Intake: 2 ждут | следующий опрос 12:05"]);
+  expect(on.rows).toEqual(["Intake: 2 waiting | next poll 12:05"]);
   expect(on.role).toBe("attention");
   world.paused = true;
-  expect(projectIntakePanel(world.snapshot(), 200).rows).toEqual(["Intake: 2 ждут | пауза"]);
+  expect(projectIntakePanel(world.snapshot(), 200).rows).toEqual(["Intake: 2 waiting | paused"]);
   world.enabled = false;
   const off = projectIntakePanel(world.snapshot(), 200);
-  expect(off.rows).toEqual(["Intake: выкл"]);
+  expect(off.rows).toEqual(["Intake: off"]);
   expect(off.role).toBe("muted");
   const narrow = projectIntakePanel(new World([card("c1")]).snapshot(), 14);
   for (const row of narrow.rows) expect(row.length).toBeLessThanOrEqual(14);
@@ -179,8 +179,8 @@ test("L2: a project with no intake config shows no sidebar row at all", () => {
   expect(panel.role).toBe("muted");
 });
 
-test("the tabs are Ждут, Решённые, Отложенные, События, and the keys map onto what a card offers", () => {
-  expect(INTAKE_TABS.map((t) => t.label)).toEqual(["Ждут", "Решённые", "Отложенные", "События"]);
+test("the tabs are Waiting, Decided, Deferred, Events, and the keys map onto what a card offers", () => {
+  expect(INTAKE_TABS.map((t) => t.label)).toEqual(["Waiting", "Decided", "Deferred", "Events"]);
   expect(intakeActionsFor(card("a"))).toEqual({ t: "take", d: "decline", l: "later" });
   expect(intakeActionsFor(card("r", { kind: "review", actions: ["review-flow", "skip"] }))).toEqual({ t: "review-flow", d: "skip" });
   expect(intakeActionsFor(card("n", { kind: "comment", actions: ["understood"] }))).toEqual({ t: "understood" });
@@ -188,7 +188,7 @@ test("the tabs are Ждут, Решённые, Отложенные, Событ�
   const status = world.snapshot();
   expect(formatIntakeTab(status, "waiting", 0).lines.join("\n")).toContain("Issue c1");
   expect(formatIntakeTab(status, "events", 0).lines.join("\n")).toContain("issue:acme/api#7");
-  expect(formatIntakeTab(status, "decided", 0).lines.join("\n")).toContain("Решённых карточек пока нет.");
+  expect(formatIntakeTab(status, "decided", 0).lines.join("\n")).toContain("No decided cards yet.");
 });
 
 test("a title from GitHub cannot put control bytes on the terminal", () => {
@@ -205,7 +205,7 @@ test("every text surface is cut from the one status object", async () => {
   const asked = await readlineIntakeText("/intake", { root: "/proj", status: world.status });
   expect(asked.split("\n")[0]).toBe(status.line);
   expect(asked).toContain("Issue c1");
-  expect(asked).toContain("Отложенные (1)");
+  expect(asked).toContain("Deferred (1)");
   const viaCommand = await runIntakeText({ action: "status" }, { root: "/proj", status: world.status });
   expect(viaCommand).toBe(intakeStatusText(status));
   expect(await readlineIntakeText("/intake list", { root: "/proj", status: world.status })).toBe(intakeListText(status));
@@ -216,13 +216,13 @@ test("/intake pause and resume go through setPaused and print the new line; poll
   const deps = { root: "/proj", status: world.status, setPaused: world.setPaused, poll: world.poll };
   const paused = await runIntakeText({ action: "pause" }, deps);
   expect(world.pauseCalls).toEqual([true]);
-  expect(paused).toContain("Intake: 1 ждут | пауза");
+  expect(paused).toContain("Intake: 1 waiting | paused");
   const resumed = await runIntakeText({ action: "resume" }, deps);
   expect(world.pauseCalls).toEqual([true, false]);
-  expect(resumed).toContain("следующий опрос");
+  expect(resumed).toContain("next poll");
   const polled = await runIntakeText({ action: "poll" }, deps);
   expect(world.polls).toBe(1);
-  expect(polled).toContain("найдено 1 событие");
+  expect(polled).toContain("found 1 event");
   const broken = await runIntakeText({ action: "status" }, {
     root: "/proj",
     status: async () => {
@@ -238,15 +238,15 @@ otuiTest("the sidebar row shows status.line, and follows pause and off", async (
   const { sidebar, timer } = mount(h, world);
   try {
     await settle(h);
-    expect(textOf(findById(h.chrome.sidebarTop, "sb-intake-row-0"))).toContain("Intake: 1 ждут");
+    expect(textOf(findById(h.chrome.sidebarTop, "sb-intake-row-0"))).toContain("Intake: 1 waiting");
     world.paused = true;
     await timer.fire();
     await settle(h);
-    expect(sidebar.projection().rows.join(" ")).toContain("пауза");
+    expect(sidebar.projection().rows.join(" ")).toContain("paused");
     world.enabled = false;
     await timer.fire();
     await settle(h);
-    expect(sidebar.projection().rows.join(" ")).toContain("выкл");
+    expect(sidebar.projection().rows.join(" ")).toContain("off");
   } finally {
     sidebar.dispose();
     h.destroy();
@@ -264,7 +264,7 @@ otuiTest("L2: with no config the row is hidden and /intake says how to enable it
     expect(sidebar.projection().rows).toEqual([]);
     await sidebar.show();
     expect(sidebar.openModal()).toBeUndefined();
-    expect(notices.join("")).toContain("не настроен");
+    expect(notices.join("")).toContain("not set up");
     expect(notices.join("")).toContain("config.json");
     expect(world.polls).toBe(0);
   } finally {
@@ -279,13 +279,13 @@ otuiTest("a new card shows in the row and in an open modal without a restart", a
   const { sidebar, timer } = mount(h, world);
   try {
     await settle(h);
-    expect(sidebar.projection().rows.join(" ")).toContain("0 ждут");
+    expect(sidebar.projection().rows.join(" ")).toContain("0 waiting");
     await sidebar.show();
-    expect(modalText(sidebar)).toContain("Нет карточек, которые ждут решения.");
+    expect(modalText(sidebar)).toContain("No cards are waiting for a decision.");
     world.cards = [card("fresh", { title: "A brand new ticket" })];
     await timer.fire();
     await settle(h);
-    expect(sidebar.projection().rows.join(" ")).toContain("1 ждут");
+    expect(sidebar.projection().rows.join(" ")).toContain("1 waiting");
     expect(modalText(sidebar)).toContain("A brand new ticket");
     const paints = sidebar.paintCount();
     await timer.fire();
@@ -365,8 +365,8 @@ otuiTest("t decides through the door with decidedBy tui, shows the message, and 
     await h.mockInput.pressKey("t");
     await settle(h);
     expect(world.decisions).toEqual([{ root: "/proj", id: "c1", action: "take", options: { decidedBy: "tui" } }]);
-    expect(modalText(sidebar)).toContain("Готово: take");
-    expect(sidebar.projection().rows.join(" ")).toContain("0 ждут");
+    expect(modalText(sidebar)).toContain("Done: take");
+    expect(sidebar.projection().rows.join(" ")).toContain("0 waiting");
   } finally {
     sidebar.dispose();
     h.destroy();
@@ -412,9 +412,9 @@ otuiTest("a card another surface already decided is not decided again", async ()
     await h.mockInput.pressKey("d");
     await settle(h);
     expect(world.decisions).toEqual([]);
-    expect(modalText(sidebar)).toContain("уже решена");
+    expect(modalText(sidebar)).toContain("already decided");
     expect(modalText(sidebar)).toContain("12345");
-    expect(sidebar.projection().rows.join(" ")).toContain("0 ждут");
+    expect(sidebar.projection().rows.join(" ")).toContain("0 waiting");
   } finally {
     sidebar.dispose();
     h.destroy();
@@ -427,7 +427,7 @@ otuiTest("the door's own refusal reaches the modal as it is", async () => {
   // the status still lists the card as waiting, but the door says no: its message is the one shown
   world.decide = async (root, id, action, options) => {
     world.decisions.push({ root, id, action, options });
-    return { ok: false, message: "Карточку уже взяли в Telegram." };
+    return { ok: false, message: "The card was already taken in Telegram." };
   };
   const { sidebar } = mount(h, world);
   try {
@@ -435,7 +435,7 @@ otuiTest("the door's own refusal reaches the modal as it is", async () => {
     await h.mockInput.pressKey("t");
     await settle(h);
     expect(world.decisions).toHaveLength(1);
-    expect(modalText(sidebar)).toContain("Карточку уже взяли в Telegram.");
+    expect(modalText(sidebar)).toContain("The card was already taken in Telegram.");
   } finally {
     sidebar.dispose();
     h.destroy();
@@ -451,11 +451,11 @@ otuiTest("p pauses and resumes, and the row follows at once", async () => {
     await h.mockInput.pressKey("p");
     await settle(h);
     expect(world.pauseCalls).toEqual([true]);
-    expect(sidebar.projection().rows.join(" ")).toContain("пауза");
+    expect(sidebar.projection().rows.join(" ")).toContain("paused");
     await h.mockInput.pressKey("p");
     await settle(h);
     expect(world.pauseCalls).toEqual([true, false]);
-    expect(sidebar.projection().rows.join(" ")).toContain("следующий опрос");
+    expect(sidebar.projection().rows.join(" ")).toContain("next poll");
   } finally {
     sidebar.dispose();
     h.destroy();
@@ -473,7 +473,7 @@ otuiTest("keys on a tab that holds no decision do nothing, and esc closes the mo
     await h.mockInput.pressKey("t");
     await settle(h);
     expect(world.decisions).toEqual([]);
-    expect(modalText(sidebar)).toContain("Решать можно на вкладке");
+    expect(modalText(sidebar)).toContain("Cards are decided on the");
     h.mockInput.pressEscape();
     await settle(h);
     expect(findById(h.chrome.sidebarTop, "intake-body")).toBeUndefined();

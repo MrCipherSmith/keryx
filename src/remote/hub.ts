@@ -220,7 +220,7 @@ interface SettledMessage {
 const ANSWER_CALLBACK_TIMEOUT_MS = 5_000;
 /** Flow 403: a press whose handler is still running after this long is answered with an "accepted" toast. */
 export const INTAKE_EARLY_ACK_MS = 2_500;
-export const INTAKE_EARLY_ACK_TEXT = "Принято, выполняю…";
+export const INTAKE_EARLY_ACK_TEXT = "Accepted, working on it…";
 /** A hung handler (a port that never returns) must not wedge the press forever: longer than every port timeout. */
 export const INTAKE_HANDLER_TIMEOUT_MS = 180_000;
 const HANDLER_TIMED_OUT = Symbol("handler-timed-out");

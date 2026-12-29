@@ -1,5 +1,5 @@
-// AC11 (flow 403): the guards on a press. A repeat press is "уже решено", a press after the buttons expired is
-// "истекло", two presses at once run the action once, and a press whose message is not the card's own is ignored and
+// AC11 (flow 403): the guards on a press. A repeat press is "already decided", a press after the buttons expired is
+// "expired", two presses at once run the action once, and a press whose message is not the card's own is ignored and
 // journaled by id and time only.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -31,28 +31,28 @@ describe("repeat and expired presses (AC11)", () => {
     const card = await seedCard(env.root);
     const { handler, fakes, hub } = handlerFor();
     expect((await handler(pressFor(card, "take")))?.text).toContain("flow 412");
-    expect(await handler(pressFor(card, "take", { updateId: 2 }))).toMatchObject({ text: "уже решено", edited: true });
-    expect(await handler(pressFor(card, "decline", { updateId: 3 }))).toMatchObject({ text: "уже решено", edited: true });
+    expect(await handler(pressFor(card, "take", { updateId: 2 }))).toMatchObject({ text: "already decided", edited: true });
+    expect(await handler(pressFor(card, "decline", { updateId: 3 }))).toMatchObject({ text: "already decided", edited: true });
     expect(fakes.flows.initCalls).toHaveLength(1);
     // the take edited the card once; each refused press re-edits it to the settled line, so no live buttons stay
-    expect(hub.edits.at(-1)?.text).toContain("уже решено");
+    expect(hub.edits.at(-1)?.text).toContain("already decided");
     expect(hub.edits.at(-1)?.keyboard ?? []).toEqual([]);
   });
 
   test("a press after the buttons expired says expired, marks the card expired and does nothing", async () => {
     const card = await seedCard(env.root, { ttlHours: 24 });
     const { handler, fakes, hub } = handlerFor(makeFakes(), local(10, 0, 7));
-    expect(await handler(pressFor(card, "take"))).toMatchObject({ text: "истекло", edited: true });
-    expect(hub.edits.at(-1)?.text).toContain("кнопки истекли");
+    expect(await handler(pressFor(card, "take"))).toMatchObject({ text: "expired", edited: true });
+    expect(hub.edits.at(-1)?.text).toContain("the buttons expired");
     expect(fakes.flows.initCalls).toEqual([]);
     expect((await readIntakeCardView(env.root, card.id))!.state).toBe("expired");
-    expect(await handler(pressFor(card, "take", { updateId: 2 }))).toMatchObject({ text: "истекло" });
+    expect(await handler(pressFor(card, "take", { updateId: 2 }))).toMatchObject({ text: "expired" });
   });
 
   test("an unknown card and unreadable data get a short answer and change nothing", async () => {
     const { handler, fakes } = handlerFor();
-    expect((await handler({ ...pressFor(await seedCard(env.root), "take"), data: "in:cdeadbeef000:t" }))?.text).toBe("Карточка не найдена");
-    expect((await handler({ ...pressFor(await seedCard(env.root), "take"), data: "in:garbage" }))?.text).toBe("Кнопка не распознана");
+    expect((await handler({ ...pressFor(await seedCard(env.root), "take"), data: "in:cdeadbeef000:t" }))?.text).toBe("Card not found");
+    expect((await handler({ ...pressFor(await seedCard(env.root), "take"), data: "in:garbage" }))?.text).toBe("Unknown button");
     expect(fakes.flows.initCalls).toEqual([]);
   });
 });
@@ -70,7 +70,7 @@ describe("concurrent presses (AC11)", () => {
     // Condition, not a delay: the first press is inside flow init, held at the gate, so the card is in `taking`.
     await until(() => fakes.flows.initCalls.length === 1, "first press inside flow init");
     // The second press arrives while the first is in flight: it is refused at once, without waiting for the gate.
-    expect(await handler(pressFor(card, "take", { updateId: 2 }))).toMatchObject({ text: "уже выполняется" });
+    expect(await handler(pressFor(card, "take", { updateId: 2 }))).toMatchObject({ text: "already in progress" });
     expect(fakes.flows.initCalls).toHaveLength(1);
     open();
     expect((await first)?.text).toContain("flow 412");
@@ -131,7 +131,7 @@ describe("a press that does not match the card (AC11)", () => {
   test("a card still waiting in the durable queue is not decidable yet", async () => {
     const card = await seedCard(env.root, { delivered: false });
     const { handler } = handlerFor();
-    expect((await handler(pressFor(card, "take")))?.text).toBe("карточка ещё не доставлена");
+    expect((await handler(pressFor(card, "take")))?.text).toBe("the card is not delivered yet");
     expect((await readIntakeCardView(env.root, card.id))!.state).toBe("queued");
   });
 

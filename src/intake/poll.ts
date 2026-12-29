@@ -449,8 +449,8 @@ async function announce(
   if (why === undefined && loud.length === 0) return undefined;
   const core =
     why !== undefined
-      ? `Intake: опрос остановлен — ${why}`
-      : `Intake: не все источники прочитаны (${loud.length}): ${loud.slice(0, 4).map((f) => `${f.source}: ${f.detail}`).join("; ")}`;
+      ? `Intake: poll stopped — ${why}`
+      : `Intake: some sources could not be read (${loud.length}): ${loud.slice(0, 4).map((f) => `${f.source}: ${f.detail}`).join("; ")}`;
   const text = scrubGrantedOutput(core.length > STATUS_LINE_MAX ? `${core.slice(0, STATUS_LINE_MAX)}…` : core, env);
   const state = await readIntakeState(root);
   const at = now();
@@ -458,7 +458,7 @@ async function announce(
   if (deps.sink === undefined) return text;
   let ok: boolean;
   try {
-    ok = (await deps.sink.sendStatus(`${text}${reportPath !== undefined ? `\nОтчёт: ${reportPath}` : ""}`)).ok;
+    ok = (await deps.sink.sendStatus(`${text}${reportPath !== undefined ? `\nReport: ${reportPath}` : ""}`)).ok;
   } catch {
     ok = false;
   }
@@ -518,7 +518,7 @@ async function flushLocked(root: string, deps: IntakeDeps): Promise<IntakeFlushR
       const r = await appendIntakeIfState(root, c.cardId, [c.state], { state: "expired", at: at.toISOString(), reason: "buttons expired" });
       if (r.ok) expired += 1;
     }
-    // «Позже» brings the card back once, outside quiet hours, with a fresh button lifetime.
+    // "Later" brings the card back once, outside quiet hours, with a fresh button lifetime.
     if (!quiet && content !== undefined && c.state === "decided" && c.choice === "later" && !c.reminded && c.remindAt !== undefined && Date.parse(c.remindAt) <= at.getTime()) {
       const r = await appendIntakeIfState(root, c.cardId, ["decided"], { state: "queued", at: at.toISOString(), reason: "reminder" });
       if (r.ok) {
@@ -603,7 +603,7 @@ async function flushLocked(root: string, deps: IntakeDeps): Promise<IntakeFlushR
   for (const c of overflowDue) await deliver(c.cardId);
   for (const c of regular.slice(0, allowance)) await deliver(c.cardId);
 
-  // Over the limit: one "ещё N событий" card, never a lost event. The folded cards stay open for a decision in the TUI.
+  // Over the limit: one "N more events" card, never a lost event. The folded cards stay open for a decision in the TUI.
   const over = regular.slice(allowance);
   let collapsed = 0;
   if (over.length > 0) {
@@ -623,9 +623,9 @@ async function flushLocked(root: string, deps: IntakeDeps): Promise<IntakeFlushR
       }
       await updateIntakeCard(root, target.cardId, (card) => {
         const all = [...(card.collapsedIds ?? []), ...ids];
-        return { ...card, collapsedIds: all, title: `ещё ${all.length} событий`, ref: String(all.length) };
+        return { ...card, collapsedIds: all, title: `${all.length} more events`, ref: String(all.length) };
       });
-      // A card already in Telegram says "ещё N": it is edited when N grows.
+      // A card already in Telegram says "N more": it is edited when N grows.
       if (target.state === "sent" && deps.sink?.editCard !== undefined) {
         const view = await readIntakeCardView(root, target.cardId);
         if (view !== undefined && view.messageId !== undefined) {
@@ -642,7 +642,7 @@ async function flushLocked(root: string, deps: IntakeDeps): Promise<IntakeFlushR
         stamp: at.toISOString(),
         kind: "overflow",
         ref: String(ids.length),
-        title: `ещё ${ids.length} событий`,
+        title: `${ids.length} more events`,
         actions: [],
         takeAllowed: false,
         account: first?.account ?? "personal",

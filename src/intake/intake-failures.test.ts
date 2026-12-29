@@ -35,7 +35,7 @@ describe("a failed gh call (AC17)", () => {
     expect(result.cardIds).toHaveLength(1);
     expect(result.failures.map((f) => f.source)).toEqual([`issue:${REPO}`]);
     expect(result.failures[0]!.detail).toContain("HTTP 502");
-    expect(result.statusLine).toContain("не все источники прочитаны");
+    expect(result.statusLine).toContain("some sources could not be read");
     expect(sink.statuses).toHaveLength(1);
     expect(sink.statuses[0]).toContain(`issue:${REPO}`);
     expect(await reportOf(env.root, result.reportPath)).toContain(`issue:${REPO}: gh_issue_assigned failed: HTTP 502`);
@@ -64,7 +64,7 @@ describe("a failed gh call (AC17)", () => {
     expect(result.outcome).toBe("failed");
     expect(result.detail).toContain("no GitHub source could be read");
     expect(result.detail).toContain("not logged in");
-    expect(result.statusLine).toContain("опрос остановлен");
+    expect(result.statusLine).toContain("poll stopped");
     expect(sink.statuses).toHaveLength(1);
     expect(await reportOf(env.root, result.reportPath)).toContain("not logged in");
     expect(sink.statuses[0]).toContain(result.reportPath!);

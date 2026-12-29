@@ -167,7 +167,7 @@ describe("a slow intake press is answered early, and its result still arrives (S
     await h.clock.advance(INTAKE_EARLY_ACK_MS);
     await until(() => h.api.answeredCallbacks.length === 1, "early ack");
     expect(h.api.answeredCallbacks[0]?.text).toBe(INTAKE_EARLY_ACK_TEXT);
-    g.open({ text: "Взято в работу: flow 412" });
+    g.open({ text: "Taken: flow 412" });
     await until(() => h.api.sent.some((m) => m.text.includes("flow 412")), "follow-up");
     expect(h.api.answeredCallbacks).toHaveLength(1);
     expect(hub.events().some((event) => event.type === "delivery-failed")).toBe(false);
@@ -184,14 +184,14 @@ describe("a slow intake press is answered early, and its result still arrives (S
     await until(() => started, "handler started");
     await h.clock.advance(INTAKE_EARLY_ACK_MS);
     await until(() => h.api.answeredCallbacks.length === 1, "early ack");
-    g.open({ text: "уже на карточке", edited: true });
+    g.open({ text: "already on the card", edited: true });
     // A positive fence: a message sent after the handler finished is on the topic, and the result text is not.
     // Yielding one macrotask lets the hub's continuation run first, so a bad re-post would be queued before the fence.
     await Bun.sleep(0);
     const fence = await hub.sendToServiceTopic(INTAKE_SERVICE_TOPIC, "fence");
     expect(fence.ok).toBe(true);
     await until(() => h.api.sent.some((m) => m.text === "fence"), "fence sent");
-    expect(h.api.sent.some((m) => m.text.includes("уже на карточке"))).toBe(false);
+    expect(h.api.sent.some((m) => m.text.includes("already on the card"))).toBe(false);
   });
 
   test("a fast handler is answered with its own text and never with the early ack", async () => {
@@ -227,7 +227,7 @@ describe("a slow intake press is answered early, and its result still arrives (S
     await h.clock.advance(INTAKE_HANDLER_TIMEOUT_MS);
     await until(() => hub.events().some((event) => event.type === "delivery-failed" && /did not finish/.test(event.detail ?? "")), "timeout event");
     expect(h.api.sent.some((m) => m.text.includes("flow 412"))).toBe(false);
-    g.open({ text: "Взято в работу: flow 412" });
+    g.open({ text: "Taken: flow 412" });
     await until(() => h.api.sent.some((m) => m.text.includes("flow 412")), "late result");
   });
 
@@ -242,11 +242,11 @@ describe("a slow intake press is answered early, and its result still arrives (S
     await until(() => started, "handler started");
     await h.clock.advance(INTAKE_HANDLER_TIMEOUT_MS);
     await until(() => hub.events().some((event) => event.type === "delivery-failed" && /did not finish/.test(event.detail ?? "")), "timeout event");
-    g.open({ text: "уже на карточке", edited: true });
+    g.open({ text: "already on the card", edited: true });
     await Bun.sleep(0);
     const fence = await hub.sendToServiceTopic(INTAKE_SERVICE_TOPIC, "fence");
     expect(fence.ok).toBe(true);
     await until(() => h.api.sent.some((m) => m.text === "fence"), "fence sent");
-    expect(h.api.sent.some((m) => m.text.includes("уже на карточке"))).toBe(false);
+    expect(h.api.sent.some((m) => m.text.includes("already on the card"))).toBe(false);
   });
 });

@@ -20,11 +20,11 @@ afterEach(async () => {
 const labelsOf = (view: IntakeCardView): string[] => intakeKeyboard(view).flat().map((b) => b.text);
 
 const EXPECTED: Record<IntakeEventKind, string[]> = {
-  issue: ["Взять в работу", "Отклонить", "Позже"],
-  review: ["Открыть ревью-flow", "Пропустить"],
-  ci: ["Разобрать", "Игнорировать"],
-  comment: ["Понятно"],
-  board: ["Понятно"],
+  issue: ["Take", "Decline", "Later"],
+  review: ["Open review flow", "Skip"],
+  ci: ["Triage", "Ignore"],
+  comment: ["Understood"],
+  board: ["Understood"],
 };
 
 describe("buttons per kind (AC5)", () => {
@@ -36,7 +36,7 @@ describe("buttons per kind (AC5)", () => {
   test("a card the take button is forbidden on has no take button, and a take is refused anyway", async () => {
     const card = await seedCard(env.root, { account: "work", takeAllowed: false });
     const view = (await readIntakeCardView(env.root, card.id))!;
-    expect(labelsOf(view)).toEqual(["Отклонить", "Позже"]);
+    expect(labelsOf(view)).toEqual(["Decline", "Later"]);
     const fakes = makeFakes();
     const result = await decideIntakeCard(env.root, card.id, "take", { decidedBy: "1", now: local(10, 42), deps: fakes.deps });
     expect(result.ok).toBe(false);

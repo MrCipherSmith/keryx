@@ -1,6 +1,6 @@
 // AC16 (flow 403): the work-repository rule is applied when a button is PRESSED, not only when the card is made. A card
 // sent while the repository was personal, or before `allowTakeInWork` was switched off, must not start a flow in a
-// clone under the work root; and «Открыть ревью-flow» is held to the same rule as «Взять в работу».
+// clone under the work root; and "Open review flow" is held to the same rule as "Take".
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { decideIntakeCard, type IntakeActionDeps } from "./actions";
@@ -30,7 +30,7 @@ describe("the work-repository rule at press time (AC16)", () => {
     const { fakes, deps } = inWork(false);
     const result = await decideIntakeCard(env.root, card.id, "take", { decidedBy: String(OWNER), now: local(10, 42), deps });
     expect(result.ok).toBe(false);
-    expect(result.message).toContain("отключено для рабочих репозиториев");
+    expect(result.message).toContain("is off for work repositories");
     expect(fakes.flows.initCalls).toEqual([]);
     expect((await readIntakeCardView(env.root, card.id))?.state).toBe("sent");
   });
@@ -40,7 +40,7 @@ describe("the work-repository rule at press time (AC16)", () => {
     const { fakes, deps } = inWork(false);
     const result = await decideIntakeCard(env.root, card.id, "review-flow", { decidedBy: String(OWNER), now: local(10, 42), deps });
     expect(result.ok).toBe(false);
-    expect(result.message).toContain("отключено для рабочих репозиториев");
+    expect(result.message).toContain("is off for work repositories");
     expect(fakes.flows.initCalls).toEqual([]);
     expect((await readIntakeCardView(env.root, card.id))?.state).toBe("sent");
   });
@@ -68,7 +68,7 @@ describe("the work-repository rule at press time (AC16)", () => {
     const hub = new FakePressHub();
     const handler = createIntakePressHandler({ hub, roots: () => [env.root], now: () => local(10, 42), actionDeps: deps });
     const reply = await handler(pressFor(card, "review-flow"));
-    expect(reply?.text).toContain("отключено для рабочих репозиториев");
+    expect(reply?.text).toContain("is off for work repositories");
     expect(fakes.flows.initCalls).toEqual([]);
   });
 
@@ -90,7 +90,7 @@ describe("the work-repository rule at press time (AC16)", () => {
       };
       const result = await decideIntakeCard(env.root, card.id, action, { decidedBy: String(OWNER), now: local(10, 42), deps });
       expect(result.ok).toBe(false);
-      expect(result.message).toContain("не удалось определить проект");
+      expect(result.message).toContain("could not find the project");
       expect(fakes.flows.initCalls).toEqual([]);
       expect((await readIntakeCardView(env.root, card.id))?.state).toBe("sent");
     });

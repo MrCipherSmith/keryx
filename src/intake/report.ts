@@ -73,26 +73,26 @@ export async function buildIntakeReport(root: string, now: () => Date = () => ne
 function formatDuration(ms: number | null): string {
   if (ms === null) return "—";
   const s = Math.round(ms / 1000);
-  if (s < 60) return `${s} с`;
+  if (s < 60) return `${s} s`;
   const m = Math.round(s / 60);
-  return m < 60 ? `${m} мин` : `${(m / 60).toFixed(1)} ч`;
+  return m < 60 ? `${m} min` : `${(m / 60).toFixed(1)} h`;
 }
 
 /** The text the CLI prints without `--json`. */
 export function formatIntakeReport(report: IntakeReport): string {
-  if (report.totalCards === 0) return "Intake: карточек пока нет.\n";
-  const lines = [`Intake: карточек ${report.totalCards}`, ""];
+  if (report.totalCards === 0) return "Intake: no cards yet.\n";
+  const lines = [`Intake: ${report.totalCards} card(s)`, ""];
   for (const k of report.kinds) {
     const decisions = Object.entries(k.decisions)
       .map(([a, n]) => `${a} ${n}`)
       .join(", ");
-    const match = k.matchedSuggestion === null ? "—" : `${Math.round(k.matchedSuggestion * 100)}% (из ${k.decidedWithSuggestion})`;
+    const match = k.matchedSuggestion === null ? "—" : `${Math.round(k.matchedSuggestion * 100)}% (of ${k.decidedWithSuggestion})`;
     const buttons = k.kind === "overflow" ? "" : ` [${INTAKE_ACTIONS_BY_KIND[k.kind].join("/")}]`;
-    lines.push(`${k.kind}${buttons}: карточек ${k.cards}; решения: ${decisions || "нет"}; медиана ответа ${formatDuration(k.medianAnswerMs)}; совпало с подсказкой ${match}`);
+    lines.push(`${k.kind}${buttons}: cards ${k.cards}; decisions: ${decisions || "none"}; median answer ${formatDuration(k.medianAnswerMs)}; matched the suggestion ${match}`);
   }
   if (report.chains.length > 0) {
-    lines.push("", "Карточка → flow → PR:");
-    for (const c of report.chains) lines.push(`  ${c.cardId} → flow ${c.flowId} → ${c.pr ?? "PR ещё нет"}`);
+    lines.push("", "Card → flow → PR:");
+    for (const c of report.chains) lines.push(`  ${c.cardId} → flow ${c.flowId} → ${c.pr ?? "no PR yet"}`);
   }
   return `${lines.join("\n")}\n`;
 }

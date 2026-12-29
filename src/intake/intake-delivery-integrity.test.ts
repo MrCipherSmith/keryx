@@ -182,7 +182,7 @@ describe("the overflow card (L7)", () => {
     gh.set("issue", issues(1, 5));
     await runIntakePoll(env.root, deps);
     expect(sink.edits).toHaveLength(1);
-    expect(sink.edits[0]?.card).toMatchObject({ id: overflow!.id, title: "ещё 4 событий", messageId: expect.any(String) });
+    expect(sink.edits[0]?.card).toMatchObject({ id: overflow!.id, title: "4 more events", messageId: expect.any(String) });
     expect(sink.edits[0]?.card.collapsedIds).toHaveLength(4);
     expect(await overflowCards()).toHaveLength(1);
 
@@ -221,7 +221,7 @@ describe("the overflow card (L7)", () => {
     await seedCard(env.root, { createdAt: local(11, 50) });
     const fakes = makeFakes();
     const handler = createIntakePressHandler({ hub: new FakePressHub(), roots: () => [env.root], actionDeps: fakes.deps, now: () => local(12) });
-    expect((await handler(pressFor(adopted, "decline")))?.text).toBe("Отклонено");
+    expect((await handler(pressFor(adopted, "decline")))?.text).toBe("Declined");
     const sentLines = (await readIntakeLedger(env.root)).filter((r) => r.state === "sent");
     expect(sentLines.length).toBe(3);
 
@@ -248,7 +248,7 @@ describe("a decision from another surface reaches the Telegram card (L7)", () =>
     await flushIntakeCards(env.root, deps);
     expect(sink.edits).toHaveLength(1);
     expect(sink.edits[0]?.card.id).toBe(card.id);
-    expect(sink.edits[0]?.status).toContain("отклонено");
+    expect(sink.edits[0]?.status).toContain("declined");
     expect((await readIntakeState(env.root)).pendingEdits).toEqual({});
   });
 
@@ -309,10 +309,10 @@ describe("a decision from another surface reaches the Telegram card (L7)", () =>
   });
 
   test("queueing a new edit sheds the stale ones, so a project that never flushes does not collect them for ever", async () => {
-    await queueIntakeCardEdit(env.root, "cold", "отклонено", () => local(12));
-    await queueIntakeCardEdit(env.root, "recent", "отклонено", () => local(20, 0, 5));
+    await queueIntakeCardEdit(env.root, "cold", "declined", () => local(12));
+    await queueIntakeCardEdit(env.root, "recent", "declined", () => local(20, 0, 5));
     expect(Object.keys((await readIntakeState(env.root)).pendingEdits).sort()).toEqual(["cold", "recent"]);
-    await queueIntakeCardEdit(env.root, "fresh", "отклонено", () => local(12, 1, 6));
+    await queueIntakeCardEdit(env.root, "fresh", "declined", () => local(12, 1, 6));
     const state = await readIntakeState(env.root);
     expect(Object.keys(state.pendingEdits).sort()).toEqual(["fresh", "recent"]);
     expect(Object.keys(state.pendingEditTries).sort()).toEqual(["fresh", "recent"]);

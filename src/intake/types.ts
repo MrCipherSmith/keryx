@@ -14,7 +14,7 @@ import type { GhAccount } from "../scheduler/digest-gh";
 export const INTAKE_EVENT_KINDS = ["issue", "review", "ci", "comment", "board"] as const;
 export type IntakeEventKind = (typeof INTAKE_EVENT_KINDS)[number];
 
-/** `overflow` is the single "ещё N событий" card; it carries no buttons and no event of its own. */
+/** `overflow` is the single "N more events" card; it carries no buttons and no event of its own. */
 export type IntakeCardKind = IntakeEventKind | "overflow";
 
 /** Everything a button can ask for. The press carries one of these codes; the registry decides what it does. */
@@ -169,7 +169,7 @@ export interface IntakeConfig {
   readonly quietHours: IntakeQuietHours;
   readonly cardsPerHour: number;
   readonly buttonTtlHours: number;
-  /** «Позже» brings the card back once, after this many hours outside quiet hours. */
+  /** "Later" brings the card back once, after this many hours outside quiet hours. */
   readonly laterHours: number;
   /** Model spend per poll run, in USD. */
   readonly budgetUsd: number;
@@ -177,7 +177,7 @@ export interface IntakeConfig {
   readonly memoryLimitMb: number;
   /** Rows asked of each gh list call. */
   readonly rows: number;
-  /** Allow the «Взять в работу» button on a project under the work root. */
+  /** Allow the "Take" button on a project under the work root. */
   readonly allowTakeInWork: boolean;
 }
 
@@ -323,7 +323,7 @@ export interface IntakeStatus {
   readonly waiting: number;
   /** Cards made but not yet sent. */
   readonly queued: number;
-  /** Cards put off with «Позже». */
+  /** Cards put off with "Later". */
   readonly deferred: number;
   readonly decided: number;
   readonly lastPollAt: string | null;
@@ -332,7 +332,7 @@ export interface IntakeStatus {
   readonly quiet: boolean;
   readonly repos: readonly string[];
   readonly ghAccount: GhAccount;
-  /** `Intake: <N ждут> | следующий опрос <время> | пауза | выкл | не настроен`. */
+  /** `Intake: <N waiting> | next poll <time> | paused | off | not set up`. */
   readonly line: string;
   readonly tabs: {
     readonly waiting: readonly IntakeCardSummary[];

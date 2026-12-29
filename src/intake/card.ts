@@ -12,14 +12,14 @@ import type { InlineKeyboard } from "../remote/types";
 import { INTAKE_ACTIONS, type IntakeAction, type IntakeCardKind, type IntakeCardSink, type IntakeCardView, type IntakeSendResult } from "./types";
 
 export const INTAKE_ACTION_LABELS: Readonly<Record<IntakeAction, string>> = {
-  take: "Взять в работу",
-  decline: "Отклонить",
-  later: "Позже",
-  "review-flow": "Открыть ревью-flow",
-  skip: "Пропустить",
-  "ci-triage": "Разобрать",
-  ignore: "Игнорировать",
-  understood: "Понятно",
+  take: "Take",
+  decline: "Decline",
+  later: "Later",
+  "review-flow": "Open review flow",
+  skip: "Skip",
+  "ci-triage": "Triage",
+  ignore: "Ignore",
+  understood: "Understood",
 };
 
 const ACTION_CODES: Readonly<Record<IntakeAction, string>> = {
@@ -34,12 +34,12 @@ const ACTION_CODES: Readonly<Record<IntakeAction, string>> = {
 };
 
 const KIND_LABELS: Readonly<Record<IntakeCardKind, string>> = {
-  issue: "Новая задача",
-  review: "Просят ревью",
-  ci: "Упал CI",
-  comment: "Новый комментарий",
-  board: "Изменение на доске",
-  overflow: "Ещё события",
+  issue: "New task",
+  review: "Review requested",
+  ci: "CI failed",
+  comment: "New comment",
+  board: "Board change",
+  overflow: "More events",
 };
 
 const TITLE_MAX = 200;
@@ -84,14 +84,14 @@ export function renderIntakeCard(card: IntakeCardView, status?: string): string 
   const lines: string[] = [];
   if (card.kind === "overflow") {
     const n = card.collapsedIds?.length ?? 0;
-    lines.push(`**Ещё ${n} ${n === 1 ? "событие" : "событий"}**`);
-    lines.push("Подробности: `keryx intake status` или вкладка Intake в TUI.");
+    lines.push(`**${n} more ${n === 1 ? "event" : "events"}**`);
+    lines.push("Details: `keryx intake status`, or `/intake` in the TUI.");
   } else {
     lines.push(`**${KIND_LABELS[card.kind]}**${reference(card)}`);
-    lines.push(`Название: ${plainText(card.title, TITLE_MAX)}`);
-    if (card.url !== undefined && SAFE_URL.test(card.url)) lines.push(`Ссылка: [открыть](${card.url})`);
-    lines.push(card.assessment !== undefined && card.assessment.length > 0 ? `Оценка: ${plainText(card.assessment, ASSESSMENT_MAX)}` : "Оценка: недоступна");
-    if (card.suggestion !== undefined) lines.push(`Совет: ${INTAKE_ACTION_LABELS[card.suggestion]}`);
+    lines.push(`Title: ${plainText(card.title, TITLE_MAX)}`);
+    if (card.url !== undefined && SAFE_URL.test(card.url)) lines.push(`Link: [open](${card.url})`);
+    lines.push(card.assessment !== undefined && card.assessment.length > 0 ? `Assessment: ${plainText(card.assessment, ASSESSMENT_MAX)}` : "Assessment: unavailable");
+    if (card.suggestion !== undefined) lines.push(`Suggestion: ${INTAKE_ACTION_LABELS[card.suggestion]}`);
   }
   if (status !== undefined) lines.push("", plainText(status, 300));
   return lines.join("\n");

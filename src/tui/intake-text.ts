@@ -15,21 +15,21 @@ export const INTAKE_USAGE = `Usage: ${INTAKE_COMMAND} [status|list|pause|resume|
 export const INTAKE_POLL_MS = 5000;
 
 export const INTAKE_TABS = [
-  { id: "waiting", label: "Ждут" },
-  { id: "decided", label: "Решённые" },
-  { id: "deferred", label: "Отложенные" },
-  { id: "events", label: "События" },
+  { id: "waiting", label: "Waiting" },
+  { id: "decided", label: "Decided" },
+  { id: "deferred", label: "Deferred" },
+  { id: "events", label: "Events" },
 ] as const;
 export type IntakeTabId = (typeof INTAKE_TABS)[number]["id"];
 
 export const INTAKE_FOOTER = [
-  { key: "↑/↓", label: "выбор" },
-  { key: "←/→", label: "вкладки" },
-  { key: "t", label: "взять" },
-  { key: "d", label: "отклонить" },
-  { key: "l", label: "позже" },
-  { key: "p", label: "пауза/пуск" },
-  { key: "esc", label: "закрыть" },
+  { key: "↑/↓", label: "select" },
+  { key: "←/→", label: "tabs" },
+  { key: "t", label: "take" },
+  { key: "d", label: "decline" },
+  { key: "l", label: "later" },
+  { key: "p", label: "pause/resume" },
+  { key: "esc", label: "close" },
 ] as const;
 
 // ---- the command ----------------------------------------------------------------------------------
@@ -106,14 +106,14 @@ export function clean(text: string, max = 90): string {
 }
 
 export const ACTION_LABEL: Readonly<Record<IntakeAction, string>> = {
-  take: "взять",
-  decline: "отклонить",
-  later: "позже",
-  "review-flow": "ревью",
-  skip: "пропустить",
-  "ci-triage": "разобрать CI",
-  ignore: "игнорировать",
-  understood: "понятно",
+  take: "take",
+  decline: "decline",
+  later: "later",
+  "review-flow": "review",
+  skip: "skip",
+  "ci-triage": "triage CI",
+  ignore: "ignore",
+  understood: "understood",
 };
 
 const KEY_ACTIONS = {
@@ -140,10 +140,10 @@ export function cardHeadline(c: IntakeCardSummary): string {
 export function cardDetail(c: IntakeCardSummary, tab: IntakeTabId): string {
   if (tab === "waiting") {
     const keys = Object.entries(intakeActionsFor(c)).map(([key, action]) => `${key} ${ACTION_LABEL[action as IntakeAction]}`);
-    const hint = c.suggestion !== undefined ? `предложено: ${ACTION_LABEL[c.suggestion]}; ` : "";
-    return `${hint}${c.state === "failed" ? "прошлая попытка не удалась; " : ""}${keys.join(", ")}`;
+    const hint = c.suggestion !== undefined ? `suggested: ${ACTION_LABEL[c.suggestion]}; ` : "";
+    return `${hint}${c.state === "failed" ? "the last attempt failed; " : ""}${keys.join(", ")}`;
   }
-  if (tab === "deferred") return `напомнить: ${c.remindAt ?? "—"}`;
+  if (tab === "deferred") return `remind at: ${c.remindAt ?? "—"}`;
   const choice = c.choice !== undefined ? ACTION_LABEL[c.choice] : c.state;
   return `→ ${choice}${c.decidedBy !== undefined ? ` (${clean(c.decidedBy, 24)})` : ""}${c.decidedAt !== undefined ? ` ${c.decidedAt}` : ""}${c.flowId !== undefined ? `; flow ${clean(c.flowId, 24)}` : ""}`;
 }
@@ -156,21 +156,21 @@ export function intakeStatusText(status: IntakeStatus): string {
   const lines = [
     status.line,
     ...(status.disabledReason !== undefined && !status.configured ? [`  ${status.disabledReason}`] : []),
-    ...status.problems.map((p) => `  внимание: ${p}`),
-    `  включён: ${status.enabled ? "да" : "нет"}${status.paused ? " (пауза)" : ""}${status.quiet ? "; сейчас тихие часы" : ""}`,
-    `  ждут решения: ${status.waiting}; в очереди на отправку: ${status.queued}; отложено: ${status.deferred}; решено: ${status.decided}`,
-    `  репозитории: ${status.repos.join(", ") || "не заданы"}; аккаунт GitHub по пути проекта: ${status.ghAccount}`,
-    `  последний опрос: ${status.lastPollAt ?? "ещё не было"}`,
+    ...status.problems.map((p) => `  warning: ${p}`),
+    `  enabled: ${status.enabled ? "yes" : "no"}${status.paused ? " (paused)" : ""}${status.quiet ? "; quiet hours now" : ""}`,
+    `  waiting for a decision: ${status.waiting}; queued to send: ${status.queued}; deferred: ${status.deferred}; decided: ${status.decided}`,
+    `  repositories: ${status.repos.join(", ") || "none"}; GitHub account for the project path: ${status.ghAccount}`,
+    `  last poll: ${status.lastPollAt ?? "never"}`,
   ];
-  if (status.lastRun !== undefined) lines.push(`  итог последнего: ${status.lastRun.outcome} — ${status.lastRun.detail}`);
+  if (status.lastRun !== undefined) lines.push(`  last result: ${status.lastRun.outcome} — ${status.lastRun.detail}`);
   return `${lines.join("\n")}\n`;
 }
 
 export function intakeListText(status: IntakeStatus): string {
   const groups: Array<[string, readonly IntakeCardSummary[], IntakeTabId]> = [
-    ["Ждут", status.tabs.waiting, "waiting"],
-    ["Отложенные", status.tabs.deferred, "deferred"],
-    ["Решённые", status.tabs.decided, "decided"],
+    ["Waiting", status.tabs.waiting, "waiting"],
+    ["Deferred", status.tabs.deferred, "deferred"],
+    ["Decided", status.tabs.decided, "decided"],
   ];
   const lines: string[] = [];
   for (const [label, cards, tab] of groups) {
@@ -178,7 +178,7 @@ export function intakeListText(status: IntakeStatus): string {
     lines.push(`${label} (${cards.length}):`);
     for (const c of cards) lines.push(`  ${c.id}  ${cardHeadline(c)}`, `      ${cardDetail(c, tab)}`);
   }
-  return lines.length === 0 ? "Карточек пока нет.\n" : `${lines.join("\n")}\n`;
+  return lines.length === 0 ? "No cards yet.\n" : `${lines.join("\n")}\n`;
 }
 
 function pollText(result: IntakePollResult): string {
@@ -197,7 +197,7 @@ export async function runIntakeText(request: Exclude<IntakeRequest, { action: "o
     if (request.action === "pause" || request.action === "resume") {
       await deps.setPaused(request.action === "pause");
       const status = await deps.status();
-      return `${request.action === "pause" ? "Intake: автоматический опрос на паузе." : "Intake: опрос возобновлён."}\n${status.line}\n`;
+      return `${request.action === "pause" ? "Intake: the automatic poll is paused." : "Intake: polling resumed."}\n${status.line}\n`;
     }
     const text = pollText(await deps.poll());
     return `${text}${(await deps.status()).line}\n`;
@@ -212,7 +212,7 @@ export async function readlineIntakeText(line: string, input: IntakeSurfaceDeps)
   if (request.action !== "open") return runIntakeText(request, input);
   try {
     const status = await resolveDeps(input).status();
-    return `${intakeStatusText(status)}${intakeListText(status)}Решить карточку: кнопки в Telegram, либо /intake в полноэкранном шелле.\n`;
+    return `${intakeStatusText(status)}${intakeListText(status)}To decide a card, use its buttons in Telegram or /intake in the full-screen shell.\n`;
   } catch (cause) {
     return `/intake: ${cause instanceof Error ? cause.message : String(cause)}\n`;
   }

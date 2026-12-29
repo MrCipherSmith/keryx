@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Work intake speaks English everywhere: the `/intake` window, the sidebar line, `keryx intake`, and the cards, buttons and replies in Telegram. The last row of a question in the shell is now `Other answer…` (before: `Свой ответ…`), like the button in Telegram. Cards sent before the update keep their old text, and their buttons still work. `--json` output is the same, except for the human-readable texts inside it (`line`, `disabledReason`).
+
 ## [1.0.6] - 2026-12-29
 
 CLI 1.0.6 with Keryx Desktop 0.6.6. `keryx update` saves your edited rules and skills before it replaces them, `trust` mode asks before a command that cannot be taken back, and the Team Hub shows Markdown tables. The documentation is rewritten: https://mrciphersmith.github.io/keryx/

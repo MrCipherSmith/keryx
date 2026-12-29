@@ -38,7 +38,7 @@ function summary(c: IntakeCardView): IntakeCardSummary {
 }
 
 function clock(iso: string | null): string {
-  if (iso === null) return "ещё не опрашивался";
+  if (iso === null) return "not scheduled yet";
   const d = new Date(iso);
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
@@ -64,12 +64,12 @@ export async function buildIntakeStatus(root: string, deps: IntakeStatusDeps = {
 
   const disabledReason = intakeDisabledReason(file);
   const line = !file.present
-    ? "Intake: не настроен"
+    ? "Intake: not set up"
     : !config.enabled
-      ? "Intake: выкл"
+      ? "Intake: off"
       : state.paused
-        ? `Intake: ${waiting.length} ждут | пауза`
-        : `Intake: ${waiting.length} ждут | следующий опрос ${clock(nextPollAt)}`;
+        ? `Intake: ${waiting.length} waiting | paused`
+        : `Intake: ${waiting.length} waiting | next poll ${clock(nextPollAt)}`;
 
   return {
     configured: file.present,

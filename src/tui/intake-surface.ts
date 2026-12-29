@@ -40,7 +40,7 @@ export function projectIntakePanel(status: IntakeStatus | undefined, width: numb
   // A project with no intake config has nothing to show: no row at all, not a permanent "off".
   if (!status.configured) return { rows: [], role: "muted" };
   const parts = status.line.split(" | ");
-  // keep the row short enough for the sidebar: `Intake: N ждут` on the first row, the rest under it
+  // keep the row short enough for the sidebar: `Intake: N waiting` on the first row, the rest under it
   const rows = parts.length > 1 && status.line.length > width ? parts.map((part) => fit(part, width)) : [fit(status.line, width)];
   const role: TextRole = !status.enabled ? "muted" : status.waiting > 0 ? "attention" : "ok";
   return { rows, role };
@@ -57,10 +57,10 @@ export interface IntakeTabView {
 }
 
 const EMPTY: Record<IntakeTabId, string> = {
-  waiting: "Нет карточек, которые ждут решения.",
-  decided: "Решённых карточек пока нет.",
-  deferred: "Отложенных карточек нет.",
-  events: "Опрос ещё не находил событий.",
+  waiting: "No cards are waiting for a decision.",
+  decided: "No decided cards yet.",
+  deferred: "No deferred cards.",
+  events: "No poll has found an event yet.",
 };
 
 export function formatIntakeTab(status: IntakeStatus, tab: IntakeTabId, selected: number, notice?: string): IntakeTabView {
@@ -105,9 +105,9 @@ export interface IntakeModalHandle extends ModalHandle {
 
 function alreadyDecided(fresh: IntakeStatus, id: string): string {
   const hit = [...fresh.tabs.decided, ...fresh.tabs.deferred].find((c) => c.id === id);
-  if (hit === undefined) return "Карточки уже нет среди ожидающих: её решили в другом месте.";
+  if (hit === undefined) return "The card is no longer waiting: it was decided somewhere else.";
   const how = hit.choice !== undefined ? ACTION_LABEL[hit.choice] : hit.state;
-  return `Карточка уже решена: ${how}${hit.decidedBy !== undefined ? ` (${clean(hit.decidedBy, 24)})` : ""}. Повторно не действую.`;
+  return `The card is already decided: ${how}${hit.decidedBy !== undefined ? ` (${clean(hit.decidedBy, 24)})` : ""}. Nothing was done again.`;
 }
 
 export function openIntake(otui: unknown, chrome: unknown, options: IntakeModalOptions): IntakeModalHandle | undefined {
@@ -189,17 +189,17 @@ export function openIntake(otui: unknown, chrome: unknown, options: IntakeModalO
 
   const decide = async (key: IntakeKey): Promise<void> => {
     if (tab !== "waiting") {
-      notice = "Решать можно на вкладке «Ждут».";
+      notice = 'Cards are decided on the "Waiting" tab.';
       return;
     }
     const card = selectedCard();
     if (card === undefined) {
-      notice = "Нечего решать.";
+      notice = "There is nothing to decide.";
       return;
     }
     const action = intakeActionsFor(card)[key];
     if (action === undefined) {
-      notice = `Для этой карточки нет действия «${key}».`;
+      notice = `This card has no action for "${key}".`;
       return;
     }
     // what the card is NOW, not what the modal drew a moment ago
@@ -220,7 +220,7 @@ export function openIntake(otui: unknown, chrome: unknown, options: IntakeModalO
     try {
       await work();
     } catch (cause) {
-      notice = `Не вышло: ${cause instanceof Error ? cause.message : String(cause)}`;
+      notice = `Failed: ${cause instanceof Error ? cause.message : String(cause)}`;
     } finally {
       busy = false;
       paint();
@@ -244,7 +244,7 @@ export function openIntake(otui: unknown, chrome: unknown, options: IntakeModalO
       void run(async () => {
         const next = !status.paused;
         await deps.setPaused(next);
-        notice = next ? "Автоматический опрос на паузе." : "Опрос возобновлён.";
+        notice = next ? "The automatic poll is paused." : "Polling resumed.";
         adopt(await deps.status());
       });
     }

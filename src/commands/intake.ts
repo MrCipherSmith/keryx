@@ -23,18 +23,18 @@ function formatStatus(status: IntakeStatus): string {
   const lines = [
     status.line,
     ...(status.disabledReason !== undefined && !status.configured ? [`  ${status.disabledReason}`] : []),
-    ...status.problems.map((p) => `  внимание: ${p}`),
-    `  включён: ${status.enabled ? "да" : "нет"}${status.paused ? " (пауза)" : ""}${status.quiet ? "; сейчас тихие часы" : ""}`,
-    `  ждут решения: ${status.waiting}; в очереди на отправку: ${status.queued}; отложено: ${status.deferred}; решено: ${status.decided}`,
-    `  репозитории: ${status.repos.join(", ") || "не заданы"}; аккаунт GitHub по пути проекта: ${status.ghAccount}`,
-    `  последний опрос: ${status.lastPollAt ?? "ещё не было"}`,
+    ...status.problems.map((p) => `  warning: ${p}`),
+    `  enabled: ${status.enabled ? "yes" : "no"}${status.paused ? " (paused)" : ""}${status.quiet ? "; quiet hours now" : ""}`,
+    `  waiting for a decision: ${status.waiting}; queued to send: ${status.queued}; deferred: ${status.deferred}; decided: ${status.decided}`,
+    `  repositories: ${status.repos.join(", ") || "none"}; GitHub account for the project path: ${status.ghAccount}`,
+    `  last poll: ${status.lastPollAt ?? "never"}`,
   ];
-  if (status.lastRun !== undefined) lines.push(`  итог последнего: ${status.lastRun.outcome} — ${status.lastRun.detail}`);
+  if (status.lastRun !== undefined) lines.push(`  last result: ${status.lastRun.outcome} — ${status.lastRun.detail}`);
   return `${lines.join("\n")}\n`;
 }
 
 function formatCards(cards: readonly IntakeCardView[]): string {
-  if (cards.length === 0) return "Карточек пока нет.\n";
+  if (cards.length === 0) return "No cards yet.\n";
   const rows = cards.map((c) => `${c.id}  ${c.state.padEnd(11)} ${c.kind.padEnd(8)} ${c.repo ?? ""}${c.repo !== undefined ? " " : ""}${c.title}${c.choice !== undefined ? `  → ${c.choice}` : ""}`);
   return `${rows.join("\n")}\n`;
 }
@@ -88,7 +88,7 @@ export async function intakeCommand(args: string[] = []): Promise<void> {
   }
   if (sub === "pause" || sub === "resume") {
     await setIntakePaused(root, sub === "pause");
-    process.stdout.write(sub === "pause" ? "Intake: автоматический опрос на паузе.\n" : "Intake: опрос возобновлён.\n");
+    process.stdout.write(sub === "pause" ? "Intake: the automatic poll is paused.\n" : "Intake: polling resumed.\n");
     return;
   }
   if (sub === "poll") {
@@ -97,7 +97,7 @@ export async function intakeCommand(args: string[] = []): Promise<void> {
     else {
       process.stdout.write(`Intake: ${result.outcome} — ${result.detail}\n`);
       for (const f of result.failures) process.stdout.write(`  ${f.source}: ${f.detail}\n`);
-      if (result.reportPath !== undefined) process.stdout.write(`  отчёт: ${result.reportPath}\n`);
+      if (result.reportPath !== undefined) process.stdout.write(`  report: ${result.reportPath}\n`);
     }
     if (result.outcome === "failed") process.exitCode = 1;
     return;

@@ -43,7 +43,7 @@ describe("AC22: the guide", () => {
   test("it names every watched source and every button", async () => {
     const guide = await read(GUIDE);
     for (const word of ["Issue", "Review", "CI", "Comment", "Board"]) expect(guide).toContain(`| ${word} |`);
-    for (const label of ["Взять в работу", "Отклонить", "Позже", "Открыть ревью-flow", "Пропустить", "Разобрать", "Игнорировать", "Понятно"]) {
+    for (const label of ["Take", "Decline", "Later", "Open review flow", "Skip", "Triage", "Ignore", "Understood"]) {
       expect(guide).toContain(`**${label}**`);
     }
   });

@@ -1,4 +1,4 @@
-// AC8 (flow 403): decline, skip, ignore and understood record the decision and do nothing else; «Позже» records the
+// AC8 (flow 403): decline, skip, ignore and understood record the decision and do nothing else; "Later" records the
 // decision and a reminder time `laterHours` ahead that does not fall in quiet hours.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -47,12 +47,12 @@ describe("decisions without an action (AC8)", () => {
     const fakes = makeFakes();
     await decideIntakeCard(env.root, card.id, "decline", { decidedBy: "1", now: local(10, 42), deps: fakes.deps });
     const again = await decideIntakeCard(env.root, card.id, "take", { decidedBy: "1", now: local(10, 42), deps: fakes.deps });
-    expect(again).toEqual({ ok: false, message: "уже решено" });
+    expect(again).toEqual({ ok: false, message: "already decided" });
     expect(fakes.flows.initCalls).toEqual([]);
   });
 });
 
-describe("«Позже» (AC8)", () => {
+describe('"Later" (AC8)', () => {
   test("records the decision and a reminder laterHours ahead", async () => {
     const card = await seedCard(env.root);
     const fakes = makeFakes();

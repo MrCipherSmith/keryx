@@ -63,10 +63,10 @@ async function settledStatus(root: string, cardId: string): Promise<string | und
   const view = await readIntakeCardView(root, cardId);
   switch (view?.state) {
     case "expired":
-      return "⌛ кнопки истекли";
+      return "⌛ the buttons expired";
     case "decided":
     case "taken":
-      return view.flowId !== undefined ? `уже решено, flow ${view.flowId}` : "уже решено";
+      return view.flowId !== undefined ? `already decided, flow ${view.flowId}` : "already decided";
     default:
       return undefined;
   }
@@ -81,9 +81,9 @@ export function createIntakePressHandler(deps: IntakePressDeps): IntakeCallbackH
   return async (press) => {
     try {
       const parsed = parseIntakeCallbackData(press.data);
-      if (parsed === undefined) return { text: "Кнопка не распознана" };
+      if (parsed === undefined) return { text: "Unknown button" };
       const found = await findCard(deps.roots(), parsed.cardId);
-      if (found === undefined) return { text: "Карточка не найдена" };
+      if (found === undefined) return { text: "Card not found" };
       const { root, view } = found;
       if (view.messageId !== undefined && (view.messageId !== String(press.messageId) || (view.chatId !== undefined && view.chatId !== String(press.chatId)))) {
         await journalRejected(root, press, view.id, now());
@@ -107,11 +107,11 @@ export function createIntakePressHandler(deps: IntakePressDeps): IntakeCallbackH
         if (status !== undefined) edited = await deps.hub.editServiceMessage(press.chatId, press.messageId, renderIntakeCard(view, status));
       }
       if (result.detail !== undefined) {
-        await deps.hub.sendToServiceTopic(INTAKE_SERVICE_TOPIC, `Разбор CI ${plainText(view.repo ?? "", 80)} run ${plainText(view.ref, 40)}\n${fenced(result.detail)}`);
+        await deps.hub.sendToServiceTopic(INTAKE_SERVICE_TOPIC, `CI triage ${plainText(view.repo ?? "", 80)} run ${plainText(view.ref, 40)}\n${fenced(result.detail)}`);
       }
       return { text: result.message, edited };
     } catch {
-      return { text: "Не получилось обработать нажатие" };
+      return { text: "Could not handle the press" };
     }
   };
 }
