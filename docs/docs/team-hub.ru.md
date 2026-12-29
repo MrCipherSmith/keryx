@@ -1,6 +1,6 @@
 # Team Hub: как он устроен
 
-> English version: [Team Hub: how it works](team-hub.md). При расхождении
+> English version: [Team Hub](hub/index.md). При расхождении
 > верной считается английская версия и руководства, на которые она ссылается.
 
 Team Hub — общий сервер команды для Keryx. В нём хранятся проекты, документы, Flow,
@@ -13,9 +13,12 @@ Team Hub — общий сервер команды для Keryx. В нём хр
 
 | Нужно | Где читать |
 |---|---|
-| Установить, обновить, сделать резервную копию или откатить Hub | [Self-hosting the Team Hub](team-hub-deployment.md) |
-| Привязать машину и запускать на ней сессии из Hub | [Run Keryx sessions on your machines from Team Hub](guides/team-hub-remote-sessions.md) |
-| Хранить копии сессий в Hub и продолжать их на другой машине | [Session sync to the Team Hub](guides/team-hub-session-sync.md) |
+| Установить, обновить, сделать резервную копию или откатить Hub | [Install the Team Hub](hub/install.md), [Operate the Hub](hub/operations.md) |
+| Понять, где что в веб-приложении | [The web application](hub/web-app.md) |
+| Подключить проект и поделиться его документами | [Connect a project](hub/project-context.md) |
+| Опубликовать фолио | [Publish a folio](hub/folios.md) |
+| Привязать машину и запускать на ней сессии из Hub | [Connect a machine](hub/machines.md), [Remote sessions](hub/remote-sessions.md) |
+| Хранить копии сессий в Hub и продолжать их на другой машине | [Session sync](hub/session-sync.md) |
 | Отвечать на одобрения из бота или другого продукта | [Answer a remote approval](guides/answer-remote-approvals.md) |
 | Управлять `keryx serve` из бота или зеркалировать shell в Telegram | [Drive keryx from a bot](guides/drive-keryx-remotely.md) |
 | Поделиться сессией Desktop с Hub | [Keryx for macOS](desktop-app.md) |
@@ -109,7 +112,7 @@ flowchart LR
 
 В любом режиме Hub слушает и `127.0.0.1:<порт>` своего хоста. Это путь восстановления
 по SSH и путь для CLI на том же хосте. Подробности и безопасность каждого режима —
-в [Self-hosting the Team Hub](team-hub-deployment.md).
+в [Install the Team Hub](hub/install.md).
 
 ## Доступ: у каждого участника свой вид ключа
 
@@ -260,7 +263,7 @@ sequenceDiagram
 | Один ход в рабочем профиле | 30 минут, 64 вызова инструментов, 16 раундов модели |
 | Одновременных запусков на машине | `--max-runs 1` или `2` |
 
-Подробно: [Run Keryx sessions on your machines from Team Hub](guides/team-hub-remote-sessions.md).
+Подробно: [Remote sessions](hub/remote-sessions.md).
 
 ## Синхронизация сессий
 
@@ -306,7 +309,7 @@ Telegram и несохранённые изменения файлов. Сесс
     синхронизированную сессию, включая приватные. Редакция удаляет только те секреты,
     которые Keryx распознаёт.
 
-Подробно: [Session sync to the Team Hub](guides/team-hub-session-sync.md).
+Подробно: [Session sync](hub/session-sync.md).
 
 ## Фолио
 
@@ -322,7 +325,7 @@ Telegram и несохранённые изменения файлов. Сесс
 
 Hub показывает фолио изолированно: его скрипты не видят cookie, хранилище и API Hub, а сама страница ничего не загружает из сети. Тот, кто запускает Hub, может прочитать все фолио, в том числе приватные.
 
-Уровень `private` действительно личный только при персональном входе. Если у всех один общий токен, владельцем считается каждый, у кого он есть. В режиме `cloudflare` для уровня `link` нужна ещё одна настройка: [Folios open by link](team-hub-deployment.md#folios-open-by-link).
+Уровень `private` действительно личный только при персональном входе. Если у всех один общий токен, владельцем считается каждый, у кого он есть. В режиме `cloudflare` для уровня `link` нужна ещё одна настройка: [Links behind Cloudflare Access](hub/folios.md#links-behind-cloudflare-access).
 
 ## Общий контекст, MCP и Flow
 
@@ -458,7 +461,7 @@ keryx sessions pull <hub-session-id>
 2. Откройте сессию и нажмите **Claim control**.
 3. Напишите сообщение, выберите *Managed Flow* или *Ad-hoc* и поведение при
    занятости, отправьте.
-4. Следите в **Runs**. На карточке одобрения нажмите **Allow once** или **Deny** в
+4. Следите за ходом прямо в сессии. На карточке одобрения нажмите **Allow once** или **Deny** в
    течение 120 секунд.
 5. Проверьте ревизию кода и решите, принимать ли её.
 
@@ -485,5 +488,5 @@ cd ~/keryx-team-hub
 ./hubctl rollback   # только если что-то пошло не так
 ```
 
-Полный список команд и флагов — в [Team Hub: how it works](team-hub.md#command-map)
+Полный список команд и флагов — в [Team Hub](hub/index.md#command-map)
 и [CLI reference](cli-reference.md).

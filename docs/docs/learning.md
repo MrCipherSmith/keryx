@@ -93,7 +93,7 @@ applied directly by `keryx learn graduate apply`, writing
 `.metaproject/agents/<name>.md` with `origin.kind: "learned"` and
 `sourceRef` set to the source pattern's `id`. A proposal that resolves to a
 **skill** target is not applied by this command at all — it prints the
-equivalent invocation of the existing W1 scout/record path for a human to
+equivalent `keryx skills scout … --record` command for a human to
 run:
 
 ```
@@ -176,7 +176,7 @@ keryx integrations install --runtime claude --surface observe
 keryx integrations install --runtime claude --surface learning-observer
 ```
 
-It is opt-in by design (plan decision D5): installing the `claude` runtime
+It is opt-in by design: installing the `claude` runtime
 with no `--surface` never installs this observer, the same way the `agents`
 surface is opt-in — only naming its flag or id does. It shares the Claude
 settings file (`.claude/settings.local.json` by default, `.claude/settings.json`
@@ -387,7 +387,7 @@ disabled.
 | `~/.keryx/learning/decisions.jsonl` | user | User-scope decision log |
 | `~/.keryx/learning/learn.lock` | user | File lock for the user-scope writers above |
 
-See also: [W3 — Self-Learning Loop](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/keryx-agent-platform-expansion/workstreams/W3-self-learning.md)
-(the design spec this page tracks) and
+See also: [the design spec of the self-learning loop](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/keryx-agent-platform-expansion/workstreams/W3-self-learning.md)
+and
 [`learned-pattern.schema.json`](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/keryx-agent-platform-expansion/schemas/learned-pattern.schema.json)
 (the record schema).

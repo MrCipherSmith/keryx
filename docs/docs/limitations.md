@@ -1,8 +1,7 @@
 # Limitations
 
-keryx is pre-1.0. The deterministic core — graph, wiki, memory, testing, health,
-review, tasks and security — runs offline with no model provider, and that is the
-part the product is built around. This page lists what is *not* there yet, what
+The deterministic core — graph, wiki, memory, testing, health,
+review, tasks and security — runs offline with no model provider. This page lists what is *not* there yet, what
 each gap actually costs you, and what to use instead.
 
 ## Summary
@@ -10,8 +9,8 @@ each gap actually costs you, and what to use instead.
 | Limitation | Impact | Alternative |
 |------------|--------|-------------|
 | Remote approvals need a tool registry | The stock `keryx serve` registers no tools, so it raises no approvals; with a registry an `ask` becomes a pending approval answered over `/v1/approvals` or `keryx approvals` | Run tool-using turns locally |
-| Team Hub remote sessions are a beta | Live multi-machine, public Cloudflare Access and real-provider checks are pending owner verification; macOS and Linux, the native Keryx agent only, review-only results | Run the session locally with `keryx shell`; see [the limitations list](guides/team-hub-remote-sessions.md#known-limitations) |
-| `harness exec --allowed-domains` is macOS-only | The interactive/general sandbox's domain-level egress policy, credential masking and TLS termination refuse to run on Linux | Filesystem containment and network on/off work on both; a *scheduled agent-task*'s own `network: "allowlist"` (flow 301) is a separate mechanism, Linux-only |
+| Team Hub remote sessions are a beta | Live multi-machine, public Cloudflare Access and real-provider checks are pending owner verification; macOS and Linux, the native Keryx agent only, review-only results | Run the session locally with `keryx shell`; see [the limitations list](hub/remote-sessions.md#known-limitations) |
+| `harness exec --allowed-domains` is macOS-only | The interactive/general sandbox's domain-level egress policy, credential masking and TLS termination refuse to run on Linux | Filesystem containment and network on/off work on both; a *scheduled agent-task*'s own `network: "allowlist"` is a separate mechanism, Linux-only |
 | No bundled embedding runtime | No semantic ranking in memory search | Lexical memory search remains fully available |
 | No bundled ML security classifiers | Detection is rules plus entropy, not a model | Deterministic detectors run on the full corpus and are evaluated in CI |
 | ripgrep is external | `keryx ctx rg` exits non-zero without `rg` on `PATH` | Install ripgrep, or let the agent read files directly |
@@ -120,7 +119,7 @@ for what has been verified on a real host.
 - **Logged out:** without linger, a systemd `--user` timer does not run while you are
   logged out. keryx shows the linger state on the confirmation card and never
   enables it.
-- **Network:** `off`, `full`, or `allowlist` (flow 301, Linux only — a macOS or
+- **Network:** `off`, `full`, or `allowlist` (Linux only — a macOS or
   non-Linux schedule refuses `allowlist` with the reason, never silently falling
   back to `off` or `full`). `allowlist` reaches only the domains you name, through a
   loopback proxy keryx runs outside the sandbox, and governs ONLY the agent's own
@@ -226,7 +225,7 @@ Boundaries that hold:
 ## Team Hub remote sessions are a beta
 
 A Team Hub can start a headless Keryx session on a machine you enrolled (see
-[Run Keryx sessions on your machines from Team Hub](guides/team-hub-remote-sessions.md)).
+[Run Keryx sessions on your machines from Team Hub](hub/remote-sessions.md)).
 Tools run in those sessions, and their approvals are answered in the Hub web UI.
 That is a different path from the `keryx serve` HTTP routes described above, which
 still register no tools.
@@ -281,7 +280,7 @@ Three of them, each stated in full on [the harness page](./harness.md#what-the-h
 
 ## Format stability
 
-The `.metaproject/` layout, artifact formats and CLI surface are still moving
-before 1.0. `keryx update` refreshes managed service files without touching data
+The `.metaproject/` layout, artifact formats and CLI surface can still change
+between releases. `keryx update` refreshes managed service files without touching data
 artifacts, and the [changelog](https://github.com/MrCipherSmith/keryx/blob/main/CHANGELOG.md)
 records what changed in each release, including a standing known-gaps list.

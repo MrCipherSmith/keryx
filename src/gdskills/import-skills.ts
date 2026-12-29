@@ -19,7 +19,8 @@ import {
   resolveRuleReference,
   ruleReferences,
 } from "./rule-references";
-import { loadOverlayRecord } from "./copy-state";
+import { loadOverlayRecord, projectSkillCopyState } from "./copy-state";
+import { preserveBeforeReplace } from "./install-backups";
 import { frontmatterList, frontmatterScalar, metadataList, parseSkillFrontmatter } from "./skill-frontmatter";
 import {
   assertProjectWritesContained,
@@ -32,7 +33,10 @@ import {
   readProjectSkillRegistry,
   stampImportHeader,
   withInstalledHash,
+  hashInstalledText,
   hashOriginContent,
+  stripImportHeader,
+  PROJECT_SKILLS_DIR,
   projectSkillSlug,
   projectSkillWritePaths,
   resolveOriginPath,
@@ -473,7 +477,13 @@ export async function updateProjectSkills(options: UpdateProjectSkillsOptions): 
     plans.map((plan) => ("content" in plan ? plan : undefined)),
     existingFlags,
   );
-  const templates = await writeTemplates(options, templatePlans);
+  // A package left as it is keeps its templates too.
+  const leftAlone = new Set(imported.filter((row) => row.status === "skipped").map((row) => `${projectSkillSlug(row.module)}/${projectSkillSlug(row.name)}`));
+  const templates = await writeTemplates(
+    options,
+    templatePlans.filter((plan) => "row" in plan || !leftAlone.has(plan.write.row.package)),
+    saveProjectSkillFile,
+  );
   return {
     from: options.from ?? "(each skill Origin)",
     only: [],
@@ -1492,7 +1502,33 @@ function overlayOwnedRow(entry: RegistryEntry): { row: ImportedProjectSkill } {
 /** What an update does with one registry entry: a final row, or new content to write over it. */
 type UpdatePlan =
   | { row: ImportedProjectSkill }
-  | { entry: RegistryEntry; origin: string; content: string; gate: WriteGate; sourcePath?: string };
+  | { entry: RegistryEntry; origin: string; content: string; gate: WriteGate; sourcePath?: string; edited: boolean };
+
+/** Where `keryx skills update` saves an edited project skill file before replacing it, at `<module>/<name>/<file>`. */
+const PROJECT_SKILL_BACKUPS = ".metaproject/data/gdskills/project-skill-backups";
+
+type SavedCopy = { ok: true; backup?: string } | { ok: false; reason: string };
+
+/** Save the project's `rel` (inside `project-skills/`) before `incoming` replaces it. Not saved: it must not be replaced. */
+async function saveProjectSkillFile(projectRoot: string, rel: string, incoming: string): Promise<SavedCopy> {
+  const inside = path.posix.relative(PROJECT_SKILLS_DIR, rel);
+  const outcome = await preserveBeforeReplace(projectRoot, {
+    rel,
+    backup: `${PROJECT_SKILL_BACKUPS}/${inside}`,
+    incoming: Buffer.from(incoming),
+    known: undefined,
+  });
+  if (outcome.status === "unchanged") return { ok: true };
+  if (outcome.status === "saved") {
+    // The copies are not for git, also in a project without keryx's ignore rules.
+    await writeContained(projectRoot, `${PROJECT_SKILL_BACKUPS}/.gitignore`, "*\n").catch(() => undefined);
+    return { ok: true, backup: outcome.backup };
+  }
+  const why = outcome.status === "unreadable"
+    ? `it could not be read to be saved (${outcome.code})`
+    : `saving it to ${outcome.backup} failed (${outcome.code})`;
+  return { ok: false, reason: `left as it is: ${why}` };
+}
 
 async function planUpdate(options: UpdateProjectSkillsOptions, entry: RegistryEntry): Promise<UpdatePlan> {
   const skillMd = path.join(options.projectRoot, entry.path, "SKILL.md");
@@ -1534,15 +1570,26 @@ async function planUpdate(options: UpdateProjectSkillsOptions, entry: RegistryEn
       row: refusedSkillRow({ name: entry.name, module: entry.module, path: entry.path, origin }, verdict, options.dryRun === true),
     };
   }
-  return { entry, origin, content, gate: verdict, ...(sourcePath !== undefined ? { sourcePath } : {}) };
+  const { state } = await projectSkillCopyState(options.projectRoot, {
+    module: entry.module,
+    name: entry.name,
+    content: current,
+    origin: importHeaderValue(current, "Origin"),
+    originHash: importHeaderValue(current, "Origin Hash"),
+  });
+  // `local` is a skill with no recorded origin, updated with --from: all of it is the project's own text.
+  const edited = state !== "unmodified" && hashInstalledText(stripImportHeader(current)) !== hashInstalledText(stripImportHeader(verdict.content));
+  return { entry, origin, content, gate: verdict, edited, ...(sourcePath !== undefined ? { sourcePath } : {}) };
 }
 
 /** Write one planned update — or, on a dry run, say it would be written. */
 async function writeUpdate(
   options: UpdateProjectSkillsOptions,
-  { entry, origin, content, gate }: { entry: RegistryEntry; origin: string; content: string; gate: WriteGate },
+  { entry, origin, content, gate, edited }: Extract<UpdatePlan, { entry: RegistryEntry }>,
 ): Promise<ImportedProjectSkill> {
   const notes = reviewNotes(content, entry.module);
+  const editedNote = (text: string): Pick<ImportedProjectSkill, "pathsSource" | "warnings"> =>
+    ({ ...notes, warnings: [`SKILL.md was edited in this project; ${text}`, ...(notes.warnings ?? [])] });
   if (options.dryRun) {
     return {
       name: entry.name,
@@ -1551,8 +1598,17 @@ async function writeUpdate(
       path: entry.path,
       origin,
       wired: wiringNote(entry.module),
-      ...mergeNotes(notes, gateRowParts(gate, true)),
+      ...mergeNotes(edited ? editedNote(`your version would be saved under ${PROJECT_SKILL_BACKUPS}/ and replaced`) : notes, gateRowParts(gate, true)),
     };
+  }
+
+  let backup: string | undefined;
+  if (edited) {
+    const copy = await saveProjectSkillFile(options.projectRoot, toPosix(path.join(entry.path, "SKILL.md")), gate.content);
+    if (!copy.ok) {
+      return { name: entry.name, module: entry.module, status: "skipped", path: entry.path, origin, reason: `SKILL.md was edited in this project and was ${copy.reason}` };
+    }
+    backup = copy.backup;
   }
 
   const created = await createProjectSkill(options.projectRoot, {
@@ -1574,7 +1630,7 @@ async function writeUpdate(
     path: created.skillPath,
     origin,
     wired: wiringNote(entry.module),
-    ...mergeNotes(notes, gateRowParts(gate, false)),
+    ...mergeNotes(backup === undefined ? notes : editedNote(`your version is saved at ${backup}`), gateRowParts(gate, false)),
   };
 }
 
@@ -2065,8 +2121,16 @@ async function planTemplates(
   return plans;
 }
 
-/** Write the planned templates — or, on a dry run, say they would be written — and return every row. */
-async function writeTemplates(options: TemplateOptions, plans: readonly TemplatePlan[]): Promise<ImportedTemplate[]> {
+/**
+ * Write the planned templates — or, on a dry run, say they would be written —
+ * and return every row. An update passes `save`: nothing records which version
+ * of a template was installed, so every copy it replaces is saved.
+ */
+async function writeTemplates(
+  options: TemplateOptions,
+  plans: readonly TemplatePlan[],
+  save?: typeof saveProjectSkillFile,
+): Promise<ImportedTemplate[]> {
   const rows: ImportedTemplate[] = [];
   for (const plan of plans) {
     if ("row" in plan) {
@@ -2075,11 +2139,21 @@ async function writeTemplates(options: TemplateOptions, plans: readonly Template
     }
     const { row, target, exists, gate } = plan.write;
     const parts = gateRowParts(gate, options.dryRun === true);
-    if (options.dryRun !== true) await writeContained(options.projectRoot, target, gate.content);
+    let savedNote: string | undefined;
+    if (options.dryRun !== true) {
+      const copy: SavedCopy = exists && save !== undefined ? await save(options.projectRoot, target, gate.content) : { ok: true };
+      if (!copy.ok) {
+        rows.push({ ...row, status: "skipped", reason: `differs from the source's and was ${copy.reason}` });
+        continue;
+      }
+      if (copy.backup !== undefined) savedNote = `the previous version is saved at ${copy.backup}`;
+      await writeContained(options.projectRoot, target, gate.content);
+    }
+    const reason = [savedNote, parts.reason].filter(isString).join(" — ");
     rows.push({
       ...row,
       status: options.dryRun === true ? (exists ? "would-overwrite" : "would-import") : exists ? "overwritten" : "imported",
-      ...(parts.reason !== undefined ? { reason: parts.reason } : {}),
+      ...(reason !== "" ? { reason } : {}),
       ...(parts.security !== undefined ? { security: parts.security } : {}),
     });
   }
@@ -2348,6 +2422,9 @@ export function printSkillsUpdateHelp(): void {
 Re-read a project-skill's Origin and overwrite SKILL.md when the source moved on.
 The templates/ directory beside a local Origin is re-read with it, and each
 file in it replaces the project's copy.
+A SKILL.md you edited, and a template that differs, is saved under
+.metaproject/data/gdskills/project-skill-backups/<module>/<name>/ first, and the
+output says where. One that cannot be saved is left as it is.
 Skills and rules installed by \`keryx skills overlay\` are skipped here; use
 \`keryx skills overlay update\`.
 

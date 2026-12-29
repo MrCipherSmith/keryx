@@ -16,16 +16,16 @@ The text is kept once in Keryx and copied into every path that gives an agent it
 
 | Agent | Gets the rules from |
 |---|---|
-| Your top-level agent (Claude Code, Codex, and others) | `.metaproject/index.md` and the managed block in `CLAUDE.md` / `AGENTS.md` |
+| Your top-level agent (Claude Code, Codex, and others) | `.metaproject/index.md` and the managed block in `CLAUDE.local.md` / `AGENTS.override.md` (or `CLAUDE.md` / `AGENTS.md` under [shared scope](../workspace-and-lifecycle.md#where-the-block-goes-local-and-shared-scope)) |
 | `keryx shell`, `keryx trigger`, `keryx schedule`, ACP sessions | the system instruction |
 | Shell subagents (`spawn_subagent`) | the subagent's system instruction |
 | External agents (`keryx agents external run`) | the runtime directive, read-only and write runs alike |
 | Review agents, the review bot, Herdr children | their prompts |
 | Workers and reviewers an orchestrator dispatches | a required entry in the dispatch: a `constraints` item in `subagent-dispatch`, the `conduct` field in a reviewer input |
 
-Run `keryx update` after upgrading to regenerate `index.md`, the `CLAUDE.md` / `AGENTS.md` block and the installed rule.
+Run `keryx update` after upgrading to regenerate `index.md`, the managed block and the installed rule.
 
-A reviewer payload without the `conduct` field, or a worker dispatch whose `constraints` lack the entry, now fails `keryx review dispatch-check` and `keryx skills contracts validate`. The entry must carry all five numbered constraints, so an unfilled template placeholder fails too. Copy the line from the rule's "Dispatch form" section.
+A reviewer payload without the `conduct` field, or a worker dispatch whose `constraints` lack the entry, fails `keryx review dispatch-check` and `keryx skills contracts validate`. The entry must carry all five numbered constraints, so an unfilled template placeholder fails too. Copy the line from the rule's "Dispatch form" section.
 
 ## Merging a flow's pull request
 

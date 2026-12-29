@@ -49,6 +49,7 @@ export function containFromMetaprojectPath(filePath: string): { root: string; re
   return { root, rel };
 }
 import { installGdskills } from "../gdskills/install";
+import { openServiceBackups, type ServiceBackupSession } from "../gdskills/service-backups";
 import { moduleCommands } from "./module-commands";
 import {
   normalizeGdskillsProfile,
@@ -308,8 +309,11 @@ export async function updateCommand(args: string[] = []): Promise<void> {
       note(notice);
     }
   }
-  if (summary.gdskillsWarnings.length > 0 || summary.hookWarnings.length > 0) {
+  if (summary.serviceFileWarnings.length > 0 || summary.gdskillsWarnings.length > 0 || summary.hookWarnings.length > 0) {
     heading("Warnings");
+    for (const warning of summary.serviceFileWarnings) {
+      note(warning);
+    }
     for (const warning of summary.gdskillsWarnings) {
       note(warning);
     }
@@ -432,6 +436,8 @@ type RefreshSummary = {
    * `keryx update`, and none of it is a warning.
    */
   gdskillsNotices: string[];
+  /** Edited service files that were saved and replaced, or left alone because they could not be saved. */
+  serviceFileWarnings: string[];
   /**
    * R2-F2: "skipped this hook, here's why" messages from the git-hook
    * installers below (a symlinked hook that escapes both the git common dir
@@ -519,6 +525,8 @@ async function refreshServiceFiles(projectRoot: string, options: UpdateOptions):
   const enableMcp = moduleEnabled(manifest, "mcp");
   const enableSac = moduleEnabled(manifest, "sac");
   const hookWarnings: string[] = [];
+  // Saves an edited service file before anything below replaces it.
+  const serviceBackups = await openServiceBackups(projectRoot);
 
   // Task Manager backfill: projects initialized before the tasks module have a
   // bare `tasks: { enabled: false }` stub. `update` enables and scaffolds it
@@ -572,6 +580,7 @@ async function refreshServiceFiles(projectRoot: string, options: UpdateOptions):
     targets: entrypoints.targets,
     manifestSources: entrypoints.importSources,
     createDefault: true,
+    backups: serviceBackups,
     onNotice: (line) => {
       entrypointNotices.push(line);
     },
@@ -592,9 +601,9 @@ async function refreshServiceFiles(projectRoot: string, options: UpdateOptions):
     enableSac,
   });
 
-  await writeTextIfChanged(path.join(metaprojectRoot, "core", "README.md"), renderMetaprojectCoreReadme());
-  await writeTextIfChanged(path.join(metaprojectRoot, "hooks", "README.md"), renderHooksReadme());
-  await writeTextIfChanged(
+  await serviceBackups.write(path.join(metaprojectRoot, "core", "README.md"), renderMetaprojectCoreReadme());
+  await serviceBackups.write(path.join(metaprojectRoot, "hooks", "README.md"), renderHooksReadme());
+  await serviceBackups.write(
     path.join(metaprojectRoot, "skills", "project-rules", "README.md"),
     renderProjectRulesSkillReadme({ sources: ruleSources }),
   );
@@ -628,6 +637,7 @@ async function refreshServiceFiles(projectRoot: string, options: UpdateOptions):
       },
       {
         intent: "update",
+        backups: serviceBackups,
         steps: [rulesReadmeStep(metaprojectRoot, "managed")],
         ...(options.resolution === undefined ? {} : { resolution: options.resolution }),
         onNotice: (line) => {
@@ -673,10 +683,10 @@ async function refreshServiceFiles(projectRoot: string, options: UpdateOptions):
   );
 
   if (enableGdgraph) {
-    await installGdgraphCoreScripts(metaprojectRoot);
-    await writeTextIfChanged(path.join(metaprojectRoot, "modules", "gdgraph.md"), renderGdgraphManifest());
-    await writeTextIfChanged(path.join(metaprojectRoot, "core", "gdgraph", "README.md"), renderGdgraphCoreReadme());
-    await writeTextIfChanged(path.join(metaprojectRoot, "skills", "gdgraph", "SKILL.md"), renderGdgraphSkillReadme());
+    await installGdgraphCoreScripts(metaprojectRoot, serviceBackups);
+    await serviceBackups.write(path.join(metaprojectRoot, "modules", "gdgraph.md"), renderGdgraphManifest());
+    await serviceBackups.write(path.join(metaprojectRoot, "core", "gdgraph", "README.md"), renderGdgraphCoreReadme());
+    await serviceBackups.write(path.join(metaprojectRoot, "skills", "gdgraph", "SKILL.md"), renderGdgraphSkillReadme());
     await seedAssetsLock(metaprojectRoot);
     if (manifest.modules?.gdgraph?.hooks?.gitPostCommit) {
       const warning = await installManagedHookOrWarn(projectRoot, "post-commit", "gdgraph-post-commit", renderGdgraphPostCommitHook());
@@ -686,15 +696,15 @@ async function refreshServiceFiles(projectRoot: string, options: UpdateOptions):
 
   if (enableGdctx) {
     await writeTextIfMissing(path.join(metaprojectRoot, "gdctx.config.json"), renderGdctxConfig());
-    await writeTextIfChanged(path.join(metaprojectRoot, "modules", "gdctx.md"), renderGdctxManifest());
-    await writeTextIfChanged(path.join(metaprojectRoot, "core", "gdctx", "README.md"), renderGdctxCoreReadme());
-    await writeTextIfChanged(path.join(metaprojectRoot, "skills", "gdctx", "SKILL.md"), renderGdctxSkillReadme());
+    await serviceBackups.write(path.join(metaprojectRoot, "modules", "gdctx.md"), renderGdctxManifest());
+    await serviceBackups.write(path.join(metaprojectRoot, "core", "gdctx", "README.md"), renderGdctxCoreReadme());
+    await serviceBackups.write(path.join(metaprojectRoot, "skills", "gdctx", "SKILL.md"), renderGdctxSkillReadme());
   }
 
   if (enableGdwiki) {
     await writeTextIfMissing(path.join(metaprojectRoot, "wiki", "templates", "page.md"), renderWikiPageTemplate());
-    await writeTextIfChanged(path.join(metaprojectRoot, "modules", "gdwiki.md"), renderGdwikiManifest());
-    await writeTextIfChanged(path.join(metaprojectRoot, "skills", "gdwiki", "SKILL.md"), renderGdwikiSkillReadme());
+    await serviceBackups.write(path.join(metaprojectRoot, "modules", "gdwiki.md"), renderGdwikiManifest());
+    await serviceBackups.write(path.join(metaprojectRoot, "skills", "gdwiki", "SKILL.md"), renderGdwikiSkillReadme());
     if (manifest.modules?.gdgraph?.hooks?.gitPostCommit) {
       const warning = await installManagedHookOrWarn(projectRoot, "post-commit", "gdwiki-post-commit", renderGdwikiPostCommitHook());
       if (warning) hookWarnings.push(warning);
@@ -704,13 +714,13 @@ async function refreshServiceFiles(projectRoot: string, options: UpdateOptions):
   if (enableSac) {
     await writeTextIfMissing(path.join(metaprojectRoot, "modules", "sac.md"), renderSacManifest());
     await writeTextIfMissing(path.join(metaprojectRoot, "core", "sac", "README.md"), renderSacCoreReadme());
-    await writeTextIfChanged(path.join(metaprojectRoot, "skills", "sac", "SKILL.md"), renderSacSkillReadme());
+    await serviceBackups.write(path.join(metaprojectRoot, "skills", "sac", "SKILL.md"), renderSacSkillReadme());
   }
 
   let gdskillsWarnings: string[] = [];
   let gdskillsNotices: string[] = [];
   if (enableGdskills) {
-    const gdskillsInstallResult = await installGdskills(metaprojectRoot, gdskillsProfile, { createDataDirs: false });
+    const gdskillsInstallResult = await installGdskills(metaprojectRoot, gdskillsProfile, { createDataDirs: false, serviceBackups });
     gdskillsWarnings = gdskillsInstallResult.warnings;
     gdskillsNotices = gdskillsInstallResult.notices;
     if (manifest.modules?.gdskills?.hooks?.gitPostCommit) {
@@ -721,9 +731,9 @@ async function refreshServiceFiles(projectRoot: string, options: UpdateOptions):
 
   if (enableHealth) {
     await writeTextIfMissing(path.join(metaprojectRoot, "health.config.json"), renderHealthConfig(path.dirname(metaprojectRoot)));
-    await writeTextIfChanged(path.join(metaprojectRoot, "modules", "health.md"), renderHealthManifest());
-    await writeTextIfChanged(path.join(metaprojectRoot, "core", "health", "README.md"), renderHealthCoreReadme());
-    await writeTextIfChanged(path.join(metaprojectRoot, "skills", "health", "SKILL.md"), renderHealthSkillReadme());
+    await serviceBackups.write(path.join(metaprojectRoot, "modules", "health.md"), renderHealthManifest());
+    await serviceBackups.write(path.join(metaprojectRoot, "core", "health", "README.md"), renderHealthCoreReadme());
+    await serviceBackups.write(path.join(metaprojectRoot, "skills", "health", "SKILL.md"), renderHealthSkillReadme());
     if (manifest.modules?.health?.hooks?.gitPostCommit) {
       const warning = await installManagedHookOrWarn(projectRoot, "post-commit", "health-post-commit", renderHealthPostCommitHook());
       if (warning) hookWarnings.push(warning);
@@ -738,9 +748,9 @@ async function refreshServiceFiles(projectRoot: string, options: UpdateOptions):
         prePushGate: Boolean(manifest.modules?.testing?.hooks?.prePush),
       }),
     );
-    await writeTextIfChanged(path.join(metaprojectRoot, "modules", "testing.md"), renderTestingManifest());
-    await writeTextIfChanged(path.join(metaprojectRoot, "core", "testing", "README.md"), renderTestingCoreReadme());
-    await writeTextIfChanged(path.join(metaprojectRoot, "skills", "testing", "SKILL.md"), renderTestingSkillReadme());
+    await serviceBackups.write(path.join(metaprojectRoot, "modules", "testing.md"), renderTestingManifest());
+    await serviceBackups.write(path.join(metaprojectRoot, "core", "testing", "README.md"), renderTestingCoreReadme());
+    await serviceBackups.write(path.join(metaprojectRoot, "skills", "testing", "SKILL.md"), renderTestingSkillReadme());
     if (enableGdwiki) {
       await writeTextIfMissing(path.join(metaprojectRoot, "wiki", "testing", "README.md"), renderTestingWikiReadme());
       await writeTextIfMissing(path.join(metaprojectRoot, "wiki", "testing", "conventions.md"), renderTestingWikiConventions());
@@ -768,25 +778,25 @@ async function refreshServiceFiles(projectRoot: string, options: UpdateOptions):
   if (enableMemory) {
     await writeTextIfMissing(path.join(metaprojectRoot, "memory.config.json"), renderMemoryConfig());
     await writeTextIfMissing(path.join(metaprojectRoot, "memory", "templates", "entry.md"), renderMemoryEntryTemplate());
-    await writeTextIfChanged(path.join(metaprojectRoot, "modules", "memory.md"), renderMemoryManifest());
-    await writeTextIfChanged(path.join(metaprojectRoot, "core", "memory", "README.md"), renderMemoryCoreReadme());
-    await writeTextIfChanged(path.join(metaprojectRoot, "skills", "memory", "SKILL.md"), renderMemorySkillReadme());
+    await serviceBackups.write(path.join(metaprojectRoot, "modules", "memory.md"), renderMemoryManifest());
+    await serviceBackups.write(path.join(metaprojectRoot, "core", "memory", "README.md"), renderMemoryCoreReadme());
+    await serviceBackups.write(path.join(metaprojectRoot, "skills", "memory", "SKILL.md"), renderMemorySkillReadme());
   }
 
   if (enableTasks) {
-    await writeTextIfChanged(path.join(metaprojectRoot, "flows", "README.md"), renderFlowsReadme());
-    await writeTextIfChanged(path.join(metaprojectRoot, "modules", "tasks.md"), renderTasksManifest());
-    await writeTextIfChanged(path.join(metaprojectRoot, "skills", "flow", "SKILL.md"), renderFlowSkillRouter());
-    await writeTextIfChanged(path.join(metaprojectRoot, "skills", "flow", "init.md"), renderFlowInitSkill());
-    await writeTextIfChanged(path.join(metaprojectRoot, "skills", "flow", "manage.md"), renderFlowManageSkill());
-    await writeTextIfChanged(path.join(metaprojectRoot, "skills", "flow", "complete.md"), renderFlowCompleteSkill());
+    await serviceBackups.write(path.join(metaprojectRoot, "flows", "README.md"), renderFlowsReadme());
+    await serviceBackups.write(path.join(metaprojectRoot, "modules", "tasks.md"), renderTasksManifest());
+    await serviceBackups.write(path.join(metaprojectRoot, "skills", "flow", "SKILL.md"), renderFlowSkillRouter());
+    await serviceBackups.write(path.join(metaprojectRoot, "skills", "flow", "init.md"), renderFlowInitSkill());
+    await serviceBackups.write(path.join(metaprojectRoot, "skills", "flow", "manage.md"), renderFlowManageSkill());
+    await serviceBackups.write(path.join(metaprojectRoot, "skills", "flow", "complete.md"), renderFlowCompleteSkill());
   }
 
   if (enableSecurity) {
     // Refresh service files only; never touch generated data under data/security.
     await writeTextIfMissing(path.join(metaprojectRoot, "security.config.json"), renderSecurityConfig());
-    await writeTextIfChanged(path.join(metaprojectRoot, "modules", "security.md"), renderSecurityManifest());
-    await writeTextIfChanged(path.join(metaprojectRoot, "core", "security", "README.md"), renderSecurityCoreReadme());
+    await serviceBackups.write(path.join(metaprojectRoot, "modules", "security.md"), renderSecurityManifest());
+    await serviceBackups.write(path.join(metaprojectRoot, "core", "security", "README.md"), renderSecurityCoreReadme());
     // Refresh the security hooks only when the manifest already records them;
     // both installers are merge-safe and never touch data/security or user content.
     if (manifest.modules?.security?.hooks?.prePush) {
@@ -853,6 +863,7 @@ async function refreshServiceFiles(projectRoot: string, options: UpdateOptions):
   // their enabled state or disabling any module. No-op with the empty Block 0
   // registry (golden rule, AC0-12).
   await reconcileCapabilitiesOnUpdate(projectRoot);
+  const serviceFileWarnings = await serviceBackups.finish();
 
   return {
     modules: {
@@ -870,6 +881,7 @@ async function refreshServiceFiles(projectRoot: string, options: UpdateOptions):
     gdskillsProfile,
     gdskillsWarnings,
     gdskillsNotices,
+    serviceFileWarnings,
     hookWarnings,
     entrypointNotices,
     backfilledTasks: backfillTasks,
@@ -1749,7 +1761,7 @@ async function createServiceDirs(
   );
 }
 
-async function installGdgraphCoreScripts(metaprojectRoot: string): Promise<void> {
+async function installGdgraphCoreScripts(metaprojectRoot: string, backups: ServiceBackupSession): Promise<void> {
   const gdgraphCoreRoot = path.join(metaprojectRoot, "core", "gdgraph");
   {
     const { root, rel } = containFromMetaprojectPath(gdgraphCoreRoot);
@@ -1758,9 +1770,9 @@ async function installGdgraphCoreScripts(metaprojectRoot: string): Promise<void>
   // Shared with `init` — see the note there. Two hand-maintained copies of this
   // list is how the copied core silently stopped being import-closed.
   for (const file of GDGRAPH_CORE_SOURCES) {
-    await copyFileIfChanged(path.join(packageAssetRoot(), "src/gdgraph", file), path.join(gdgraphCoreRoot, file));
+    await backups.write(path.join(gdgraphCoreRoot, file), await readFile(path.join(packageAssetRoot(), "src/gdgraph", file), "utf8"));
   }
-  await writeTextIfChanged(path.join(gdgraphCoreRoot, "cli.ts"), renderGdgraphCoreCli());
+  await backups.write(path.join(gdgraphCoreRoot, "cli.ts"), renderGdgraphCoreCli());
 }
 
 // R1-F3/R1-F6: `installManagedHook`/`removeManagedHook` used to be a local,
@@ -1979,15 +1991,6 @@ async function writeTextIfMissing(filePath: string, content: string): Promise<vo
   await writeContained(root, rel, content);
 }
 
-async function copyFileIfChanged(from: string, to: string): Promise<void> {
-  const next = await readFile(from, "utf8");
-  if ((await pathExists(to)) && (await readFile(to, "utf8")) === next) {
-    return;
-  }
-  const { root, rel } = containFromMetaprojectPath(to);
-  await writeContained(root, rel, next);
-}
-
 function printHelp(): void {
   helpTitle("keryx update", "refresh .metaproject service files (data left untouched)");
   helpUsage(["keryx update [--skip-runtime] [--hooks] [--no-tasks] [--preview|--dry-run] [--accept-version|--keep-existing] [--yes]"]);
@@ -1997,8 +2000,8 @@ function printHelp(): void {
     "refreshes service files, core scripts, managed skills, manifests, dashboard, hooks;",
     "backfills the Task Manager (tasks) module for projects initialized before it existed;",
     "writes the managed index block to CLAUDE.local.md / AGENTS.override.md, Claude hooks to .claude/settings.local.json and ignore rules to .git/info/exclude (scope local, the default), and moves uncommitted keryx edits out of the tracked AGENTS.md, CLAUDE.md, .claude/settings.json and .gitignore;",
-    "leaves the data your modules collected under .metaproject/data alone, and keeps its own records and backups there, for example in .metaproject/data/gdskills/: stack-rules-installed.json (what it wrote under rules/stacks/), stack-rule-backups/ (a hand-edited stack rule it replaced) and skill-backups/ (a changed skill file it replaced); and .metaproject/data/integrations/install-state/<runtime>.json (the hooks it installed).",
-    "replaces an edited bundled skill file or stack rule only after saving your copy there, and leaves it as it is when it cannot be saved; keep project additions in .metaproject/project-skills/<module>/<name>/.",
+    "leaves the data your modules collected under .metaproject/data alone, and keeps its own records and backups there, for example in .metaproject/data/gdskills/: stack-rules-installed.json (what it wrote under rules/stacks/), stack-rule-backups/ (a hand-edited stack rule it replaced) and skill-backups/ (a changed skill file it replaced); service-backups/ (any other changed service file it replaced, at its path under .metaproject); and .metaproject/data/integrations/install-state/<runtime>.json (the hooks it installed).",
+    "replaces an edited service file, rule or bundled skill file only after saving your copy there, and leaves it as it is when it cannot be saved; keep project additions in .metaproject/project-skills/<module>/<name>/ and project rules in .metaproject/rules/project/.",
   ]) {
     console.log(`  ${style.dim(symbols.bullet)} ${style.dim(line)}`);
   }

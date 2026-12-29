@@ -7,12 +7,12 @@ protects users of the tool; this document covers how to report a vulnerability
 
 ## Supported Versions
 
-| Version           | Supported          |
-| ------------------ | ------------------ |
-| latest `0.2.x`      | :white_check_mark: |
+| Version             | Supported          |
+| ------------------- | ------------------ |
+| latest release      | :white_check_mark: |
 | any earlier release | :x:                |
 
-The project is pre-1.0 and releases frequently (`0.2.157` as of this writing);
+The project releases frequently;
 there is no long-term-support branch. Security fixes land on the latest
 release. Please upgrade to the latest version before reporting.
 

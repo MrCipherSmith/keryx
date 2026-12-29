@@ -5,6 +5,7 @@
 // collision), because only the import computed them.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -169,6 +170,63 @@ describe("skills update warnings match the import's", () => {
 
 // Flow 461 AC8: `skills update --rules` re-reads each imported rule from its
 // recorded origin and reports drift by sha256.
+describe("skills update keeps a copy of what was edited", () => {
+  const BACKUPS = ".metaproject/data/gdskills/project-skill-backups/review/review-house";
+  const installed = (file: string): string => path.join(cwd, ".metaproject/project-skills/review/review-house", file);
+  const update = (dryRun = false) => updateProjectSkills({ projectRoot: cwd, skill: "review/review-house", dryRun });
+
+  test("an edited SKILL.md is saved and replaced; an unedited one that is only older is not saved", async () => {
+    await importProjectSkills({ projectRoot: cwd, from: await writePackage("review-house") });
+    await writePackage("review-house", "", "Use when reviewing newer house conventions.");
+    const plain = await update();
+    expect(plain.imported[0]?.warnings ?? []).toEqual([PATHS_NONE_WARNING]);
+    expect(existsSync(path.join(cwd, BACKUPS))).toBe(false);
+
+    const edited = `${await readFile(installed("SKILL.md"), "utf8")}\nMy own rule.\n`;
+    await writeFile(installed("SKILL.md"), edited, "utf8");
+    const dry = await update(true);
+    expect(dry.imported[0]?.warnings?.[0]).toBe(
+      "SKILL.md was edited in this project; your version would be saved under .metaproject/data/gdskills/project-skill-backups/ and replaced",
+    );
+    expect(await readFile(installed("SKILL.md"), "utf8")).toBe(edited);
+
+    const real = await update();
+    expect(real.imported[0]?.status).toBe("updated");
+    expect(renderUpdateProjectSkillsMarkdown(real)).toContain(`  - warning: SKILL.md was edited in this project; your version is saved at ${BACKUPS}/SKILL.md\n`);
+    expect(await readFile(path.join(cwd, BACKUPS, "SKILL.md"), "utf8")).toBe(edited);
+    expect(await readFile(installed("SKILL.md"), "utf8")).not.toContain("My own rule.");
+  });
+
+  test("a template that differs is saved before it is replaced", async () => {
+    const dir = await writePackage("review-house");
+    await mkdir(path.join(dir, "templates"));
+    await writeFile(path.join(dir, "templates", "report.md"), "source\n", "utf8");
+    await importProjectSkills({ projectRoot: cwd, from: dir });
+    await writeFile(installed("templates/report.md"), "mine\n", "utf8");
+    const result = await update();
+    expect(result.templates[0]).toMatchObject({ status: "overwritten", reason: `the previous version is saved at ${BACKUPS}/templates/report.md` });
+    expect(await readFile(path.join(cwd, BACKUPS, "templates/report.md"), "utf8")).toBe("mine\n");
+    expect(await readFile(installed("templates/report.md"), "utf8")).toBe("source\n");
+  });
+
+  test("an edited skill that cannot be saved is skipped with its templates", async () => {
+    const dir = await writePackage("review-house");
+    await mkdir(path.join(dir, "templates"));
+    await writeFile(path.join(dir, "templates", "report.md"), "v1\n", "utf8");
+    await importProjectSkills({ projectRoot: cwd, from: dir });
+    await writeFile(path.join(dir, "templates", "report.md"), "v2\n", "utf8");
+    const edited = `${await readFile(installed("SKILL.md"), "utf8")}\nMy own rule.\n`;
+    await writeFile(installed("SKILL.md"), edited, "utf8");
+    await writeFile(path.join(cwd, ".metaproject/data/gdskills/project-skill-backups"), "in the way\n", "utf8");
+    const result = await update();
+    expect(result.imported[0]?.status).toBe("skipped");
+    expect(result.imported[0]?.reason).toContain("SKILL.md was edited in this project and was left as it is: saving it to");
+    expect(result.templates).toEqual([]);
+    expect(await readFile(installed("SKILL.md"), "utf8")).toBe(edited);
+    expect(await readFile(installed("templates/report.md"), "utf8")).toBe("v1\n");
+  });
+});
+
 describe("skills update --rules", () => {
   async function writeRule(name: string, body: string): Promise<string> {
     const dir = path.join(source, "rules");

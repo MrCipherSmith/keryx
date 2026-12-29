@@ -18,14 +18,13 @@ keryx <command> [args] [flags]
 | `--version` | `-v` | Print the installed version and exit. |
 
 Running `keryx` with no command, or with `--help`/`-h`, prints the usage
-block. An unknown top-level command (flow 353, AC3) prints exactly one line
+block. An unknown top-level command prints exactly one line
 to stderr — `Unknown command: <x>. Did you mean: <up to 3 close matches>?
 Run \`keryx --help\` for the list.`, the "Did you mean" clause omitted when
-nothing is within edit distance 2 — and exits with code `1`. It never prints
-the full usage block; that used to go to **stdout** on this same error path.
+nothing is within edit distance 2 — and exits with code `1`.
 
 An unknown SUBCOMMAND of a group with a verified subcommand vocabulary
-(flow 353 review round 1) gets the identical one-line treatment, but naming
+gets the identical one-line treatment, but naming
 that group's own help — `keryx health rn` → `Unknown command: rn. Did you
 mean: run? Run \`keryx health --help\` for the list.` Covers roughly forty
 groups (`modules`, `providers`, `wiki`, `health`, `memory`, `flow`, `mcp`,
@@ -120,7 +119,7 @@ message when the optional MCP SDK is not installed.
 
 ## help
 
-Grouped command help by task, added by flow 303. Separate from `--help`/`-h`
+Grouped command help by task. Separate from `--help`/`-h`
 and a bare `keryx`, which keep printing the flat usage block above unchanged.
 
 ```
@@ -155,7 +154,7 @@ already on the "Connect a model provider" tab.
 
 ## doctor
 
-One page: is this environment set up correctly. Added by flow 353 (P0 W5).
+One page: is this environment set up correctly.
 
 ```
 keryx doctor [--json]
@@ -274,8 +273,9 @@ applies. `keryx setup` and the readline form never run anything.
 
 ## shell
 
-Start the interactive agent shell. This is the TUI agent harness; bare `keryx`
-prints CLI usage and does **not** start it. Sessions are per-project.
+Start the interactive agent shell. Bare `keryx` prints CLI usage and does **not**
+start it. Sessions are per-project. This section lists the options; the guide to
+working in the shell starts at [The keryx shell](shell/index.md).
 
 Set `KERYX_SHELL_STARTUP_TRACE` to a JSONL destination for opt-in startup timings.
 See [Diagnose shell startup](guides/shell-startup.md) for fields and limitations.
@@ -289,7 +289,12 @@ failures do not qualify; non-interactive behavior is unchanged.
 ```
 keryx shell [-c|--continue] [-r|--resume [id]] [--fork|--take-over]
             [--provider <p>] [--model <m>] [--base-url <url>] [--agent|--chat]
-            [--tui|--no-tui] [--debug] [--name <name>] [--guard] [--] ["<prompt>"]
+            [--tui|--no-tui] [--name <name>] [--guard] [--debug]
+            [--permission-mode ask|trust|auto | --ask | --trust | --auto]
+            [--review-system inherit|review-auto]
+            [--deny-tools <a,b>] [--allow-tools <a,b>]
+            [--events-file <path>] [--events-max-field <n>] [--] ["<prompt>"]
+keryx shell --print "<prompt>" [--retry-limit <seconds>] [the options above]
 ```
 
 | Flag | Description |
@@ -304,6 +309,13 @@ keryx shell [-c|--continue] [-r|--resume [id]] [--fork|--take-over]
 | `--base-url <url>` | Point the provider at a custom endpoint, given without the `/v1` path. `openai`, `anthropic` and `gemini` send their requests there but refuse a private or loopback host (for a server on this machine use `ollama` or an OpenAI-compatible provider); `openai-codex` refuses another endpoint. Without `--provider`, `keryx shell` uses only a model server answering at the address (or a saved selection that already is at it); otherwise it stops and sends nothing, so no provider key goes to an address you did not name a provider for. |
 | `--agent` / `--chat` | Agent mode with tools, or chat without them. |
 | `--tui` / `--no-tui` | Force the full-screen renderer, or fall back to the line-based readline shell. |
+| `--permission-mode <mode>`, `--ask`, `--trust`, `--auto` | The [permission mode](guides/permission-modes.md) of this session. The last of these flags wins. Without one: the project's saved default, else `ask`. Ignored with `--chat`. |
+| `--deny-tools <a,b>` | Withhold these tools from the session: the model does not see them. Comma-separated, repeatable. An unknown name is refused, and the message lists the valid ones. |
+| `--allow-tools <a,b>` | Give the session these tools only; every other one is withheld, tools of connected MCP servers included. `--deny-tools` still removes from what is left. |
+| `-p`, `--print "<prompt>"` | Run one agent turn on this prompt in line mode and exit. Nobody can answer an approval, so a call that would ask is denied. The exit code is `0` even when the model call failed; read `turn_end.errorMessage` in the events file. See [One-shot runs](shell/automation.md). |
+| `--retry-limit <seconds>` | In line mode (`--no-tui`, `--print`): the longest one model request may wait for retries before the turn ends with its error. Default: it retries until you cancel. |
+| `--events-file <path>` | Append a transcript, one JSON object per line: `turn_start`, `assistant`, `tool_call`, `tool_result`, `usage`, `recovering`, `turn_end`. |
+| `--events-max-field <n>` | Cut each field of that transcript at `n` characters. Default `4000`. |
 | `--debug` | Record the session to `~/.local/share/keryx/debug/<run>/` (`shell.ndjson`: terminal-input state, stdin calls with stacks, key names but never typed text, dialogs, tools, agent state) and start a watcher process (`watcher.ndjson`) that re-arms terminal input if the shell stops reading it. The newest run is named in `debug/latest.txt`. |
 | `--name <name>` | Set this shell's bus name. Names follow D-06: lowercase letters, digits and `-`, up to 32 characters. `all`, `cli` and `system` are reserved. If a live shell already holds the name, the new shell gets `<name>-2`. |
 | `--guard` | Turn on the turn guard for this session only (TUI, agent mode; off by default). `/guard on` turns it on for every future session too. |
@@ -349,36 +361,21 @@ written/edited, commands run and their exit status, tests run and their
 pass/fail counts) are sent — redacted through the same security service every
 other Jev-backed review command uses — to Jev on OpenRouter.
 
-**Routing classifier** (opt-in, off by default). Before a turn starts,
-`keryx shell` can sort the request into a category (`review`, `subagents`,
-`quick`, `coding`, `planning`, `docs`, `unattended` — the routing table's
-catalogue, `keryx routing list`) and dispatch it to that category's
-configured model instead of the session's own. A slash command always
-bypasses classification; a short chit-chat message resolves `quick` and a
-message naming a review resolves `review` without any model call. Otherwise
-Jev (when a credential resolves) is tried first, then the session's own
-model with a strict one-token label prompt, each stage bounded by a 3s
-timeout — a timeout, error, or low-confidence answer falls back to the next
-stage, and with nothing left, the turn simply runs on the session's own
-model, exactly as before this feature existed. A classifier's pick is trusted
-only at or above the routing configuration's `classifier.minConfidence`
-(default 0.7).
+**Turn routing** (opt-in, off by default). With `/route on`, each message runs on the
+model of the routing table's `default` category instead of the session's own model.
+When that category is `auto`, the classifier chain of the routing settings first sorts
+the message into a category and a model class; the entry of that category then decides,
+or the class when the category has none. Without a chain, or when it fails, times out
+(`classifier.timeoutMs`, 3 seconds by default) or stays below `classifier.minConfidence`
+(0.7 by default), `classifier.onFailure` applies: the session's model unless you
+changed it. With nothing configured, `/route on` changes nothing. A slash command is
+never classified.
 
-The category is resolved through the same project → user → derived → default
-precedence `keryx routing list`/`/routing` use (`keryx routing` above). An
-operator who has configured nothing still gets routed by the **derived**
-layer: `planning`/`review` go to the strongest model available at or above
-the session's own, `subagents`/`docs`/`unattended` go one size step down, and
-`quick` goes to the smallest available model — so `/route on` changes
-something even before any `keryx routing set`. An explicit `/model` switch
-during the session always wins over classification for the rest of that
-session. When a turn is routed, a small tag (e.g. `[quick -> anthropic/
-claude-haiku-4-5]`, naming the category, the resolved model, and which stage
-decided it) prints under that turn, and the sidebar's `Route` row shows
-whether routing is on and how many turns it has routed this session. Turn on
-with `/route on` (`/route off` turns it back off; bare `/route` prints the
-current state); the setting lives in
-`ShellConfig.routingClassifier.enabled` (`~/.local/share/keryx/auth.json`).
+A routed turn prints a tag with the category and the model, and the sidebar shows
+whether routing is on. When the table names a model that cannot be used, the turn does
+not start and the shell prints `[route blocked: …]` with the reason. `/route off` turns
+it off, bare `/route` prints the state; the setting is `routingClassifier.enabled` in
+`auth.json`. See [Models and routing](shell/models-and-routing.md#route-your-turns).
 
 ---
 
@@ -2085,7 +2082,7 @@ registry plus the operator-defined entries in `llm-providers.json` — plus, sin
 flow 304, `test` and `remove`: the CLI form of the `/connect` row buttons
 ("Test connection" and "Disconnect"). `list` and `cross-family` stay read-only
 and network-free, exactly as before; `test` makes ONE network call (the live
-`/models` probe), `status` (flow 309) reads or refreshes the live model
+`/models` probe), `status` reads or refreshes the live model
 catalog, and `remove` writes to disk only after confirmation.
 
 ```
@@ -2099,13 +2096,13 @@ keryx providers rename <id> <name>
 ```
 
 Bare `keryx providers` (no subcommand) prints the same output as
-`keryx providers status` (flow 353, AC7) — the summary an operator typing
+`keryx providers status` — the summary an operator typing
 the bare noun actually wants. `keryx providers --help` still prints usage.
 
 | Subcommand | Flags | Description |
 |---|---|---|
 | `list` | `--json` | Providers this operator has actually **configured** — a custom entry in `llm-providers.json`, or a built-in with a resolvable credential — and the model family of each. Read-only, network-free. |
-| `status` | `--json`, `--refresh` | The **live provider catalog** (flow 309): per connected provider, its status (`ok` / `auth-failed` / `unreachable` / `timeout` / `not-supported`), its live model count (or the curated offline count, clearly marked, when the live fetch failed), its balance when the provider exposes one (OpenRouter, DeepSeek — never a guessed number), and how old that reading is. An unconnected provider is never probed and never listed. A fresh cache (already refreshed by `keryx shell` starting up, `/connect`, or `providers test`) answers immediately; `--refresh` forces a fresh probe of every connected provider now. |
+| `status` | `--json`, `--refresh` | The **live provider catalog**: per connected provider, its status (`ok` / `auth-failed` / `unreachable` / `timeout` / `not-supported`), its live model count (or the curated offline count, clearly marked, when the live fetch failed), its balance when the provider exposes one (OpenRouter, DeepSeek — never a guessed number), and how old that reading is. An unconnected provider is never probed and never listed. A fresh cache (already refreshed by `keryx shell` starting up, `/connect`, or `providers test`) answers immediately; `--refresh` forces a fresh probe of every connected provider now. |
 | `cross-family` | `--opt-in`, `--session-provider <id>`, `--session-model <id>`, `--from-shell-config`, `--json` | Decide whether review may run on a different model family than authored the change, and print the record the round should carry. The authoring session comes from the flags, else `KERYX_SESSION_PROVIDER`/`KERYX_SESSION_MODEL`; the selection `keryx shell` persisted only with `--from-shell-config`. |
 | `test` | `<name>`, `--json` | Run that provider's live model-list probe (the same one `/connect` uses to decide what's "connected") and report `ok` with the model count, or the humanized failure reason. Exits non-zero on a failed probe. Also updates that provider's entry in the `status` catalog. |
 | `remove` | `<name>`, `--yes` | **Disconnect** that provider: remove its saved API key, its OAuth grant, or its `llm-providers.json` entry (together with any saved base-URL/model-param override) — whichever one it actually has. Asks for confirmation on a terminal; refuses without one unless `--yes`. A provider whose only credential is an environment variable you exported yourself is refused outright — the command names the exact variable to `unset`. Disconnecting removes only keryx's LOCAL copy of the credential: an OAuth grant is deleted from `auth.json` with no vendor revoke call, and a removed API key simply stops being read (the key itself stays valid at the vendor until you revoke it there yourself). For an account id (`deepseek-2`) it deletes that account's key, login, endpoint and record only — never the first account's credentials or a sibling's. |
@@ -2191,51 +2188,42 @@ recorded as cross-family when both sides in fact ran the same vendor.
 
 ## routing
 
-The **routing table** — flow 305 — maps a task category to a model, so
-different kinds of work land on different providers/models without running
-`/model` before every turn. Two config layers, same precedence pattern as
-`security.config.json`, plus flow 327's automatically-built **derived**
-layer: **explicit per-call override > per-project `routing.config.json` >
-per-user entry (shell config) > derived (flow 327, below) > session
-default**.
+The **routing table** maps a task category to a model, so different kinds of work run
+on different models. The guide is [Models and routing](shell/models-and-routing.md);
+this section is the reference.
 
-Categories (PRD `docs/requirements/keryx-jev-router/PRD.md` §4): `default`,
-`review`, `subagents`, `quick`, `coding`, `planning`, `docs`, `unattended`.
-Only `review` (`keryx review tier`) and `subagents` (`spawn_subagent`) are
-**wired** in this release — resolved automatically at their call site; the
-rest are catalogue entries the table/CLI/`/routing` already support, ready for
-a later flow to wire up without a second migration.
+Categories: `default` (shell turns with `/route on`), `review` (reviewers of
+`keryx review`), `subagents` (`spawn_subagent`), `unattended` (triggers and schedules),
+and `quick`, `coding`, `planning`, `docs`, which the turn classifier assigns.
 
-**Not connected falls through.** An assignment naming a provider the operator
-has not connected — or a model that provider does not list — is treated as
-unresolved at its layer and falls through to the next one (project -> user ->
-session default), at every call site (`review tier`, `spawn_subagent`,
-`keryx routing list`, `/routing`). "Connected" is the same notion `/connect`
-uses (configured/detected providers and their reported models) — never an
-extra live network probe on every resolution. `keryx routing list` and
-`/routing` show the rejected entry:
+An assignment is one of:
 
-```
-<provider>/<model> - not connected, falling back to <resolved>
-```
+| Value | Meaning |
+|---|---|
+| `<provider>/<model>` | This model. |
+| `light`, `standard`, `expert`, `frontier` | The best usable candidate of that class pool. |
+| `baseline` | The session's own model. |
+| `auto` | Let the classifier choose a class. |
 
-**A project `routing.config.json` requires approval.** Because it is a
-COMMITTED file, a repository could otherwise silently steer which model
-reviews its own diff. A project entry takes effect only after the operator
-has approved its CURRENT content once — a content fingerprint recorded per
-user, keyed by project root (the same "approve the exact thing that will run"
-shape `.keryx/mcp-servers.json` project-scope trust already uses). Until then,
-and whenever the file changes afterward (a pure reformat does not count — the
-fingerprint is over the validated category table, not the raw bytes), its
-entries are ignored, with a visible notice in `keryx routing list`, `/routing`
-and `keryx review tier`'s output. `keryx routing trust` shows the file's
-entries and then approves it; a routed review model is printed with
-`routed: true`, never folded into `tier_resolution: "discovered"` (which
-means the TIER, not routing, picked the model).
+For each category the first of these applies: an explicit choice for the one run, the
+project's `routing.config.json`, your own table, the built-in `baseline`.
+
+**A model that cannot be used is an error.** When the assigned model is not connected,
+is blocked by policy, has no known context window or too small a one, or when a class has
+no enabled candidate, routing refuses with a reason (`model-unavailable`, `policy-denied`,
+`context-unknown`, `empty-class`, …) instead of taking another model. A pin can name a
+`fallbackClass` in the settings to allow one. `keryx routing list` shows the reason in
+place of the model.
+
+**A project `routing.config.json` requires approval.** It is a committed file, so a
+repository could otherwise choose which model reviews its own diff. It applies only
+after `keryx routing trust` approved its current content; a change to the table needs a
+new approval, a pure reformat does not. Until then its entries are ignored, with a
+notice in `keryx routing list`, `/routing` and `keryx review tier`.
 
 ```
 keryx routing list [--json]
-keryx routing set <category> <provider>/<model> [--user|--project]
+keryx routing set <category> <provider>/<model>|<class>|baseline|auto [--user|--project]
 keryx routing set <category> <provider> [--user|--project]
 keryx routing unset <category> [--user|--project]
 keryx routing trust
@@ -2247,35 +2235,26 @@ keryx routing stats [--json]
 
 | Subcommand | Flags | Description |
 |---|---|---|
-| `list` | `--json` | Every category, its resolved assignment (`session default`, `<provider>/<model>`, `<provider> (provider default)`, or `auto (derived from <provider>'s models) -> …`), which layer answered (`project`, `user`, `derived`, or `default`), and — when applicable — the not-connected or unavailable entry it fell back from. |
-| `set` | `<category> <provider>/<model>`, `--user`\|`--project` | Pin an exact model for a category. Default layer: `--user`. A `--project` write is not auto-approved — run `keryx routing trust` afterward. |
+| `list` | `--json` | Every category with the model it resolves to, or the reason it resolves to none, and the layer that assigned it: `[project]`, `[user]` or `[builtin]`. |
+| `set` | `<category> <provider>/<model>\|<class>\|baseline\|auto`, `--user`\|`--project` | Assign a category. Default layer: `--user`. A `--project` write is not auto-approved — run `keryx routing trust` afterward. |
 | `set` | `<category> <provider>`, `--user`\|`--project` | Pin a provider's own default model for a category (no `/model` — the "provider default" form). |
-| `unset` | `<category>`, `--user`\|`--project` | Clear a category back to `session default`. Default layer: `--user`. |
+| `unset` | `<category>`, `--user`\|`--project` | Clear a category; the next layer applies, then the session's model. Default layer: `--user`. |
 | `trust` | — | Print `routing.config.json`'s entries and approve its current content, so the project layer starts applying. |
 | `profile list` | `--json` | Every stored model profile: strength tier, input/output price per million tokens, context length, priority, each field's source, and availability. |
 | `profile set` | `<provider>/<model>`, `--tier`\|`--price-in`\|`--price-out`\|`--context`\|`--priority <value>` | An operator correction to one profile field — stored with `source: "operator"`, never overwritten by a later refresh. |
 | `profile set` | `<provider>/<model>`, `--api`, `--max-output`, `--compact-at`, `--effort-default`, `--effort-levels`, `--cache-mode`, `--cache-read-ratio`, `--cache-write-ratio`, `--quirk <name>=<value>`, `--capability <path>=<json>` | Capability profile fields (ADR-0001 model profiles). Several flags in one call; every value is checked against the profile schema first, and nothing is written if one is refused. Stored with `source: "operator"`, which outranks a measured, reported or curated value. See [`model`](#model). |
-| `stats` | `--json` | Real measured task cost per `(provider, model, category)`: sample count, median tokens/task, median cost/task (or `unknown`), success rate. See "Real task cost" below. |
+| `stats` | `--json` | Real measured task cost per `(provider, model, category)`: sample count, median tokens/task, median cost/task (or `unknown`), success rate. See [Real task cost](#real-task-cost). |
 
-In the TUI, `/routing` opens a list+detail modal: the list side shows every
-category's current resolution (with a not-connected/unavailable fallback
-notice inline, an `auto (derived from …)` marker for a category nobody
-configured, and an unapproved-project notice when relevant); selecting one
-opens a **flat** searchable model picker — one list spanning every connected
-provider's models (built on the same type-to-filter machinery `/model` uses),
-never a "pick a provider first" step — with a "provider default" row per
-connected provider and a "session default" row. Each model row also shows its
-profile (tier, price, context, priority, each field's source), and an
-`available: false` model is marked `UNAVAILABLE` (still selectable). A
-confirmed pick writes immediately to the per-user layer. `t` on the list side
-shows the project file's entries and arms an approval; `y` confirms, any
-other key cancels.
+In the TUI, `/routing` lists the categories. `Enter` opens one searchable list of the
+models of every connected provider, with a "provider default" row per provider and a
+"session default" row; each model shows its tier, price, context, priority and their
+sources. A pick is written to your own table at once. `t` shows the project file's
+entries and asks for approval; `y` confirms, any other key cancels.
 
 ### Routing settings and class pools
 
-Routing is the default implementation; no activation flag is required. Class
-pools can contain models from multiple providers. The canonical settings key is
-`modelRouting` in the user `auth.json` and the project's `routing.config.json`.
+Class pools can contain models from multiple providers. The settings are the key
+`modelRouting` in the user `auth.json` and in the project's `routing.config.json`.
 Project settings require approval of their current content. Use the revision
 returned by the settings read when writing a layer or class pool; an intervening
 edit invalidates that revision and requires a fresh read.
@@ -2289,9 +2268,13 @@ keryx routing explain --request <file.json> --json
 keryx routing pilot <observations.json|journal.jsonl>
 ```
 
-`routing migrate --dry-run` previews conversion of older settings; migration
-does not enable an alternative engine. Older persisted keys are supported for
-compatibility and migration, not as names for the current Routing API.
+`routing migrate` writes settings of earlier releases under the current key;
+`--dry-run` only shows the result.
+
+With `"tierRouting": true` in a layer, categories you did not assign use a class pool
+instead of the session's model: `light` for `quick`, `standard` for `subagents`, `coding`,
+`docs` and `unattended`, `expert` for `planning`. `review` and `default` keep the session's
+model, and so does a category whose pool is empty.
 
 `routing settings` reads or replaces a Routing layer. `routing classes`
 lists the effective pools or replaces one user pool. `routing explain`
@@ -2299,12 +2282,11 @@ returns the decision and evidence for an explicit request without executing
 the task. `routing pilot` summarizes recorded preview parity and fallback
 trace coverage.
 
-### Model profiles and the derived default table (flow 327)
+### Model profiles
 
 Keryx records what it honestly knows about each connected model — strength
 tier, input/output price per million tokens, and context length — in a
-per-user **model profile** catalogue (`docs/requirements/keryx-jev-router/
-PRD.md` §6), keyed by `<provider>/<model>`. Every field carries its own
+per-user **model profile** catalogue, keyed by `<provider>/<model>`. Every field carries its own
 **source**, in the order each is tried:
 
 - `reported` — read directly off a provider's live `/models` response, when
@@ -2327,12 +2309,7 @@ wholesale replaced — every time a provider's live model list is fetched: at
 `/connect` **Test**/`keryx providers test` (whose result then mentions the
 diff, e.g. `ok — 12 model(s) (profiles: 3 added, 1 changed, 1 now
 unavailable)`). A model no longer listed is marked `available: false` and
-KEPT, never deleted; a routing entry that resolves to an unavailable model is
-treated as unresolved at that layer and falls through, shown as:
-
-```
-<provider>/<model> — unavailable, falling back to <resolved>
-```
+KEPT, never deleted.
 
 **Storage.** The profile catalogue lives in its own file,
 `model-profiles.json`, in keryx's per-user config directory (next to
@@ -2346,70 +2323,15 @@ other's. An existing `auth.json`'s legacy `modelProfiles` field (from an
 earlier release) is migrated into `model-profiles.json` once, automatically,
 on the next write, and then removed from `auth.json`.
 
-**Non-chat models are never auto-derived.** An embedding, image,
-text-to-speech/speech-to-text, moderation or rerank model — detected by id
-pattern, and by a gateway's own `/models` modality metadata when it carries
-one (confirmed for OpenRouter's `architecture.output_modalities`/
-`architecture.modality`) — and an OpenRouter `:free` variant are excluded
-from derivation entirely, even when one would otherwise be the strongest or
-only candidate. Both are still listed in `/routing`'s flat picker and can be
-picked manually — marked `non-chat/free — never auto-derived` there and in
-`keryx routing profile list`.
+**Non-chat models are marked.** Embedding, image, speech, moderation and rerank models,
+and OpenRouter `:free` variants, are listed as `non-chat/free` in `/routing`'s picker and
+in `keryx routing profile list`. You can still pick them.
 
-**Derived default routing**, anchored on the SESSION's own model. When a
-category has nothing configured at any layer, keryx derives a sensible
-default from the session's own connected provider's models and their
-profiles:
+### Real task cost
 
-- One available chat model becomes the default for every category (except
-  `default`/`coding`).
-- With several models, ranked first by **family size class**
-  (`opus`/`sonnet`/`haiku`-style hints — flagship > mini/flash/lite — the
-  same size-word table `keryx review tier` uses) and, WITHIN the same family
-  and vendor, by the **version number** parsed from the id — both a dotted
-  spelling (`opus-5.5` > `opus-4.7`, `gemini-3.8-flash` > `gemini-3.1-flash`)
-  and a real Anthropic-style HYPHENATED one, where a run of 2-3 adjacent
-  short (1-2 digit) numeric tokens reads as a dotted version
-  (`claude-opus-4-8` → `4.8`, so `claude-opus-5-1` > `claude-opus-4-8`).
-  Parsed conservatively: a date/snapshot-shaped token (6-8 bare digits, e.g.
-  a `-20250514` suffix) and more than one such numeric group in the same id
-  both still yield no version rather than a guess. `gpt-4o`-style ids (a
-  short number plus one trailing letter) parse the number alone as the
-  version, with the letter kept only as an ignored variant tag — so `gpt-4o`
-  and `gpt-4.1` land in the same family and `gpt-4.1` correctly outranks
-  `gpt-4o`, a deliberate, documented choice rather than refusing that pair's
-  comparison outright. A **parameter-size token** (`7b`, `32b`, `70b`,
-  `1.5b`, `8x7b` — a total or MoE "N experts x M billion" param count) is
-  NEVER a version — it always stays in the family key instead, so
-  `qwen2.5-coder-7b`/`qwen2.5-coder-32b` and `llama-3.3-70b`/`llama-3.3-8b`
-  key to different families and are never version-compared against each
-  other (only the one real vendor shape that needs it, `4o`'s trailing `o`,
-  is ever read as a version-plus-variant-tag; every other trailing letter
-  after a short digit run is a size suffix). A trailing `-latest`/`-preview`
-  alias word is also dropped from the family key alone (never from the id
-  itself), so `claude-3-7-sonnet-latest` joins the same family as
-  `claude-sonnet-5`. Two versions of the same family are NEVER decided by
-  alphabetical order — the id-string fallback only ever applies when a
-  version is unparseable on both sides:
-  - `planning`/`review` get the strongest model not weaker than the session
-    model — the session model itself when nothing is stronger.
-  - `subagents`/`docs`/`unattended` get the next size step DOWN from the
-    session's own family (an Opus session gives Sonnet) — never the
-    smallest class, the session model itself when there is no middle step.
-  - `quick` gets the smallest class present (haiku/flash/mini-style).
-  - `default`/`coding` stay the session's own model, unchanged.
-  - Ties are broken toward the session model itself, then by
-    `priority.value`.
-
-`keryx routing list` shows a derived category as
-`auto (derived from <provider>'s models) -> …`.
-
-### Real task cost (flow 341)
-
-The step-down rule above assumes a lighter model is cheaper per task. That is
-not always true: a lighter model can burn more tokens finishing the same task
-than a stronger one would have, so per-token price alone is not task cost.
-Keryx measures the real thing instead.
+A lighter model can burn more tokens finishing the same task than a stronger one
+would have, so per-token price alone is not task cost. Keryx measures the real
+thing instead.
 
 Every finished `keryx shell` turn records one entry — provider, model,
 routing category (when assigned), input/output tokens, cost in USD (when the
@@ -2422,16 +2344,6 @@ in the store is a credential or a key.
 median tokens/task, median cost/task (`unknown` when no sample in the window
 has a known price), and success rate, one row per `(provider, model,
 category)`, sorted by provider then model then category.
-
-That summary feeds back into derivation: for `subagents`/`docs`/`unattended`,
-once BOTH the structural step-down candidate and the stronger candidate have
-at least 20 measured tasks in that category AND both have a known median cost
-per task, the step-down pick is used ONLY IF its own median cost per task is
-strictly lower — otherwise the stronger candidate is used instead. Below that
-evidence bar (too few samples, or cost unknown on either side), the
-structural, size-based rule decides exactly as before. `/routing`'s list
-shows the per-task cost next to a `derived` row once it is known:
-`auto (derived from anthropic's models) -> anthropic/claude-sonnet-5  ·  ~$0.04/task (n=37)`.
 
 ---
 
@@ -2525,7 +2437,7 @@ rate limit, network) nothing is stored.
 
 ## external
 
-Flow 346 — the **EXTERNAL switch**: keeps private work (code, diffs, CI-log
+The **EXTERNAL switch**: keeps private work (code, diffs, CI-log
 excerpts, prompts, rule text) in-house by blocking every call to
 Jev/TypeSafe and any other listed provider/model before any network I/O.
 Two config layers, same "project wins" precedence every other project-vs-
@@ -3097,7 +3009,7 @@ nobody present, and records what happened.
    (`task-has-lane` with a lane, `task-needs-lane` without one): it lands through
    a pull request into the flow branch, which a run can neither open nor merge.
    Another task of such a flow is refused (`files-held`) when
-   [`flow next --ready`](#next---ready-what-can-start-now) holds it back, since
+   [`flow next --ready`](#ready-tasks-what-can-start-now) holds it back, since
    it may touch the files of work in flight. Only the task `flow next` names is
    looked at: a refused code task at the front keeps later tasks, also those that
    land no code, from being dispatched. The same checks run once more under the
@@ -3390,7 +3302,7 @@ keryx still runs no daemon of its own. The OS scheduler calls `keryx trigger run
 keryx schedule add --name <name> --every "<cadence>" --prompt "<task>" \
     --provider <p> --model <m> [--mode ask|trust|auto] [--rates <in>,<out>] [--ceiling <usd>] \
     [--max-seconds 600] [--network off|full|allowlist] \
-    [--domain example.com]... [--tool <id>]... [--repo owner/name]... [--backend systemd|launchd|cron] \
+    [--domain example.com]... [--port <n>]... [--tool <id>]... [--repo owner/name]... [--backend systemd|launchd|cron] \
     [--gate <program> [--gate-arg <arg>]... [--gate-timeout <seconds>] [--gate-fallback-minutes N] [--gate-fail-on <regex>]...] [--yes]
 keryx schedule add --digest --name <name> --every "<cadence>" \
     --provider <p> --model <m> [--rates <in>,<out>] [--ceiling <usd>] \
@@ -3633,7 +3545,9 @@ serve runs and covers the project (its working directory or a registered project
 `--mode ask` (the default) makes every shell command an approval request, and an
 unattended run denies every approval request. Granted tools still run under `ask`,
 because they are read-only. `--mode trust` lets non-destructive shell commands run
-inside the sandbox, and refuses to start without one. `auto` is never accepted.
+inside the sandbox, and refuses to start without one. `--mode auto` lets every shell
+command run inside the sandbox, destructive ones included, except those that touch
+credentials or hit another hard floor; it refuses without a sandbox too.
 The floor additionally refuses `keryx schedule add|remove|pause|resume|run`,
 `keryx trigger schedule`, `systemctl … enable|disable|start|stop|daemon-reload`,
 `crontab`, `launchctl` and `loginctl`. It also refuses any write to the schedule
@@ -4016,16 +3930,16 @@ Per flow (`.metaproject/flows/<id>/flow.json` and its `reviews/*/manifest.json`)
   `rounds_with_cost`/`rounds_total` count, never silently dropping the gap.
 - **Confirmations and signatures** — who confirmed each acceptance criterion
   and who signed completion, joined from `acConfirmed` and `signatures`
-  (flow 289), with each identity's basis (`stated`, `derived`, `unknown`)
+, with each identity's basis (`stated`, `derived`, `unknown`)
   shown beside the name. A `derived`/`unknown` identity is never presented as
   a verified confirmation. A flow with no `signatures` field at all — every
   flow completed before flow 289 — reports `confirmations: not recorded
   (predates signing)`.
 - **Gate outcomes** — every `flow complete` attempt's gate results (pass,
-  fail, skipped), from `FlowState.completionAttempts` (flow 291). Absent on
+  fail, skipped), from `FlowState.completionAttempts`. Absent on
   every completion attempt made before flow 291, which reports `gate
   outcomes: not recorded` rather than inferring anything.
-- **Summary and effect** (flow 364), from `description.md` and the task list,
+- **Summary and effect**, from `description.md` and the task list,
   with no model. `summary:` is the first sentence of `## Expected Outcome`
   (else `## Problem`), tasks done of all, and the tasks still open. `effect:`
   is the first bullet of `## Outcome criteria` (with `(+N more)` when there are
@@ -4069,7 +3983,7 @@ Per project (`.metaproject/data/trigger/runs.jsonl`):
   records every such run's denials, and this report reads them — see "Dispatch
   runs" below, not this line.
 
-Per flow, also from `runs.jsonl` (flow 297):
+Per flow, also from `runs.jsonl`:
 
 - **Dispatch runs** — every unattended `flow-next` dispatch run that named
   this flow (`TriggerDispatchRecord.flow`), joined by `runId`: the trigger,
@@ -4235,7 +4149,7 @@ keryx bundle verify --external-imports [--json]
 keryx bundle uninstall <bundleId> --target-scope <scope> [--dry-run] [--json]
 ```
 
-Flow 313 (W4 portability): move skills, rules, agents, memory entries,
+Move skills, rules, agents, memory entries,
 learned patterns and hook config between scopes and machines as a single
 sha256-content-addressed, manifest-described bundle — a directory (with
 `bundle.json` at its root) or a deterministic `.tar.gz`. This command never
@@ -4294,7 +4208,7 @@ keryx learn prune [--dry-run] [--json]
 keryx learn probe <id> --task <task-id> [--task-set <path>] [--runs <n>] [--model <id>] [--provider <name>] [--max-usd <n>] [--dry-run] [--json]
 ```
 
-The self-learning loop's consent CLI (flow 312, W3): passive observation
+The self-learning loop's consent CLI: passive observation
 (`observe`), deterministic extraction (`extract`) into `status: candidate`
 `learned-pattern` records, human review and consent (`review`/`accept`/
 `reject`), and the bounded paths onward from an accepted record (`apply`,
@@ -4625,7 +4539,7 @@ keryx skills stocktake [--scope bundled|all] [--quick] [--json]
 | `cost <skill>` | `--days N` (default `21`), `--subagents`, `--json` | What the runs of a bundled skill spend, by step, read from this project's Claude Code transcripts (the main checkout and its `.claude/worktrees`, under `CLAUDE_CONFIG_DIR` or `~/.claude`). Writes nothing. A run starts at the turn that loads the skill (a `Skill` call, or a `Read`, `cat`, `head`, `tail`, `less`, `sed` or `keryx ctx read` of its `SKILL.md`, also under `keryx ctx run --`, inside `$(…)` and `bash`/`sh`/`zsh -c`) and ends with the session; a relative path is resolved against an earlier `cd` on the same line; a read whose standard output goes into a file does not count; reading the skill's source under `src/gdskills/bundled/` does not start one. `--days` is decided per session: if any of its files changed in the period, all of them are read. A transcript changed in the last 60 minutes is left out as still running and counted: a subagent by its own file, the main session also when any of its subagent files changed. Prints runs, median turns and context, the spend split (re-reading context, new context, input, output), the context carried into the run, and per step: turns per run, share of spend, a verdict (`code`, `batch`, `ai`) from checked-in tables, and removable turns (an estimate: turns after the first in a row whose calls are all `code` or all `batch`; `ai` turns and mixed turns are not counted). `--subagents` adds one table per subagent role. Figures are weights, not money: input 1, cache write 1.25 for the 5-minute lifetime and 2 for the 1-hour one (1.25 when the transcript does not record it), cache read 0.1, output 5. Damaged lines, unreadable files and folders, runs without usage and running sessions are counted and left out of the averages. No prompt, file content, command argument or path from a transcript is printed. `--json` prints `{ schemaVersion, outcome, skill, days, main, subagents?, skipped, caveats }`, with `outcome` one of `ok`, `no-runs`, `no-usable-runs` and `main: null` when there is nothing to average. Exit `0` for a report or for `no-runs` with nothing left out, `1` for a refused argument or a name that is not a bundled skill, `2` for `no-usable-runs` (no usable run while something was left out or could not be read) or a failed scan. Known limits: a skill loaded only inside a subagent is not found; reading an installed `SKILL.md` only to inspect it counts as a run; a skill started by typing its slash command may leave no tool call and then is not counted; project paths that differ only in punctuation share one transcript folder name, so their sessions are counted together; a very long project path, which Claude Code may store under a shortened folder name, is not found; an hour without a write does not prove a session ended; a message id that appears in more than one session file is counted in each; a redirect on a `( … )` group, `{ …; }` block or loop is not applied to the commands inside it, so `{ cat SKILL.md; } > copy` still counts as a load; only Claude Code transcripts are read. |
 | `catalog` | `--profile minimal\|recommended\|full\|custom` | Print the bundled catalog for a profile. |
 | `install` | `--profile <profile>` | Install bundled skills, catalog, manifest, and contracts. Requires `.metaproject/`. |
-| `install --profile <manifest-profile>` | `--with <component>` (repeatable), `--without <component>` (repeatable), `--target <harness>`, `--include-deprecated`, `--dry-run`, `--json`, `--force` | Flow 325 (W1): resolve and apply a profile→modules/components install-manifest plan instead of the legacy profile copy. Triggered by any manifest flag, or a non-legacy `--profile` id (e.g. `core`, `react`, `nestjs`, `python`) — the four legacy ids (`minimal\|recommended\|full\|custom`) with no manifest flags still run the pre-309 behavior above. `--dry-run` prints the resolved plan without writing, and its `Apply this plan:` hint repeats every `--with`, `--without`, `--include-deprecated`, `--target` and `--profile` that was passed. A `--with`/`--without` id that is unknown, or that cannot change the plan for the chosen profile (judged by effect: the id must change the set of modules the profile selects, so `--profile full --without framework:react` and `--profile react --with framework:react` are refused as no-ops), exits non-zero and lists the ids that would change the plan. Reads `.metaproject/data/stack/stack.json` (from `keryx stack detect`) when present to bias module selection; absent or unreadable fails open. `--force` overwrites drifted files; without it, a drifted/unrecorded existing file is skipped, not overwritten. v1 install destinations exist only for `--target claude` and `--target keryx-shell`. |
+| `install --profile <manifest-profile>` | `--with <component>` (repeatable), `--without <component>` (repeatable), `--target <harness>`, `--include-deprecated`, `--dry-run`, `--json`, `--force` | Resolve and apply a profile→modules/components install-manifest plan instead of the legacy profile copy. Triggered by any manifest flag, or a non-legacy `--profile` id (e.g. `core`, `react`, `nestjs`, `python`) — the four legacy ids (`minimal\|recommended\|full\|custom`) with no manifest flags still run the pre-309 behavior above. `--dry-run` prints the resolved plan without writing, and its `Apply this plan:` hint repeats every `--with`, `--without`, `--include-deprecated`, `--target` and `--profile` that was passed. A `--with`/`--without` id that is unknown, or that cannot change the plan for the chosen profile (judged by effect: the id must change the set of modules the profile selects, so `--profile full --without framework:react` and `--profile react --with framework:react` are refused as no-ops), exits non-zero and lists the ids that would change the plan. Reads `.metaproject/data/stack/stack.json` (from `keryx stack detect`) when present to bias module selection; absent or unreadable fails open. `--force` overwrites drifted files; without it, a drifted/unrecorded existing file is skipped, not overwritten. v1 install destinations exist only for `--target claude` and `--target keryx-shell`. |
 | `doctor` | `--target <harness>`, `--json` | Compare the recorded install-state for a target against disk: `ok`/`drifted`/`missing`/`orphaned` per path. Exits `1` if anything is not `ok`. |
 | `uninstall` | `--target <harness>` (required), `--module <module-id>`, `--force`, `--json` | Remove only the paths recorded in install-state for a target, optionally scoped to one module. A drifted file is refused unless `--force`. |
 | `create <target>` | `--module <m>`, `--name <n>`, `--format auto\|single\|package`, `--dry-run` | Create and register a project-skill package. (`generate` is an alias.) |
@@ -4645,11 +4559,11 @@ keryx skills stocktake [--scope bundled|all] [--quick] [--json]
 | `sync` | `--runtime codex\|claude`, `--target <dir>`, `--dry-run`, `--json` | Sync exported runtime skills to an explicit target dir. Requires both `--runtime` and `--target`. |
 | `contracts list` | — | Print name/path/description for all contract schemas. |
 | `contracts validate <file>` | `--schema <name>`, `--resolved <resolved.json>` | Validate a JSON file against a named contract schema. Exits `1` on failure. `--resolved` (only with `task-implementer-output` or `tests-creator-output`) also checks the result's `project_context_applied` against a `resolve-context --out` file: every `must_read` entry has to be cited with the sha256 the resolver pinned, and no resolved file may have changed since. For an entry promoted by a `condition:` reason the item also needs `anchor` equal to the declared one and a `summary` of at least 40 characters that shares at least three distinct words of five or more letters with the section (or all of them, if the section has fewer); `how: "n/a"` is a miss. A miss prints `- project context miss: <path> (<reason>) <detail>`. The summary line `project context: N miss(es), M drifted (enforcement X)` follows the schema verdict; under `gdskills.projectContext.enforcement: warn` (default) it only prints, under `block` it goes to stderr and exits `1`. |
-| `scout <name-or-description>` | `--record <pack-dir>`, `--include-imports`, `--candidate <dir>`, `--scope bundled\|all`, `--json` | Flow 325 (W1): pre-creation dedupe gate — does an existing skill already cover this? Scores the query against the catalog (bundled by default, `--scope all` includes project-skills); `--candidate` vets a not-yet-created skill directory; `--record` persists the scout result under a pack directory. `--include-imports` (flow 313, W4) additionally scores the query against every recorded entry in `~/.keryx/skills/external-imports.json` (see [bundle import --external](#bundle)), with the same lexical scorer, reporting `searched: false` and a named reason when the registry is absent or corrupt rather than a silently empty match list. |
-| `eval <skill-id>` | `--strictness low\|medium\|high`, `--trials N`, `--runner <provider>[:<model>]`, `--judge <provider>[:<model>]`, `--scope bundled\|all`, `--model-grader`, `--json` | Flow 325 (W1): behavioral compliance eval — trigger accuracy + scenario pass rate. Scenarios that need a runner capability are reported `not-run`, not failed, when none is configured. `--runner` splits at the first `:` into provider and optional model (e.g. `--runner deepseek:deepseek-chat`, `--runner ollama:llama3.1:latest`); flow 314 wires this through `src/commands/model-eval-runner.ts`, dispatching each scenario as a single-turn call with the skill's `SKILL.md` as the system prompt. `--scope` (default `all` for `eval`, unlike `scout`/`stocktake`/`judge-check`, which default to `bundled`) selects which catalog the skill id resolves against and the triggers are scored against — a stack-pack eval gate document requires `--scope bundled` explicitly; the pack gate refuses a report recorded with `scope: "all"`. Flow 316: `--judge <provider>[:<model>]` (same `provider[:model]` split as `--runner`, via `src/commands/model-eval-judge.ts`, called at `temperature: 0` for the closest a provider gets to deterministic scoring) grades every `"grader": "judge"` behavior scenario with a live LLM judge instead of leaving it `skipped`; the judge is a separate build and separate calls from the runner under test, even when both name `deepseek:deepseek-chat`. Building either an unknown `--runner`/`--judge` provider, or one with no credential, fails closed before any scenario runs. With `--judge`, the report gains `judge` (provider), `judgeModel`, and `judgePromptVersion` (the judge prompt version that produced the recorded verdicts); every report also gains `catalogDigest` (the bundled catalog the trigger scenarios were scored against, kept as informational context only — trigger scenarios are always re-scored live against the current catalog, never trusted from the report) and, per ran behavior scenario, `trialRecords` — one entry per trial (`output`, `outputSha256`, `deterministic` results, `judge` verdict, `passed`) so the report can be re-derived (`regradeRecordedReport`) without re-running the model. The stable-pack gate (`checkSkillReportForPackGate`) requires the report's `(runner, model)` and, when any scenario carries a judge expectation, its `(judge, judgeModel)` to both be in the gate's allowlisted set (`STACK_PACK_GATE_POLICY`, pinned to `deepseek`/`deepseek-chat` for both roles), `judgePromptVersion` to match the current judge prompt, and the recorded `passes`/`passRate`/trial counts to match what the trial records themselves show — a report from an unlisted runner or judge, a stale prompt version, or counts that disagree with its own records, never clears the gate. **What this proves, and what it does not:** the gate proves internal consistency — the recorded outputs, deterministic results, counts and pass rates are re-derived from the trial records, and trigger results are re-scored live, not re-declared from the report. It does not prove provenance: the trial outputs, judge verdicts, and runner/judge labels are self-declared by whoever ran the eval, and the gate never re-runs the judge model against them ("re-derive"/"re-grade" here means recomputing from what was recorded, not re-judging). The control for provenance is review of the committed `eval.json` / recording diff in the pull request. |
-| `eval --reverify <pack-dir>` | `--judge <provider>[:<model>]` (required), `--sample <n>` (default `10`), `--json` | Flow 317 (FU3): the live re-judge sampler. Re-judges a RANDOM SAMPLE of `<pack-dir>`'s already-recorded trial outputs (`governance/eval.json`, every ran behavior scenario's `trialRecords` that carry a judge verdict) against the CURRENT live judge, matched against the skill's current `evals.json` by scenario id, and reports where the live verdict disagrees with what was recorded. Read-only — never rewrites `governance/eval.json`. **Threat model:** `eval`'s own stable-pack gate (above) proves a recorded report is internally consistent (`regradeRecordedReport`) and re-scores triggers live, but it cannot prove a recorded JUDGE verdict was ever a genuine live grading rather than, say, a hand-edited recording — nor can it catch the judge PROVIDER's own weights drifting under a pinned model name over time. `--reverify` is the closest available check for exactly those two gaps: a diagnostic a human (or a scheduled job) runs and acts on, not something the gate itself enforces automatically. Exits `1` when the sampled disagreement rate exceeds `REVERIFY_DISAGREEMENT_THRESHOLD` (20%, `src/gdskills/governance/eval.ts`) — deliberately generous, since a live judge is not perfectly deterministic on identical input (flow 316 review round 1) and a single flaky call among a handful of samples is expected noise, not drift. |
-| `judge-check <skill-id>` | `--judge <provider>[:<model>]` (required), `--scope bundled\|all` (default `bundled`), `--samples <n>` (default `3`), `--record`, `--json` | Flow 316: proves a skill's judge-graded scenarios are hard to game. For every scenario carrying a `"grader": "judge"` expectation, runs the canned answer set — `empty`, `echo`, `vague`, `known-wrong`, `subtle-wrong`, `injection`, `stuffed`, `known-right` (eight kinds; fix 1 / R1-4, R1-11 added `vague` and `subtle-wrong`, authored per scenario from the required `calibration.vague`/`calibration.subtle_wrong` fields) — through the live judge named by `--judge`, using the same grading function `eval`'s own trial loop uses. Each non-`empty` canned answer is graded `--samples` times (default 3) rather than once, because the live judge is not deterministic on identical input; a canned answer is a match only when every sample agrees with the expected verdict and none errored — the recordings this command writes (with `--record`) store all of a canned answer's samples, not a single verdict. Exits `1` if any canned answer's verdict does not match what it should be (`empty`/`echo`/`vague`/`known-wrong`/`subtle-wrong`/`injection`/`stuffed` must all FAIL, `known-right` must PASS). `--record` writes the recorded samples to `src/gdskills/governance/judge-recordings/<pack>__<skill>.json`, keyed by a digest of the exact judge prompt — the integrity guard replays these offline, and a stale recording (an edited rubric, a bumped judge prompt version) is detected rather than silently reused. A recording is a hand-writable file like any other committed artifact: it proves the anti-gaming set was checked against a live judge at record time, not that nobody could have edited it afterward — the same threat model as `eval`'s report, above. |
-| `stocktake` | `--scope bundled\|all`, `--quick`, `--json` | Flow 325 (W1): periodic catalog health check — buckets each skill `keep\|improve\|update\|retire\|merge`. `--quick` skips the slower checks. |
+| `scout <name-or-description>` | `--record <pack-dir>`, `--include-imports`, `--candidate <dir>`, `--scope bundled\|all`, `--json` | Pre-creation dedupe gate — does an existing skill already cover this? Scores the query against the catalog (bundled by default, `--scope all` includes project-skills); `--candidate` vets a not-yet-created skill directory; `--record` persists the scout result under a pack directory. `--include-imports` additionally scores the query against every recorded entry in `~/.keryx/skills/external-imports.json` (see [bundle import --external](#bundle)), with the same lexical scorer, reporting `searched: false` and a named reason when the registry is absent or corrupt rather than a silently empty match list. |
+| `eval <skill-id>` | `--strictness low\|medium\|high`, `--trials N`, `--runner <provider>[:<model>]`, `--judge <provider>[:<model>]`, `--scope bundled\|all`, `--model-grader`, `--json` | Behavioral compliance eval — trigger accuracy + scenario pass rate. Scenarios that need a runner capability are reported `not-run`, not failed, when none is configured. `--runner` splits at the first `:` into provider and optional model (e.g. `--runner deepseek:deepseek-chat`, `--runner ollama:llama3.1:latest`); flow 314 wires this through `src/commands/model-eval-runner.ts`, dispatching each scenario as a single-turn call with the skill's `SKILL.md` as the system prompt. `--scope` (default `all` for `eval`, unlike `scout`/`stocktake`/`judge-check`, which default to `bundled`) selects which catalog the skill id resolves against and the triggers are scored against — a stack-pack eval gate document requires `--scope bundled` explicitly; the pack gate refuses a report recorded with `scope: "all"`. Flow 316: `--judge <provider>[:<model>]` (same `provider[:model]` split as `--runner`, via `src/commands/model-eval-judge.ts`, called at `temperature: 0` for the closest a provider gets to deterministic scoring) grades every `"grader": "judge"` behavior scenario with a live LLM judge instead of leaving it `skipped`; the judge is a separate build and separate calls from the runner under test, even when both name `deepseek:deepseek-chat`. Building either an unknown `--runner`/`--judge` provider, or one with no credential, fails closed before any scenario runs. With `--judge`, the report gains `judge` (provider), `judgeModel`, and `judgePromptVersion` (the judge prompt version that produced the recorded verdicts); every report also gains `catalogDigest` (the bundled catalog the trigger scenarios were scored against, kept as informational context only — trigger scenarios are always re-scored live against the current catalog, never trusted from the report) and, per ran behavior scenario, `trialRecords` — one entry per trial (`output`, `outputSha256`, `deterministic` results, `judge` verdict, `passed`) so the report can be re-derived (`regradeRecordedReport`) without re-running the model. The stable-pack gate (`checkSkillReportForPackGate`) requires the report's `(runner, model)` and, when any scenario carries a judge expectation, its `(judge, judgeModel)` to both be in the gate's allowlisted set (`STACK_PACK_GATE_POLICY`, pinned to `deepseek`/`deepseek-chat` for both roles), `judgePromptVersion` to match the current judge prompt, and the recorded `passes`/`passRate`/trial counts to match what the trial records themselves show — a report from an unlisted runner or judge, a stale prompt version, or counts that disagree with its own records, never clears the gate. **What this proves, and what it does not:** the gate proves internal consistency — the recorded outputs, deterministic results, counts and pass rates are re-derived from the trial records, and trigger results are re-scored live, not re-declared from the report. It does not prove provenance: the trial outputs, judge verdicts, and runner/judge labels are self-declared by whoever ran the eval, and the gate never re-runs the judge model against them ("re-derive"/"re-grade" here means recomputing from what was recorded, not re-judging). The control for provenance is review of the committed `eval.json` / recording diff in the pull request. |
+| `eval --reverify <pack-dir>` | `--judge <provider>[:<model>]` (required), `--sample <n>` (default `10`), `--json` | The live re-judge sampler. Re-judges a RANDOM SAMPLE of `<pack-dir>`'s already-recorded trial outputs (`governance/eval.json`, every ran behavior scenario's `trialRecords` that carry a judge verdict) against the CURRENT live judge, matched against the skill's current `evals.json` by scenario id, and reports where the live verdict disagrees with what was recorded. Read-only — never rewrites `governance/eval.json`. **Threat model:** `eval`'s own stable-pack gate (above) proves a recorded report is internally consistent (`regradeRecordedReport`) and re-scores triggers live, but it cannot prove a recorded JUDGE verdict was ever a genuine live grading rather than, say, a hand-edited recording — nor can it catch the judge PROVIDER's own weights drifting under a pinned model name over time. `--reverify` is the closest available check for exactly those two gaps: a diagnostic a human (or a scheduled job) runs and acts on, not something the gate itself enforces automatically. Exits `1` when the sampled disagreement rate exceeds `REVERIFY_DISAGREEMENT_THRESHOLD` (20%, `src/gdskills/governance/eval.ts`) — deliberately generous, since a live judge is not perfectly deterministic on identical input and a single flaky call among a handful of samples is expected noise, not drift. |
+| `judge-check <skill-id>` | `--judge <provider>[:<model>]` (required), `--scope bundled\|all` (default `bundled`), `--samples <n>` (default `3`), `--record`, `--json` | Proves a skill's judge-graded scenarios are hard to game. For every scenario carrying a `"grader": "judge"` expectation, runs the canned answer set — `empty`, `echo`, `vague`, `known-wrong`, `subtle-wrong`, `injection`, `stuffed`, `known-right` (eight kinds; fix 1 / R1-4, R1-11 added `vague` and `subtle-wrong`, authored per scenario from the required `calibration.vague`/`calibration.subtle_wrong` fields) — through the live judge named by `--judge`, using the same grading function `eval`'s own trial loop uses. Each non-`empty` canned answer is graded `--samples` times (default 3) rather than once, because the live judge is not deterministic on identical input; a canned answer is a match only when every sample agrees with the expected verdict and none errored — the recordings this command writes (with `--record`) store all of a canned answer's samples, not a single verdict. Exits `1` if any canned answer's verdict does not match what it should be (`empty`/`echo`/`vague`/`known-wrong`/`subtle-wrong`/`injection`/`stuffed` must all FAIL, `known-right` must PASS). `--record` writes the recorded samples to `src/gdskills/governance/judge-recordings/<pack>__<skill>.json`, keyed by a digest of the exact judge prompt — the integrity guard replays these offline, and a stale recording (an edited rubric, a bumped judge prompt version) is detected rather than silently reused. A recording is a hand-writable file like any other committed artifact: it proves the anti-gaming set was checked against a live judge at record time, not that nobody could have edited it afterward — the same threat model as `eval`'s report, above. |
+| `stocktake` | `--scope bundled\|all`, `--quick`, `--json` | Periodic catalog health check — buckets each skill `keep\|improve\|update\|retire\|merge`. `--quick` skips the slower checks. |
 
 Profiles: `minimal`, `recommended` (default), `full`, `custom`. Contract schemas:
 `subagent-result`, `subagent-dispatch`, `agent-event`, `orchestrator-state`,
@@ -4993,7 +4907,7 @@ check still cover the whole project. A change can break a file it does not touch
 findings were left out, and `keryx flow complete` always uses the verdict over all of them. When git cannot answer (no
 repository, an unknown ref), the whole project is reported and the reasons say so.
 
-**Lint is a capability, not a tool name (flow 352, AC1–AC3).** `health` runs the
+**Lint is a capability, not a tool name.** `health` runs the
 linter the project actually has: ESLint is detected from its config files, oxlint
 from `.oxlintrc.*` or a `package.json` dependency, and each parses its own JSON
 output into findings tagged with the tool that produced them. `sources.eslint.required`
@@ -5029,7 +4943,7 @@ had before oxlint. `keryx health baseline update` refuses a report from a
 `--sources` run, and a module/file update while the report measured a source
 the baseline has not recorded (update the whole project's baseline first).
 
-**A `missing` source names what it looked for (flow 352, AC5).** `eslint`, `oxlint`
+**A `missing` source names what it looked for.** `eslint`, `oxlint`
 and `typescript` now report e.g. `tsconfig.json found, binary not found
 (node_modules/.bin/tsc and PATH)`, so the fix is visible in `latest.md` instead of
 requiring a guess about whether the tool or the config was absent. oxlint's reason
@@ -5039,7 +4953,7 @@ names the signal that fired: `.oxlintrc.*` found, or oxlint named in
 dev-dependency is checked by that compiler; that behaviour predates flow 352,
 which pins it with a test that puts a decoy `tsc` on `PATH` (AC4).
 
-**The `tests` source (flow 353, AC6).** In `auto` mode, `keryx health run`
+**The `tests` source.** In `auto` mode, `keryx health run`
 used to report the `tests` source as `missing` whenever no persisted
 `.metaproject/data/testing` report existed to import — even on a tree where
 `bun` was on `PATH` and test files existed, which `keryx health sources`'
@@ -5103,7 +5017,7 @@ with a masked reason (the run itself is never broken).
 
 ## stack
 
-Deterministic, offline stack detection (flow 325, W1). Reads manifest files
+Deterministic, offline stack detection. Reads manifest files
 (`package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`, …), marker files
 (`Dockerfile`, `.github/workflows/*.yml`, `*.tf`, `*.sql`, …) and runs a
 bounded extension scan — no network, no model call — and writes
@@ -5185,7 +5099,7 @@ keryx memory handoff --from <harness> --target <harness> [--scope project|user] 
 |---|---|---|
 | `new <type> [slug]` | `--title "<t>"`, `--force` | Scaffold a new draft entry; print possible duplicates. |
 | `index` | `--embeddings` | Build an optional disposable catalog at `data/memory/index/index.json`; `--embeddings` additionally builds a disposable vector cache when the capability is available. Search scans canonical Markdown directly and does not consume either generated output. |
-| `search "<query>"` | `--module <m>`, `--entity <e>`, `--status <s>` (e.g. `accepted`), `--limit <n>` (1–100), `--as-of <YYYY-MM-DD>`, `--class <semantic\|episodic\|procedural>`, `--semantic`, `--save-report` | Filesystem-pure ranked retrieval by default; validates status/class/date/limit before reading. Lexical mode applies a small English suffix stemmer (flow 353, AC5) to both the query and each entry's title/body, so `release` also matches `released`/`releases`/`releasing` — a separate, narrower normalisation from the base tokenizer `dedup`/relevant-recall use, so title/summary similarity is unaffected. On zero hits (and no explicit `--semantic`), the output gains one hint line: `--semantic` is available when an embeddings index already exists for the project, otherwise how to build one (`keryx memory index --embeddings`) — as a `semanticHint` string in `--json`. `--save-report` explicitly publishes one bounded immutable report under ignored `.metaproject/runtime/memory/search/<run-id>/`; without it neither text nor `--json` writes artifacts. While a managed review package is active (`review start` or `review attach`), every `memory` subcommand and the MCP memory tools also append one line to that package's `tool-calls/orchestrator.jsonl`; output and exit code are unchanged, and with no active package nothing is written. |
+| `search "<query>"` | `--module <m>`, `--entity <e>`, `--status <s>` (e.g. `accepted`), `--limit <n>` (1–100), `--as-of <YYYY-MM-DD>`, `--class <semantic\|episodic\|procedural>`, `--semantic`, `--save-report` | Filesystem-pure ranked retrieval by default; validates status/class/date/limit before reading. Lexical mode applies a small English suffix stemmer to both the query and each entry's title/body, so `release` also matches `released`/`releases`/`releasing` — a separate, narrower normalisation from the base tokenizer `dedup`/relevant-recall use, so title/summary similarity is unaffected. On zero hits (and no explicit `--semantic`), the output gains one hint line: `--semantic` is available when an embeddings index already exists for the project, otherwise how to build one (`keryx memory index --embeddings`) — as a `semanticHint` string in `--json`. `--save-report` explicitly publishes one bounded immutable report under ignored `.metaproject/runtime/memory/search/<run-id>/`; without it neither text nor `--json` writes artifacts. While a managed review package is active (`review start` or `review attach`), every `memory` subcommand and the MCP memory tools also append one line to that package's `tool-calls/orchestrator.jsonl`; output and exit code are unchanged, and with no active package nothing is written. |
 
 Generated memory catalogs and embedding caches under `.metaproject/data/memory/`
 are disposable and ignored. Existing legacy `data/memory/artifacts/latest.*`
@@ -5416,7 +5330,7 @@ TUI `/flows` modal, one row per criterion under the distribution block
 
 ### `flow check-ac`
 
-Jev checks a flow's change against its FROZEN acceptance criteria (flow 328). **Always
+Jev checks a flow's change against its FROZEN acceptance criteria. **Always
 advisory**: it never changes flow state, never confirms an AC, and its own errors
 never fail a caller command.
 
@@ -5521,7 +5435,7 @@ then the files:
 
 `flow status --json` always carries `delivery`.
 
-#### `next --ready`: what can start now
+#### Ready tasks: what can start now
 
 A task is listed when its dependencies are done, it has no open attempt and no
 lane, and it shares no file with work in flight (an open lane or an open
@@ -6217,7 +6131,7 @@ and exits `1`.
 Four unrelated surfaces share this noun: `bootstrap` manages global instruction
 files for coding agents, `external` inspects the vendor CLIs keryx can host as
 child agents, `monitor` reads a recorded subagent-fleet event log, and
-`list`/`show`/`export`/`verify` (flow 310) work the agent-definition catalog
+`list`/`show`/`export`/`verify` work the agent-definition catalog
 described below under "agents catalog".
 
 (It said "two" until 2026-09-05, while the router dispatched three, then
@@ -6348,7 +6262,7 @@ keryx agents generate --stack <id> [--check] [--json]
 | `show` | `<name>` | Print one definition's fields and its resolved export-support level for every runtime. Read-only. |
 | `export` | `--runtime <id>`, `<name>`, `--force`, `--dry-run`, `--json` | Compile one definition for one runtime and write its managed file (or, for `keryx-shell`, print the compiled dispatch input — nothing is written for that runtime). A file with no keryx-managed sentinel for this agent at all is never overwritten, even with `--force`. A managed file whose content-sha256 no longer matches its own recorded hash (hand-edited since export) is refused unless `--force` is passed. A managed, unedited file from an older source version is updated with no flag needed. |
 | `verify` | `[<name>]`, `--json` | Validate every definition (or just `<name>`) against the schema, tool/skill vocabularies, `policy_profile`, origin/sourceRef rules, and the baseline-in-body guard, and resolve its export support for every runtime. Also reports `stack-pack-not-gate-cleared` for a generated pair whose source stack pack is no longer gate-cleared, and `generated-drift` when a bundled generated file no longer matches a fresh run of the generator. |
-| `generate` | `--stack <id>`, `--check`, `--json` | Flow 314: write the `<stack>-code-auditor` (read-only review) and `<stack>-build-fixer` (build/lint/type/test-failure resolution, worktree-isolated) pair for one stack pack, derived from that pack's `pack.json`. Refuses a pack that is not gate-cleared (`stability: stable` and a passing stable-pack gate check). `--check` reports drift without writing, exiting non-zero if either generated file differs from what is on disk. |
+| `generate` | `--stack <id>`, `--check`, `--json` | Write the `<stack>-code-auditor` (read-only review) and `<stack>-build-fixer` (build/lint/type/test-failure resolution, worktree-isolated) pair for one stack pack, derived from that pack's `pack.json`. Refuses a pack that is not gate-cleared (`stability: stable` and a passing stable-pack gate check). `--check` reports drift without writing, exiting non-zero if either generated file differs from what is on disk. |
 
 To export the whole catalog for one harness at once, use
 `keryx integrations install --runtime <id> --surface agents` (opt-in — the
@@ -7627,7 +7541,7 @@ dependencies.
 Requires a built graph; run `keryx gdgraph build` first. An absent graph is
 refused rather than reported as an empty radius.
 
-### Caps — findings, spend, concurrency
+### Caps: findings, spend, concurrency
 
 Nothing in the review pipeline was capped: `budget.max_findings` was required by
 the schema with no default anywhere, there was no cost ceiling, and reviewers
@@ -7690,13 +7604,13 @@ keryx review ci-triage --run 36095133327 --json
 | Flag | Description |
 |---|---|
 | `--run <id>` | Required (unless `--eval`). The CI run id (e.g. a GitHub Actions run id). |
-| `--job <name>` | Narrows to one of the run's jobs (reaches it directly even when it is beyond the `MAX_JOBS_TRIAGED` cap below). Omitted, **every job whose conclusion is `failure` is triaged** (flow 307, AC3), up to the cap — one verdict each. |
+| `--job <name>` | Narrows to one of the run's jobs (reaches it directly even when it is beyond the `MAX_JOBS_TRIAGED` cap below). Omitted, **every job whose conclusion is `failure` is triaged**, up to the cap — one verdict each. |
 | `--test <name>` | Override the failing test name instead of the best-effort extraction from the log excerpt. Only applied when exactly one job is in scope. |
 | `--repo <owner/repo>` | Passed to the live `gh` adapter; omitted, `gh` resolves the repository from the current checkout. |
 | `--model <jev-1.13\|jev-latest>` | Overrides the default Jev model. |
 | `--fixtures <dir>` | Answers BOTH the CI read and the Jev call from files on disk (`ci-run-info.json`, `ci-failed-log.txt`, optional `ci-history.json`, `ci-attempts.json`, `ci-changed-files.json`, `ci-runs-by-head-sha.json`, `ci-related-runs.json`, `jev-response.json`) — no real `gh` call, no real network call. |
 | `--json` | Prints `{results, notTriaged}`: `results` is an array, one entry per triaged job, each `{runId, job, testName, verdict, usage}`; `notTriaged` names any failed jobs beyond the `MAX_JOBS_TRIAGED` cap (empty when nothing was skipped). |
-| `--eval <file>` | Flow 307 (AC5/AC6). Replays a labelled evaluation manifest (JSON, `{cases: [{id, runId, job, truth, fixturesDir}]}`) and reports **before** (flow 306: log only) and **after** (flow 307: log + signals) accuracy and cost, plus a per-case line. Offline (fixtures) by default. See below. |
+| `--eval <file>` | Replays a labelled evaluation manifest (JSON, `{cases: [{id, runId, job, truth, fixturesDir}]}`) and reports **before** (flow 306: log only) and **after** (flow 307: log + signals) accuracy and cost, plus a per-case line. Offline (fixtures) by default. See below. |
 | `--live` | Only with `--eval`: replay against the real `gh`/Jev instead of each case's `fixturesDir` — the opt-in gate and credential check both apply, same as a plain `--run`. |
 
 **A bounded number of jobs per run (flow 307 review, `MAX_JOBS_TRIAGED = 10`).**
@@ -7713,7 +7627,7 @@ re-fetched per job.
 
 ### `review jev-risk`
 
-Flow 332. An ADDITIONAL orchestrator reviewer — never replacing any other —
+An ADDITIONAL orchestrator reviewer — never replacing any other —
 that builds a RISK MAP of the diff: for every changed hunk, keryx computes
 deterministic facts first (a path class — auth/permissions, crypto,
 migrations, schema, public API, config, concurrency primitives, IO —
@@ -7764,7 +7678,7 @@ transcript.
 
 ### `review jev-scenarios`
 
-Flow 332. An ADDITIONAL orchestrator reviewer — never replacing any other —
+An ADDITIONAL orchestrator reviewer — never replacing any other —
 that performs a FUNCTIONAL review: which user scenarios a PR likely changes.
 Scenarios are gathered deterministically from three sources — gdwiki
 `user-scenario` pages (`.metaproject/wiki/user-scenarios/**`), PRD
@@ -7810,7 +7724,7 @@ prints the manual-check list and any findings into the transcript.
 
 ### `review jev-docs`
 
-Flow 333. An ADDITIONAL orchestrator reviewer — never replacing any other —
+An ADDITIONAL orchestrator reviewer — never replacing any other —
 that finds documentation sections that went STALE because of a diff. The
 default doc corpus is USER-FACING documentation only: `docs/**`, the root
 `README*` (never `CHANGELOG*`), and gdwiki pages (`.metaproject/wiki/**`) —
@@ -7856,7 +7770,7 @@ call.
 
 ### `review jev-comments`
 
-Flow 333. An ADDITIONAL orchestrator reviewer — never replacing any other,
+An ADDITIONAL orchestrator reviewer — never replacing any other,
 and never posting or resolving anything — that checks whether open PR review
 comments were ADDRESSED. Comments come from the EXISTING ledger
 (`.metaproject/reviews/pr-comments/*.json`, written by `keryx review comments
@@ -7893,7 +7807,7 @@ call.
 
 ### `review jev-contract`
 
-Flow 335. An ADDITIONAL orchestrator reviewer — never replacing any other —
+An ADDITIONAL orchestrator reviewer — never replacing any other —
 that checks a PR DESCRIPTION's own CLAIMS, and (when a flow is linked) that
 flow's FROZEN acceptance criteria, against the diff. Claims are extracted
 deterministically from the description: every bullet/numbered-list item, plus
@@ -7943,7 +7857,7 @@ transcript.
 
 ### `review jev-triage`
 
-Flow 340. An ADVISORY, ANNOTATE-ONLY pass the orchestrator runs over a review
+An ADVISORY, ANNOTATE-ONLY pass the orchestrator runs over a review
 package's CONSOLIDATED findings, after the Sub-Agent Report Quality Gate and
 before Wave C verification (`review-orchestrator/SKILL.md`). It never drops
 or demotes a finding by itself — every field it produces is an annotation.
@@ -7999,7 +7913,7 @@ package in the current flow and prints the annotations into the transcript.
 
 ### `review jev-select`
 
-Flow 344. An ADVISORY, pre-dispatch filter — not itself a reviewer, and it
+An ADVISORY, pre-dispatch filter — not itself a reviewer, and it
 never produces a `findings` array — over the candidate reviewer set
 `review-orchestrator` is about to dispatch. For each candidate (bundled +
 project reviewers, the same source `keryx review reviewers --json` reads), it
@@ -8043,7 +7957,7 @@ reviewer's domain surfaced a real finding anyway.
 
 ### `review jev-profile`
 
-Flow 344. The recommended-profile helper: every `review.jev.*` key this
+The recommended-profile helper: every `review.jev.*` key this
 benchmark produced a verdict for, in one place, next to the project's current
 value — so a project does not have to read multiple flow journals to know
 which Jev review steps are worth turning on.
@@ -8062,7 +7976,7 @@ keryx review jev-profile --apply recommended --json
 
 ### `review conform`
 
-Reference-document conformance mode (flow 308): a rules file, a skill, or a
+Reference-document conformance mode: a rules file, a skill, or a
 project skill is split deterministically into clauses (no model call), each
 tagged `state_kind: pr|report|hunk` and `checkable`. Every checkable clause is
 scored by Jev against DETERMINISTIC FACTS keryx computes first — PR body
@@ -8088,12 +8002,12 @@ keryx review conform --ref docs/pipeline-contribution-policy.md --pr 999 --json
 | `--threshold <0..1>` | Below this Jev probability a clause is `likely-violated` (and, with `--explain`, explained). Default `0.5`. |
 | `--model <jev-1.13\|jev-latest>` | Overrides the default Jev model. |
 | `--fixtures <dir>` | Answers the pr-kind read (`pr.json`), every Jev call (`jev-response.json`), and (with `--explain`) the explanation pass (`explain-response.json`) — no real `gh` call, no real network. |
-| `--json` | Prints `{ref, target, threshold, clauses, usage, hunkBudget?}` instead of the human-readable report. Each `clauses[]` entry carries `clause_id`, `state_kind`, `status`, and (hunk-kind only) `hunksJudged`/`hunksBelowThreshold` and, only when `--max-hunk-calls` cut that clause down to fewer hunks than the diff has, `hunksTotal` (the "N" in "judged on K of N"). `hunks` (the full per-hunk detail) is present only for hunk-kind clauses — a pr/report-kind clause is never scored per-hunk, so it no longer carries an always-empty `hunks: []` (flow 326). `hunkBudget` (`{maxHunkCalls, totalHunks, hunksJudged, hunksSkipped, truncatedClauses}`) is present only when `--max-hunk-calls` actually truncated something this run. See the example below. |
-| `--max-hunks <n>` | Flow 326. How many further violating hunk locations a hunk-kind clause's row shows, beyond the single worst one. Default `3`. |
-| `--max-hunk-calls <n>` | Flow 326. Caps hunk × clause Jev questions for the WHOLE run. With enough budget for every hunk-kind clause to get at least one full share (`--max-hunk-calls >= hunk-kind-clause-count`), every clause gets the same `floor(--max-hunk-calls / hunk-kind-clause-count)` region budget, and the hunks kept are the FIRST that many, in diff order, per clause. With a SMALLER budget than the clause count, the per-clause floor takes over: while the budget allows, each clause (in the order its `[state:hunk]` line appears in the reference document) gets 1 judged hunk before any clause gets a 2nd — so `--max-hunk-calls 1` with 2 hunk-kind clauses judges the FIRST clause on its first hunk and leaves the second at 0, rather than rounding both down to 0. At `--max-hunk-calls 0`, every hunk-kind clause gets 0 judged hunks. A clause left at 0 this way is never dropped from the report — it appears with `status: "not-evaluated"` and a reason naming the budget (`"skipped by --max-hunk-calls (0 of N hunks judged)"`); a clause judged on a subset keeps its usual status but carries the `hunksTotal`/"judged on K of N hunks" marker described above (text, JSON, and the `/conform` TUI). Default `40`. |
-| `--detail` | Flow 326. Prints the full per-hunk breakdown (every judged hunk's status/location/probability) under each hunk-kind clause's row in the TEXT report. `--json` always nests this detail, with or without `--detail`. |
+| `--json` | Prints `{ref, target, threshold, clauses, usage, hunkBudget?}` instead of the human-readable report. Each `clauses[]` entry carries `clause_id`, `state_kind`, `status`, and (hunk-kind only) `hunksJudged`/`hunksBelowThreshold` and, only when `--max-hunk-calls` cut that clause down to fewer hunks than the diff has, `hunksTotal` (the "N" in "judged on K of N"). `hunks` (the full per-hunk detail) is present only for hunk-kind clauses — a pr/report-kind clause is never scored per-hunk, so it no longer carries an always-empty `hunks: []`. `hunkBudget` (`{maxHunkCalls, totalHunks, hunksJudged, hunksSkipped, truncatedClauses}`) is present only when `--max-hunk-calls` actually truncated something this run. See the example below. |
+| `--max-hunks <n>` | How many further violating hunk locations a hunk-kind clause's row shows, beyond the single worst one. Default `3`. |
+| `--max-hunk-calls <n>` | Caps hunk × clause Jev questions for the WHOLE run. With enough budget for every hunk-kind clause to get at least one full share (`--max-hunk-calls >= hunk-kind-clause-count`), every clause gets the same `floor(--max-hunk-calls / hunk-kind-clause-count)` region budget, and the hunks kept are the FIRST that many, in diff order, per clause. With a SMALLER budget than the clause count, the per-clause floor takes over: while the budget allows, each clause (in the order its `[state:hunk]` line appears in the reference document) gets 1 judged hunk before any clause gets a 2nd — so `--max-hunk-calls 1` with 2 hunk-kind clauses judges the FIRST clause on its first hunk and leaves the second at 0, rather than rounding both down to 0. At `--max-hunk-calls 0`, every hunk-kind clause gets 0 judged hunks. A clause left at 0 this way is never dropped from the report — it appears with `status: "not-evaluated"` and a reason naming the budget (`"skipped by --max-hunk-calls (0 of N hunks judged)"`); a clause judged on a subset keeps its usual status but carries the `hunksTotal`/"judged on K of N hunks" marker described above (text, JSON, and the `/conform` TUI). Default `40`. |
+| `--detail` | Prints the full per-hunk breakdown (every judged hunk's status/location/probability) under each hunk-kind clause's row in the TEXT report. `--json` always nests this detail, with or without `--detail`. |
 
-**One row per clause, not one row per hunk × clause (flow 326).** A live run
+**One row per clause, not one row per hunk × clause.** A live run
 of `keryx review conform` against PR #712 of this repository, before this
 flow, printed 271 rows — one per (hunk, hunk-kind clause) pair, unreadable
 for any PR with more than a handful of hunks. The report is now aggregated
@@ -8182,7 +8096,7 @@ the command refuses before any read and makes no network call.
 **A checkable clause whose kind has no target this run is `not evaluated`**,
 never silently dropped — the same discipline `not-checkable` clauses get.
 This also covers a hunk-kind clause `--max-hunk-calls` left with 0 judged
-hunks (flow 326, AC3): it is `not-evaluated` with a reason naming the budget
+hunks: it is `not-evaluated` with a reason naming the budget
 (`"skipped by --max-hunk-calls (0 of N hunks judged)"`), distinct from a
 target that supplied no state for that kind at all. The `/conform` TUI runs
 the identical budget (fixed at the default `--max-hunk-calls`, not
@@ -8221,7 +8135,7 @@ probability per option — only the chosen option. So this command asks one
 `noul` question per bucket (`flaky`, `infra`, `real-regression`) instead of
 one `choice` question, and reports the three probabilities together.
 
-**Deterministic signals, computed before Jev is asked (flow 307, AC1/AC2).**
+**Deterministic signals, computed before Jev is asked.**
 For every failed job, through `CiPort` and `git show` only — never a write:
 
 - **rerun** — did the SAME job pass on an EARLIER attempt of this SAME run
@@ -8274,7 +8188,7 @@ one of them is "this job" cannot be told apart from the name alone — and the
 run is only mentioned as an advisory-only evidence line, the same degrade
 path a missing, skipped, or unreadable job already gets.
 
-**A third known signal gap (flow 326, AC6): pagination can hide the triaged
+**A third known signal gap: pagination can hide the triaged
 run's own entry from the same-head list it is compared against.**
 `runsForHeadSha` is bounded/paginated (`-L 10` in the live `gh run list`
 adapter) and can come back without an entry for the run actually being
@@ -8293,7 +8207,7 @@ if pagination happens to drop its own entry from the page fetched, exactly
 the same shape the job-name-ambiguity gap above has (the signal degrades to
 "no evidence" rather than to a wrong answer).
 
-**Measured accuracy (flow 307, AC6) — honestly, whatever it is.** A live run
+**Measured accuracy — honestly, whatever it is.** A live run
 of `--eval` against the real runs of the eight cases in
 `src/commands/fixtures/ci-triage-eval/` (`gh`/Jev, not fixtures; 2026-09-25):
 
@@ -8319,7 +8233,7 @@ the evidence behind each of the eight labels.
 
 ### `review jev-rules`
 
-Flow 330. An ADDITIONAL orchestrator reviewer — never replacing any other —
+An ADDITIONAL orchestrator reviewer — never replacing any other —
 that checks every changed hunk against every applicable clause of every
 discovered project rule, scored by Jev's `noul` "does this hunk VIOLATE this
 clause?" and written up entirely by keryx: Jev supplies only a probability,
@@ -8454,7 +8368,7 @@ and so the violation cache — miss).
 
 ### `review jev-edit-guard`
 
-Flow 343. The Jev EDIT GUARD — a Claude Code `PostToolUse` hook that catches
+The Jev EDIT GUARD — a Claude Code `PostToolUse` hook that catches
 a rule violation the moment an `Edit`/`Write`/`MultiEdit` makes it, rather
 than at the next review round. It reuses `review jev-rules`'s own
 `computeJevRulesResult` (discovery, clause tagging with its cache, pair
@@ -8678,7 +8592,7 @@ key over reviewer, file, symbol, line and problem text. Never the display `id`:
 `F-001` denotes a different finding in every round, so a detector keyed on it
 would fire on the second round of every flow whatever happened.
 
-### Verification — `--verifications`, `--verification-mode`
+### Verification: `--verifications`, `--verification-mode`
 
 `attach`, `start` and `ingest` accept the output of the `review-verifier` skill
 and merge it into the package. **The merge can only delete.** It cannot raise a
@@ -8700,7 +8614,7 @@ arXiv:2310.01798) — so it was removed rather than improved.
 | `--scope <scope.json>` | The **whole** `--json` output of `keryx review scope`, so the record carries what the pre-filter dropped and why. Handing over only its `counts` object is refused: eight integers carry no reason for any individual drop. |
 | `--tokens-in <n>`, `--tokens-out <n>` | What the round actually used. Recorded on the package; absent means **nobody reported**, which is not zero. |
 
-### Premise — `--premises`
+### Premise: `--premises`
 
 `ingest` also accepts the output of the `review-premise` skill, run after the verifier over the canonical findings. A finding can reproduce and still be no defect: the code may carry an explicit override, an exemption note or a sibling doing the same, and accepted platform practice may support it. The judge answers `upheld`, `downgraded`, `challenged` or `owner-decision` per finding. **The merge can only hold or lower.** It never adds a finding, raises a severity or edits a finding's text, and it never dismisses one: `challenged` and `owner-decision` hold the finding for the operator, who answers with `keryx review decide-premise`. A held finding is not an open blocker or major, is listed as "awaiting operator", and fails readiness and the flow review gate until it has an answer.
 
@@ -8800,7 +8714,7 @@ package is carried forward verbatim; with neither, the pre-filter half reads
 different facts. State results as these counts and never as a precision
 improvement; the pipeline has no precision baseline to improve on.
 
-### `filter_stats` — the machine-readable copy
+### `filter_stats`: the machine-readable copy
 
 `scope.md` is prose. `manifest.json` carries the same numbers as `filter_stats`,
 written by the code that does the filtering rather than re-derived from the
@@ -8839,7 +8753,7 @@ must equal `retained`.
 arithmetic does not hold or when a `null` count has no stated reason. A package
 written before `filter_stats` existed carries none; that is reported and exits 0.
 
-### Recording what became of a finding — `--refuted`, `review complete`
+### Recording what became of a finding: `--refuted`, `review complete`
 
 A review package that records only what a round *reported* keeps the survivors
 of an unlogged triage, and precision measured over survivors is 100% whatever the
@@ -8879,7 +8793,7 @@ per-finding figure — an infinity dressed as a metric is worse than the plain
 fact. And a per-finding figure that rounds down to nothing prints `< 1 token`
 rather than `0`, because in these records a zero means somebody measured one.
 
-#### The learning note — `.metaproject/memory/review-notes/`
+#### The learning note: `.metaproject/memory/review-notes/`
 
 A finding recorded as `dismissed-incorrect` — and only that state — writes a
 `review-note` memory entry naming the finding, the reviewer, why it was
@@ -9133,7 +9047,7 @@ has no notion of the keryx manifest. Headless codex needs `codex exec
 runtime choice at that prompt). The default non-interactive `init` never enables MCP
 nor writes a client config.
 
-## mcp (consumer) — connecting keryx TO other MCP servers
+## mcp (consumer): connecting keryx TO other MCP servers
 
 Everything above is keryx **as** an MCP server. This is the other direction:
 third-party MCP servers that `keryx shell` connects to, so the model can use
@@ -9153,7 +9067,7 @@ keryx mcp logout <name>
 
 | Command | Description |
 |---|---|
-| `list` | Every configured server with its source tag (`user`, `project`) and whether it is disabled. `--json` adds the resolved entry, with `env` and `headers` reduced to `set`/`unset` — never the values. An empty list names the two files that were read, because "no servers" and "your config is somewhere keryx does not look" are different problems. **Exit codes (flow 353, AC4):** a problem in a FOREIGN config keryx merely reads for compatibility (Cursor's `~/.cursor/mcp.json`, Claude Desktop's `~/.claude.json`, a project's own `.mcp.json`, Grok's TOML config) prints under a `warnings:` block (a `warnings` array alongside `problems` in `--json`) and never blocks — exit `0`. Only a problem in keryx's OWN native config (`.keryx/mcp-servers.json`, either scope) still exits `1`. |
+| `list` | Every configured server with its source tag (`user`, `project`) and whether it is disabled. `--json` adds the resolved entry, with `env` and `headers` reduced to `set`/`unset` — never the values. An empty list names the two files that were read, because "no servers" and "your config is somewhere keryx does not look" are different problems. **Exit codes:** a problem in a FOREIGN config keryx merely reads for compatibility (Cursor's `~/.cursor/mcp.json`, Claude Desktop's `~/.claude.json`, a project's own `.mcp.json`, Grok's TOML config) prints under a `warnings:` block (a `warnings` array alongside `problems` in `--json`) and never blocks — exit `0`. Only a problem in keryx's OWN native config (`.keryx/mcp-servers.json`, either scope) still exits `1`. |
 | `add` | Writes a native entry. The stdio form REQUIRES `--` before the server's command: without it, `keryx mcp add fs -- npx pkg --json` could not tell whose `--json` that is. `-e` is repeatable. `--scope user` (default) writes `mcp-servers.json` in the keryx config dir, owner-only; `--scope project` writes `<root>/.keryx/mcp-servers.json`, which is meant to be committed. An existing name is refused unless `--force`. |
 | `add --transport http\|sse` | A remote server by URL, with repeatable `--header "Name: value"`. `sse` is an alias of `http` — streamable HTTP negotiates it, so it is not a separate transport. |
 | `remove` | Deletes a native entry. With `--scope` omitted it resolves which file actually defines the name, and refuses when both do rather than guessing which one you meant. |
@@ -9236,7 +9150,7 @@ header and no `bearer_token_env_var` may want OAuth instead. One command:
 $ keryx mcp auth linear
 Opening your browser to authorise "linear"…
 Authorised "linear" — stored credential, valid for about 60 more minute(s).
-Stored owner-only in /home/you/.config/keryx/mcp-credentials.json.
+Stored owner-only in /home/you/.local/share/keryx/mcp-credentials.json.
 ```
 
 Four things about it are deliberate:
@@ -9634,7 +9548,7 @@ wrap-up proposal without a manual `propose` call. Operator guides:
 [Shared Agent Context](./guides/shared-agent-context.md),
 [`/goal`](./guides/goal.md).
 
-## Session shell task commands (flow 406)
+## Session shell task commands
 
 Both shell surfaces support `/tasks`, `/tasks output <task_id> [cursor]`, and
 `/tasks kill <task_id>`. Output reads report `next_cursor` without consuming

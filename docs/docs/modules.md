@@ -1,5 +1,9 @@
 # Module Reference
 
+This page describes how each module works inside, for contributors and for readers who
+need the details. To use the modules, start with [Metaproject](metaproject/index.md) and
+[Everyday commands](metaproject/tools.md).
+
 `keryx` is a Bun/TypeScript CLI that scaffolds and maintains a per-project
 `.metaproject/` workspace of agent-facing knowledge, quality signals, and managed
 work. It is organized as a thin dispatcher (`cli.ts`) routing to a set of loosely
@@ -16,7 +20,7 @@ key source files, mechanics, the `.metaproject/` paths each module reads and wri
 and cross-module integrations. Behavior described here is what the source actually
 implements.
 
-**Cross-cutting opt-in substrate (roadmap-2026).** The optional, model/asset-backed
+**Cross-cutting opt-in substrate.** The optional, model/asset-backed
 features described below (gdgraph's symbol layer, memory's embedding index, the
 security model backends, etc.) all instantiate three shared, deterministic-safe
 mechanisms rather than each rolling their own: the **Capability System**
@@ -25,7 +29,7 @@ capability is enabled in the manifest, its optional dependency imports lazily, a
 its asset resolves; otherwise it returns `null` and the caller runs its
 deterministic fallback), the **Asset Resolver** (`src/assets/` — resolves + sha256-
 verifies an opt-in asset from a config path / cache, never networking implicitly),
-and the **fixture harness** (`src/eval/` — runs a block's detector over a committed
+and the **fixture harness** (`src/eval/` — runs a detector over a committed
 labeled corpus and computes a reproducible precision/recall report). The invariant
 across every module is the same: **the deterministic path is the default and the
 fallback; each model/asset feature is opt-in and degrades gracefully to that path.**
@@ -196,7 +200,7 @@ Queries: `getOrphans` returns nodes with no inbound/outbound resolved edges;
 recursive DFS over `imports` edges only, deduping cycles by canonical rotation
 (reports one representative per rotation, not all elementary circuits).
 
-**Block B additions (symbol layer + ranked map).** An optional **symbol layer** —
+**Symbol layer and ranked map.** An optional **symbol layer** —
 `src/gdgraph/treesitter/`, an adapter over `web-tree-sitter`, opt-in via
 `init --treesitter` — parses sources into function/class/method `SymbolNode`s and
 `calls`/`defines` `CallEdge`s, written **additively** to `storage/symbols.jsonl` +
@@ -339,7 +343,7 @@ untouched. `wikiGenerateIndex` maintains a managed block between
 reports broken ones. `wikiValidate` folds link checks + metadata checks +
 index-staleness into one pass.
 
-**Block C addition (`ask`).** `GdWikiService.ask` (`src/wiki/ask.ts`) answers a
+**Questions over the wiki (`ask`).** `GdWikiService.ask` (`src/wiki/ask.ts`) answers a
 question **deterministically** by lexical (Jaccard) retrieval scoped strictly to the
 project's own collected wiki pages + current (non-superseded, in-validity) memory
 entries — never an arbitrary corpus — returning the top-k **citations** and an
@@ -365,12 +369,14 @@ modules' materialized artifacts, so it must run after those modules produce data
 ## gdskills
 
 **Purpose.** `gdskills` is the working-skills subsystem. It manages **bundled
-skills** (a fixed code-defined catalog of ~90 skills installed into
-`.metaproject/skills/gdskills/**`) and **project skills** (per-entity/per-module
-skill packages generated under `.metaproject/project-skills/`). Around these it
-provides routing, verification against repo evidence, auditable learning proposals,
-export/sync to runtimes, and five JSON contract schemas with a built-in validator.
-Everything is local-first: no network or global-runtime writes happen implicitly.
+skills** (a code-defined catalog installed into `.metaproject/skills/gdskills/**`, plus
+stack-pack skills and rules) and **project skills** (packages under
+`.metaproject/project-skills/`). Around these it provides routing, resolution of the
+rules and skills a task must read, verification against repo evidence, auditable learning
+proposals, import, overlays, export/sync to runtimes, and JSON contract schemas with a
+built-in validator. Everything is local-first: no network or global-runtime writes happen
+implicitly. The user guide is [Rules](metaproject/rules.md),
+[Skills](metaproject/skills.md) and [Write your own](metaproject/extend.md).
 
 **CLI surface.** Dispatched by `skillsCommand`:
 
@@ -383,6 +389,12 @@ Everything is local-first: no network or global-runtime writes happen implicitly
 | `catalog [--profile minimal\|recommended\|full\|custom]` | bundled catalog Markdown |
 | `install [--profile ...]` | installs bundled skills/catalog/manifest/contracts (needs `.metaproject/`) |
 | `create <target>` / `generate <target>` | create a project-skill package (`--module`, `--name`, `--format`, `--dry-run`) |
+| `resolve-context --files <f> --for implement\|test\|review` | rules and skills a worker must read for these files, project ones first |
+| `references check` / `references suggest` | check or scaffold conditional-read declarations (`references.json`) |
+| `import --from <dir\|SKILL.md\|url>` / `import --rules <dir>` | bring an existing skill or a folder of rules into the project |
+| `update [<module>/<name>\|--all]` / `update --rules` | read imported skills or rules from their source again |
+| `remove <module>/<name>` / `remove --rule <ref>` | remove a project skill or rule |
+| `overlay install` / `overlay update` | install rules and skills from a team's folder or git repository |
 | `verify <skill-or-target>` / `verify --all` | verify against evidence, write report (`--dry-run`, `--json`) |
 | `learn <--from-*> --skill <m>/<s>` | create an auditable learning proposal (does NOT mutate SKILL.md) |
 | `learn apply <proposal.json>` | apply a proposal to SKILL.md + changelog, bump patch version |
@@ -398,12 +410,16 @@ to `recommended`).
 - `src/commands/skills.ts` — CLI router, arg parsing, route scoring, status aggregation, help.
 - `src/gdskills/catalog.ts` — `BUNDLED_GDSKILLS`, profile filtering, SKILL.md/catalog/manifest renderers.
 - `src/gdskills/install.ts` — installs bundled skills/rules/contracts.
+- `src/gdskills/context-resolver.ts` — `resolve-context`: layers, conditions, size cap, conditional reads.
+- `src/gdskills/import-skills.ts` — import, update and removal of skills and rules.
+- `src/gdskills/stack-rules-install.ts` — installs the rules of detected stack packs.
+- `src/gdskills/project-reviewers.ts` — finds project reviewers and their dispatch conditions.
 - `src/gdskills/project-skills.ts` — creates project-skill packages, owns `ProjectSkillRegistryEntry`.
 - `src/gdskills/resolve.ts` — resolves an input to a package root + registry entry.
 - `src/gdskills/verify.ts` — collects evidence signals, classifies freshness, writes reports.
 - `src/gdskills/learn.ts` — extracts lessons into proposals; applies reviewed proposals.
 - `src/gdskills/export.ts` / `sync.ts` — runtime artifact export + safety-checked sync.
-- `src/gdskills/contracts.ts` + `contracts/*.schema.json` — five schemas + hand-rolled validator.
+- `src/gdskills/contracts.ts` + `contracts/*.schema.json` — schemas + hand-rolled validator.
 
 **How it works.** **Bundled skills** are hardcoded via a `skill(...)` helper (name,
 category, purpose, workflow, triggers, profiles) and installed by rendering a
@@ -482,7 +498,7 @@ pass<warn<fail: any P0 → fail, regression ≥10 → fail (≥3 → warn), miss
 source → fail only under `--strict`, coverage below soft floor → warn. `strict` mode
 makes auto-mode importers return `missing` instead of spawning tools.
 
-**Block D addition (hotspots).** A churn×complexity **hotspot** signal
+**Hotspots.** A churn×complexity **hotspot** signal
 (`src/health/metrics/hotspot.ts`, `rankHotspots` — score = git churn × Σ per-function
 cyclomatic complexity, ranked score-desc) is folded **additively** into `healthScore`
 via `scoring.hotspotWeight`, which **defaults to `0`** — so default scores, the
@@ -546,7 +562,7 @@ but per-test extraction is approximate. The **strict gate** is the key rule:
 fallback isn't `"none"` — this makes the pre-push hook block. Note some declared
 config (`changedSelection.strategies` incl. `gdgraph`, `runner` mode) is **latent/aspirational** — not honored by current logic.
 
-**Block D additions (coverage-map TIA + smoke tier).** An opt-in **Test Impact
+**Coverage-map test selection and smoke tier.** An opt-in **Test Impact
 Analysis** (`src/testing/coverage-map.ts`, the `coverageMap` capability) selects tests
 **map-first** when a normalized `coverage-map.json` is present — intersecting changed
 files/lines against a `testFile → coveredFiles` map parsed from **existing** lcov /
@@ -581,7 +597,7 @@ mistakes, patterns, and more. Markdown files under `.metaproject/memory/` are th
 source of truth; the module reads, ranks, deduplicates, and consolidates them
 **deterministically** by default — pure token/trigram similarity over canonical
 Markdown (never a generated/inverted index), with an optional
-embedding rerank (Block C) that is opt-in and always degrades back to lexical. It is
+embedding rerank that is opt-in and always degrades back to lexical. It is
 an ADD/reconcile/consolidate memory layer implemented deterministically, and it feeds a "learning
 signal" (only `accepted` entries) into gdskills.
 
@@ -625,13 +641,12 @@ metadata, links, dedup, and conflicts; the generated catalog is optional and
 its absence is not an integrity failure. Note `reflect` and
 `relevant` bypass the `MemoryService` interface (5 of the 6 subcommands).
 
-**Block C additions (bitemporal + typing + embeddings).** Entries gained an optional
+**Validity dates, typing and embeddings.** An entry can carry an optional
 **bitemporal** header (`Class`, `Valid-From`, `Valid-To`, `Recorded-At`, `Supersedes`,
 `Superseded-By`) parsed by `store.ts`; queries return `current` entries by default
 and honor `--as-of <date>` for a point-in-time view, and `supersede.ts` records a
 **non-destructive** replacement (sets both sides + closes the old validity interval,
-idempotent — it never deletes). Entries authored before Block C omit these fields
-and parse exactly as before. **Memory typing** maps every type to a knowledge class
+idempotent — it never deletes). Entries without these fields are valid. **Memory typing** maps every type to a knowledge class
 via `MEMORY_CLASS_MAP` (`semantic`/`episodic`/`procedural`, total and defaulting to
 `semantic`); `inject.ts` splices accepted, current, `procedural`-class memory into
 task-implementer / flow prompts (`typing.injectClasses` defaults to `["procedural"]`).
@@ -685,7 +700,7 @@ deterministic mechanics; cognitive work is layered on by gdskills subagents
 | `task done <id> <taskId>` | mark a task done |
 | `owner set <id> --owner "<name>" --reason "<why>"` | set/change the flow's owner (accountable human, never inferred); appends a history event |
 | `ac confirm <id> <ACn> [--note "<evidence>"] [--signed-by "<name>"]` | confirm one acceptance criterion; appends a signature |
-| `ac update <id> --reason "<why>"` \| `ac update <id> --criterion ACn --text "<criterion>" --reason "<why>"` | re-freeze AC checksum, void prior confirmations; the `--criterion`/`--text` form (flow 293) additionally rewrites or appends that one criterion's line |
+| `ac update <id> --reason "<why>"` \| `ac update <id> --criterion ACn --text "<criterion>" --reason "<why>"` | re-freeze AC checksum, void prior confirmations; the `--criterion`/`--text` form additionally rewrites or appends that one criterion's line |
 | `implemented <id> --pr <url>` | `in-progress → implemented`, record draft PR |
 | `complete <id> [--comment] [--merged <commit>] [--signed-by "<name>"]` | run completion gates; pass → `done` (appends a completion signature and records the attempt's gate outcomes), fail → `in-progress` |
 | `close <id> --kind landed\|abandoned\|superseded --reason "<why>"` | operator-confirmed `→ closed`, recording why and a snapshot of the gates; refused on `done`, `closed`, and a flow that could complete normally or lacks only its confirmation token |
@@ -729,8 +744,8 @@ commit is contained in `origin/main`), (2b) base-branch (the PR or merge landed
 where the flow's recorded base said it should; reported as `not recorded` when
 the flow named no base), (3) tasks — **opt-in per package** (`gates.tasks`;
 older packages report `skipped`), (4) owner — **opt-in per package**
-(`gates.owner`, written by `flow init`; flows created before flow 289 report it
-`skipped` rather than being retroactively blocked) — fails while `flow.owner` is
+(`gates.owner`, written by `flow init`; flows without the setting report it
+`skipped`) — fails while `flow.owner` is
 unset, (5) folder-committed — **opt-in per
 package** (`gates.folderCommitted`, written by `flow init` from 0.3.53; older packages
 report it `skipped`, as does a non-git directory) — fails while the flow folder is not in
@@ -749,9 +764,9 @@ branch is a non-failing `branch-duplicate-id` warning) and an uncommitted folder
 non-failing `untracked` warning (not emitted in local mode). `passed = gates.every(g
 => g.status !== "fail")` — **skipped gates do not block**. `ac confirm` and
 `complete` each append a signature (who, when, what was signed, and the identity's
-basis — `stated`/`derived`/`unknown`; flow 289), and `complete` persists every
+basis — `stated`/`derived`/`unknown`), and `complete` persists every
 attempt's gate outcomes onto `FlowState.completionAttempts` regardless of pass/fail
-(flow 291) — `keryx governance report` reads both, plus review-round spend and the
+— `keryx governance report` reads both, plus review-round spend and the
 trigger spend ledger, into one cross-flow summary. Every mutation goes through
 `save()` which bumps `updatedAt`, pushes history, writes `flow.json`, and appends to
 `journal.md`. The service is constructed with `FlowServiceDeps` (`tracker`,
@@ -955,11 +970,11 @@ signals) and from `security-audit` (dependency/committed-secret scanning): this
 module protects prompts, external content, generated outputs, and `.metaproject/`
 artifacts. It is **deterministic by default** (rule + entropy detectors; the model
 backends are opt-in and default off) and **leak-safe** — findings never carry raw
-sensitive values, only fixed-width masks and local-only HMAC hashes. The shipped
-scope is spec §16 **Phase 1+2+3** (engine + CLI + write-seam integrations), extended
-by roadmap-2026 **Block E** with modern exfil/PII detectors, a multi-runtime hook
-registry, a red-team eval harness, and **opt-in** model backends (below); the
-always-on gateway mode (Phase 4) remains **not** implemented.
+sensitive values, only fixed-width masks and local-only HMAC hashes. It
+consists of the engine, the CLI, write-seam integrations, exfiltration and PII
+detectors, a multi-runtime hook registry, a red-team eval harness, and **opt-in** model
+backends (below). An always-on gateway is **not** implemented; the `gateway` mode value
+behaves like `enforced`.
 
 **CLI surface.** Dispatched by `securityCommand`:
 
@@ -1025,13 +1040,13 @@ outside the tool), the mode is downgraded, or a policy is disabled — each also
 appends an incident. Reports are written to `data/security/artifacts/latest.{md,json}`;
 `report`/`gate` read that artifact and never re-scan.
 
-**Block E additions (roadmap-2026 hardening).** Modern data-exfiltration detectors
+**Exfiltration, PII and model backends.** Data-exfiltration detectors
 (`src/security/detect/exfil.ts`) flag markdown-image / auto-render **EchoLeak**-style
 leaks (CVE-2025-32711) against a `policies.egress.allowlist` (deny-by-default), and
-`egress.ts` adds always-on **SSRF / cloud-metadata** host detection (RFC-1918 /
-loopback / link-local / `metadata.google.internal`). Structured-PII validators are now
+`egress.ts` has always-on **SSRF / cloud-metadata** host detection (RFC-1918 /
+loopback / link-local / `metadata.google.internal`). Structured-PII validators are
 **checksum-verified** (`detect/pii.ts`: IBAN mod-97, credit-card Luhn, US-SSN range,
-IP) so invalid-checksum candidates are not flagged. Agent hooks became **multi-runtime**
+IP) so invalid-checksum candidates are not flagged. Agent hooks are **multi-runtime**
 (`agent-hooks/runtimes.ts`: claude / cursor / windsurf / generic-mcp), and a
 labeled-corpus **red-team eval harness** (`eval/harness.ts`, `security eval [--corpus
 <injection\|exfil\|structured-pii\|secret\|all>] [--with-model]`) proves detection
@@ -1042,8 +1057,8 @@ Asset Resolver: a **Prompt Guard 2** injection adapter (`detect/injection/adapte
 `backends.piiModel`). All remain leak-safe and degrade to the deterministic rule
 detectors when a dependency/asset is unavailable.
 
-**Audit remediation 2 (flow 355, security depth).** `redactSensitiveText`
-(`redact.ts`) now runs the entropy detector — the SAME thresholds `keryx
+**Entropy redaction.** `redactSensitiveText`
+(`redact.ts`) runs the entropy detector — the SAME thresholds `keryx
 security scan` uses — after the pattern pass, so an opaque high-entropy
 credential with no named prefix (a bearer token, a raw key) is masked as
 `[REDACTED:entropy]` instead of reaching the model unredacted; a small set of
@@ -1085,11 +1100,10 @@ checksum, `fs/promises`, `path`) + internal `lib/fs`, `lib/args`, `lib/json`,
 `lib/ui`. `init`/`update` scaffold the config, `modules/security.md`, and
 `core/security/README.md` via `security/templates.ts`.
 
-**Write-seam integrations (Phase 3).** A shared in-process guard
+**Write-seam integrations.** A shared in-process guard
 (`src/security/guard.ts`, exporting `guardOutput` / `redactRaw` /
-`securityFlowGate` / `formatGuardWarning`) wraps the frozen Phase 1+2 engine and is
-now called at **five write seams** — the first real inbound calls into this module
-from other modules:
+`securityFlowGate` / `formatGuardWarning`) wraps the engine and is
+called by other modules at **five write seams**:
 
 - **memory ingest** (`src/memory/ingest.ts`, `target: memory`) — before writing each accepted entry;
 - **wiki collect** (`src/wiki/service.ts`, `target: wiki`) — before writing a collected draft;
@@ -1104,7 +1118,7 @@ category+count reason**; **disabled is a zero-cost no-op**. The guard degrades t
 engine error, imports only from the engine + shared libs (so the seam stays
 acyclic), and never leaks raw content into reasons or logs.
 
-**Hooks (Phase 4).** Two optional hooks extend enforcement to surfaces outside
+**Hooks.** Two optional hooks extend enforcement to surfaces outside
 `keryx`'s own workflows. Both are offered by `init` **only when `security` is
 enabled**, default on (confirm prompt; accepted under `--yes`), and no-op when the
 module is disabled. Both honor `config.mode` — **advisory (the default) warns but
@@ -1137,7 +1151,7 @@ never blocks; enforced/ci/gateway block**.
 
 ## mcp
 
-**Purpose.** `mcp` (Block A, roadmap-2026) is a **new, opt-in, cross-cutting module**
+**Purpose.** `mcp` is an **opt-in, cross-cutting module**
 that exposes keryx's existing module **service facades** over the **Model Context
 Protocol** so an external agent can call them as MCP **Tools** and read generated
 `.metaproject/` artifacts as read-only MCP **Resources**. It adds no new domain logic:
