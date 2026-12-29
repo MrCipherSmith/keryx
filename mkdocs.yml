@@ -80,6 +80,13 @@ markdown_extensions:
           class: mermaid
           format: !!python/name:pymdownx.superfences.fence_code_format
 
+# Short pages at an old address. They stay for links from outside and from the
+# program itself, and point to the page that has the text now.
+not_in_nav: |
+  /team-hub.md
+  /guides/team-hub-remote-sessions.md
+  /guides/team-hub-session-sync.md
+
 nav:
   # `README.md` is deliberately absent, see `exclude_docs` above. Every other
   # page must be listed: `validation.nav.omitted_files` fails the build when one
@@ -100,6 +107,12 @@ nav:
       - Make and share a page with folios: guides/desktop-folios.md
       - Telegram module internals: desktop-telegram-module.md
   - Metaproject:
+      - metaproject/index.md
+      - Rules: metaproject/rules.md
+      - Skills: metaproject/skills.md
+      - "Write your own rules, skills and agents": metaproject/extend.md
+      - Everyday commands: metaproject/tools.md
+      - Update keryx and keep your changes: metaproject/updates.md
       - Workspace and lifecycle: workspace-and-lifecycle.md
       - Give an agent context: guides/give-an-agent-context.md
       - Make agents follow my project rules: guides/apply-project-rules.md
@@ -110,7 +123,6 @@ nav:
       - Self-learning loop: learning.md
       - Move skills, rules and memory between projects: guides/portability.md
       - "Shared Agent Context (experimental)": guides/shared-agent-context.md
-      - Write a rubric eval scenario: guides/write-a-rubric-scenario.md
       - Module reference: modules.md
   - Shell:
       - Choose an approval mode: guides/permission-modes.md
@@ -133,10 +145,18 @@ nav:
       - Commands by task: commands-by-task.md
       - CLI reference: cli-reference.md
   - Team Hub:
-      - How it works: team-hub.md
-      - Install and operate: team-hub-deployment.md
-      - "Run sessions on your machines (beta)": guides/team-hub-remote-sessions.md
-      - Session sync: guides/team-hub-session-sync.md
+      - hub/index.md
+      - Install the Team Hub: hub/install.md
+      - The web application: hub/web-app.md
+      - Connect a project: hub/project-context.md
+      - Publish a folio: hub/folios.md
+      - Connect a machine: hub/machines.md
+      - "Remote sessions (beta)": hub/remote-sessions.md
+      - Session sync: hub/session-sync.md
+      - Session sync reference: hub/session-sync-reference.md
+      - Access and security: hub/access-and-security.md
+      - Operate the Hub: hub/operations.md
+      - Upgrade notes and releasing: team-hub-deployment.md
       - "Как устроен Team Hub (RU)": team-hub.ru.md
   - Guides:
       - Manage work:
@@ -167,3 +187,4 @@ nav:
           - Playbook for an agent that installs keryx: agent-installation-playbook.md
   - Internals:
       - Architecture: architecture.md
+      - Write a rubric eval scenario: guides/write-a-rubric-scenario.md

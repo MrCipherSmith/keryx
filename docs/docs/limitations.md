@@ -9,7 +9,7 @@ each gap actually costs you, and what to use instead.
 | Limitation | Impact | Alternative |
 |------------|--------|-------------|
 | Remote approvals need a tool registry | The stock `keryx serve` registers no tools, so it raises no approvals; with a registry an `ask` becomes a pending approval answered over `/v1/approvals` or `keryx approvals` | Run tool-using turns locally |
-| Team Hub remote sessions are a beta | Live multi-machine, public Cloudflare Access and real-provider checks are pending owner verification; macOS and Linux, the native Keryx agent only, review-only results | Run the session locally with `keryx shell`; see [the limitations list](guides/team-hub-remote-sessions.md#known-limitations) |
+| Team Hub remote sessions are a beta | Live multi-machine, public Cloudflare Access and real-provider checks are pending owner verification; macOS and Linux, the native Keryx agent only, review-only results | Run the session locally with `keryx shell`; see [the limitations list](hub/remote-sessions.md#known-limitations) |
 | `harness exec --allowed-domains` is macOS-only | The interactive/general sandbox's domain-level egress policy, credential masking and TLS termination refuse to run on Linux | Filesystem containment and network on/off work on both; a *scheduled agent-task*'s own `network: "allowlist"` is a separate mechanism, Linux-only |
 | No bundled embedding runtime | No semantic ranking in memory search | Lexical memory search remains fully available |
 | No bundled ML security classifiers | Detection is rules plus entropy, not a model | Deterministic detectors run on the full corpus and are evaluated in CI |
@@ -225,7 +225,7 @@ Boundaries that hold:
 ## Team Hub remote sessions are a beta
 
 A Team Hub can start a headless Keryx session on a machine you enrolled (see
-[Run Keryx sessions on your machines from Team Hub](guides/team-hub-remote-sessions.md)).
+[Run Keryx sessions on your machines from Team Hub](hub/remote-sessions.md)).
 Tools run in those sessions, and their approvals are answered in the Hub web UI.
 That is a different path from the `keryx serve` HTTP routes described above, which
 still register no tools.

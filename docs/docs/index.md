@@ -26,6 +26,14 @@ The macOS app: sessions, approvals, changes, pull request reviews, flows, a buil
 
 The `.metaproject/` folder: what is in it, how rules and skills work, and how to add your own.
 
+- [Overview](metaproject/index.md)
+- [Rules](metaproject/rules.md) and [skills](metaproject/skills.md): where they live and when an agent reads them
+- [Write your own rules, skills and agents](metaproject/extend.md)
+- [Everyday commands](metaproject/tools.md): graph, wiki, memory, health, tests, security
+- [Update keryx and keep your changes](metaproject/updates.md)
+
+In detail:
+
 - [Workspace and lifecycle](./workspace-and-lifecycle.md)
 - [Give an agent context about my repository](guides/give-an-agent-context.md)
 - [Make agents follow my project's own rules](guides/apply-project-rules.md)
@@ -36,7 +44,6 @@ The `.metaproject/` folder: what is in it, how rules and skills work, and how to
 - [The self-learning loop](./learning.md)
 - [Move skills, rules, agents and memory between projects](guides/portability.md)
 - [Shared Agent Context](guides/shared-agent-context.md) (experimental)
-- [Write a rubric eval scenario](guides/write-a-rubric-scenario.md)
 - [Module reference](./modules.md)
 
 ## Shell
@@ -67,10 +74,15 @@ The `.metaproject/` folder: what is in it, how rules and skills work, and how to
 
 A server you host that shares context, sessions and results between machines and people.
 
-- [How it works](./team-hub.md) ([на русском](./team-hub.ru.md))
-- [Install and operate it](./team-hub-deployment.md)
-- [Run sessions on your machines from the Hub](guides/team-hub-remote-sessions.md) (beta)
-- [Session sync](guides/team-hub-session-sync.md)
+- [Overview](hub/index.md) ([на русском](./team-hub.ru.md))
+- [Install it](hub/install.md) and [operate it](hub/operations.md)
+- [The web application](hub/web-app.md)
+- [Connect a project](hub/project-context.md) and [connect a machine](hub/machines.md)
+- [Publish a folio](hub/folios.md)
+- [Remote sessions](hub/remote-sessions.md) (beta)
+- [Session sync](hub/session-sync.md) and its [reference](hub/session-sync-reference.md)
+- [Access and security](hub/access-and-security.md)
+- [Upgrade notes and releasing](./team-hub-deployment.md)
 
 ## Guides
 
@@ -112,6 +124,7 @@ A server you host that shares context, sessions and results between machines and
 ## About keryx itself
 
 - [Architecture](./architecture.md)
+- [Write a rubric eval scenario](guides/write-a-rubric-scenario.md) for keryx's own stack packs
 - [Changelog](https://github.com/MrCipherSmith/keryx/blob/main/CHANGELOG.md) and [releases](https://github.com/MrCipherSmith/keryx/releases)
 - [Contributing](https://github.com/MrCipherSmith/keryx/blob/main/CONTRIBUTING.md)
 

@@ -12,7 +12,7 @@ Create a flow: reject negative amounts in the payment form.
 
 The agent loads the `flow-orchestrator` skill, writes the description and the acceptance criteria, and works through the tasks. The same words work in Claude Code, Codex and other agents that can start subagents. Follow the flow with `/flows` in the shell or on the Flows board in Desktop.
 
-If the checkout is connected to a [Team Hub](../team-hub.md), `/task` in the shell opens a short form and the Hub creates and starts the flow.
+If the checkout is connected to a [Team Hub](../hub/index.md), `/task` in the shell opens a short form and the Hub creates and starts the flow.
 
 Read the criteria before the work starts. They decide when the flow is done.
 

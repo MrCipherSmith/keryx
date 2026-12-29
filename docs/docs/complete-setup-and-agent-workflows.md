@@ -813,7 +813,7 @@ Operator guide: [Shared Agent Context](guides/shared-agent-context.md).
 | `keryx sessions list --hub [--json]` | List the sessions stored on the Team Hub that you may read. |
 | `keryx sessions pull <hub-session-id> [--into <path>] [--yes] [--json]` | Restore a Hub session as a new local session. |
 | `keryx sessions share <id> --project \| --private [--json]` | Set who can read a session you own on the Hub. |
-| `keryx sessions forget <id> [--yes] [--json]` | Delete the Hub copy of a session you own; the local session stays. See the [session sync guide](guides/team-hub-session-sync.md). |
+| `keryx sessions forget <id> [--yes] [--json]` | Delete the Hub copy of a session you own; the local session stays. See the [session sync guide](hub/session-sync.md). |
 | `keryx harness run --provider <p> --model <m> [--record <path>] "<prompt>"` | One prompt through the run loop, non-interactively. |
 | `keryx harness exec [containment flags] -- <path> [args...]` | Run a subprocess under the OS sandbox. |
 | `keryx harness extension --spec <path>` / `wave --spec <path>` | Run a declared extension, or a bounded multi-agent wave. |

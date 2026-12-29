@@ -110,7 +110,7 @@ See [Keryx Desktop](docs/docs/desktop-app.md).
 |---|---|
 | Understand the parts and choose what you need | [How the parts fit together](docs/docs/concepts.md) |
 | Go through the first run step by step | [Onboarding](docs/docs/onboarding.md) |
-| Make agents follow your rules, add your own skills | [Make agents follow my project's own rules](docs/docs/guides/apply-project-rules.md) |
+| Make agents follow your rules, add your own skills | [Metaproject: rules, skills and how to extend them](docs/docs/metaproject/index.md) |
 | Find a command | `keryx help`, or [Commands by task](docs/docs/commands-by-task.md) |
 | Fix a problem | `keryx doctor`, or [Troubleshooting](docs/docs/troubleshooting.md) |
 
@@ -272,8 +272,8 @@ and a list of other providers you can edit. See
 A server you host that shares project context, sessions, flows and folios between
 machines and people. You can start and approve work on your own machines from a
 browser or a phone. It never runs an agent itself. See
-[how it works](docs/docs/team-hub.md) and
-[how to install it](docs/docs/team-hub-deployment.md).
+[how it works](docs/docs/hub/index.md) and
+[how to install it](docs/docs/hub/install.md).
 
 ## Remote entry (opt-in, off by default)
 

@@ -296,7 +296,7 @@ test("skills eval/judge-check/stocktake --help print dedicated help and do nothi
 test("the docs index lists exactly the guides the mkdocs nav publishes", async () => {
   const [index, mkdocs] = await Promise.all([readFile(DOCS_INDEX, "utf8"), readFile(MKDOCS, "utf8")]);
 
-  const navGuides = new Set(Array.from(mkdocs.matchAll(/guides\/([a-z0-9-]+\.md)/g), (m) => m[1]));
+  const navGuides = new Set(Array.from(mkdocs.matchAll(/: guides\/([a-z0-9-]+\.md)$/gm), (m) => m[1]));
   const indexGuides = new Set(Array.from(index.matchAll(/guides\/([a-z0-9-]+\.md)/g), (m) => m[1]));
 
   // Same scrape guard as above.
