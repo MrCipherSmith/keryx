@@ -83,7 +83,8 @@ Then edit the copy. From now on keryx reads yours:
 - .metaproject/rules/project/core/tdd-workflow.mdc — project rule, replaces-bundled, … (shadows .metaproject/rules/core/tdd-workflow.mdc)
 ```
 
-Never edit `rules/core/` itself: [the next `keryx update` removes the edit](updates.md#what-update-does-with-your-edits).
+Do not edit `rules/core/` itself: [the next `keryx update` replaces the file](updates.md#what-update-does-with-your-edits)
+and only keeps a copy of your version.
 
 ### Make a long document required only sometimes
 
@@ -143,11 +144,15 @@ With this line, `resolve-context --for test --task-type store_logic` lists it as
 `must_read`. To select by path instead, use `keryx skills create <path>` and copy
 your text into it.
 
-`keryx skills update testing/our-tests` reads the source again.
+`keryx skills update testing/our-tests` reads the source again and replaces `SKILL.md`.
+If you edited the imported copy, your version is saved first, and the output says where:
 
-!!! warning "`skills update` replaces `SKILL.md`"
-    If you edited the imported copy, the edit is lost: there is no warning and no
-    backup. Change the source, or commit your edit before you update.
+```text
+- testing/our-tests: updated — registered for `keryx skills route`; not auto-injected into flow-orchestrator
+  - warning: SKILL.md was edited in this project; your version is saved at .metaproject/data/gdskills/project-skill-backups/testing/our-tests/SKILL.md
+```
+
+It is better to change the source, so that the next update brings your text back.
 
 ### Write text that changes something
 
@@ -300,4 +305,4 @@ command again with `--allow-flagged`.
 | `reads as prose, not a routing key` | Give `create` a path or a short name, and put the sentence in `--note` |
 | `cannot infer module` | Add `metadata.category` or pass `--module` |
 | The reviewer runs on every review | Add `metadata.paths` |
-| The change to a keryx rule or skill is gone | It was edited in place. See [Update keryx and keep your changes](updates.md) |
+| The change to a keryx rule or skill is gone | It was edited in place and `update` replaced it. [Get the edit back](updates.md#get-an-edit-back) |
