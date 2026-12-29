@@ -37,9 +37,14 @@ mockIPC(
     if (method === undefined || id === undefined) return null;
     if (method === "session/prompt") {
       prompts.push((params.prompt as { text: string }[])[0]!.text);
-      const update = { sessionUpdate: "tool_call", toolCallId: `t${++calls}`, title: "edit_file", kind: "edit", status: "completed", rawInput: { path: edits } };
+      // As keryx's own agent does it.
+      const toolCallId = `t${++calls}`;
+      const patch = `--- a/${edits}\n+++ b/${edits}\n@@ -1 +1 @@\n-a\n+b\n`;
+      const update = { sessionUpdate: "tool_call", toolCallId, title: "apply_patch", name: "apply_patch", kind: "edit", status: "in_progress", rawInput: { patch } };
+      const done = { sessionUpdate: "tool_call_update", toolCallId, status: "completed" };
       if (editsOnce) edits = "src/server.ts";
       await send({ method: "session/update", params: { sessionId: params.sessionId, update } });
+      await send({ method: "session/update", params: { sessionId: params.sessionId, update: done } });
       await send({ id, result: { stopReason } });
       return null;
     }

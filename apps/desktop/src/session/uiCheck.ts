@@ -1,4 +1,5 @@
 import { toolOf } from "./browserRun";
+import { patchFiles } from "./patch";
 import type { Item } from "./reducer";
 
 /** What the agent is asked after a turn that changed the UI, when the project has the check on. */
@@ -14,7 +15,11 @@ const LOOKED = /(^|[^a-z])browser_(run|snapshot|screenshot|click)$/;
 
 function changedFiles(item: Extract<Item, { kind: "tool" }>): string[] {
   const input = item.rawInput;
-  const named = typeof input === "object" && input !== null ? [Reflect.get(input, "path"), Reflect.get(input, "file_path")] : [];
+  const arg = (name: string): unknown => (typeof input === "object" && input !== null ? Reflect.get(input, name) : undefined);
+  // keryx's own agent edits with `apply_patch`, which names its files only in the patch.
+  const patch = arg("patch");
+  const patched = typeof patch === "string" ? (patchFiles(patch) ?? []).map((f) => f.path) : [];
+  const named = [arg("path"), arg("file_path"), ...patched];
   const diffs = item.content.flatMap((c) => (c.type === "diff" ? [c.path] : []));
   return [...diffs, ...(item.toolKind === "edit" ? named : [])].filter((p): p is string => typeof p === "string");
 }

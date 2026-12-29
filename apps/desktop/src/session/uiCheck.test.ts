@@ -12,6 +12,9 @@ const run = tool("use_tool", { rawInput: { tool_name: "keryx-panels__browser_run
 test("a turn that changed the UI wants the check, once the agent has not looked itself", () => {
   expect(wantsUiCheck([user, edit("src/App.tsx")])).toBe(true);
   expect(wantsUiCheck([user, tool("Write", { content: [{ type: "diff", path: "/p/a.css", oldText: null, newText: "" }] })])).toBe(true);
+  const patch = (...files: string[]) => tool("apply_patch", { toolKind: "edit", rawInput: { patch: files.map((f) => `--- /dev/null\n+++ b/${f}\n@@ -0,0 +1 @@\n+x\n`).join("") } });
+  expect(wantsUiCheck([user, patch("src/server.ts", "src/App.tsx")])).toBe(true);
+  expect(wantsUiCheck([user, patch("src/server.ts", "src/App.test.tsx")])).toBe(false);
   expect(wantsUiCheck([user, edit("src/App.tsx"), run])).toBe(false);
   expect(wantsUiCheck([user, edit("src/App.tsx"), tool("mcp__keryx-panels__browser_snapshot")])).toBe(false);
   // Changed again after it looked.
