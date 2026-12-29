@@ -2,10 +2,9 @@
 
 keryx's own shell, TUI, and `harness run` already keep a private, task-local
 scratchpad while they work — Anchors, a live Course pointer, and
-model-written Seeds, living in `slate.json` next to the session. Until now
-that scratchpad was internal: only keryx's own runtime could open one.
+model-written Seeds, living in `slate.json` next to the session.
 
-Three MCP tools change that. Any MCP-connected harness — Claude Code, Codex,
+Three MCP tools open the same thing to others. Any MCP-connected harness — Claude Code, Codex,
 or anything else that speaks MCP — can open a slate of its own,
 `externalSessionId`-scoped and never shared with a different id, write draft
 Seeds into it, and close it into the same Shared Agent Context propose /
@@ -15,11 +14,11 @@ review pipeline a keryx-native session already uses.
     This covers the external-hand surface only — `slate.open` /
     `slate.writeSeed` / `slate.close` (module `slate`, `src/mcp/tools.ts`,
     storage in `src/session/external-slate.ts`). keryx's own internal Slate
-    lifecycle (Anchors/Course/Seeds inside a `keryx shell` turn) predates
-    this — see [`/goal`](goal.md) for the deterministic-start / autonomous-
+    lifecycle (Anchors/Course/Seeds inside a `keryx shell` turn) is separate:
+    see [`/goal`](goal.md) for the deterministic-start / autonomous-
     continuation entry point, or
     [`docs/requirements/slate/`](https://github.com/MrCipherSmith/keryx/tree/main/docs/requirements/slate)
-    for the full spec (SLATE-1…21 shipped, this page covers SLATE-22…26).
+    for the full spec.
 
 ## The three tools
 
@@ -221,20 +220,17 @@ as before and write no Trail into a slate another holder owns.
 Seeds are unchanged: never injected, review-bound. `slate_read` only gained
 fields.
 
-## Not shipped (do not treat as current)
+## Limits
 
-- Sharing an open slate between clients — the pre-existing non-goal this
-  surface was built to *not* violate. It extends who may open a private
-  slate, never whether one is shared.
-- Trust scoring, or any automated handling that treats
+- An open slate is never shared between clients.
+- There is no trust scoring, or any automated handling that treats
   `trust: "external-unverified"` as a signal to act on.
-- `origin.harness` rendered in the CLI `workspace review` output or the TUI
-  review modal — the field exists in the evidence today; the review-surface
-  rendering of it is still open.
+- `origin.harness` is stored in the evidence, but `workspace review` and the TUI
+  review modal do not show it.
 
 ## Where to go next
 
 - [Shared Agent Context](shared-agent-context.md) — the propose / review
   pipeline every closed slate with a bound workspace dispatches into.
 - [Requirements: Slate](https://github.com/MrCipherSmith/keryx/tree/main/docs/requirements/slate) —
-  full spec, acceptance criteria, and the SLATE-1…26 history.
+  full spec and acceptance criteria.

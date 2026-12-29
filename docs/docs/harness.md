@@ -75,7 +75,7 @@ scope.
 Compaction (`/compact`) shortens the model window and keeps the archive intact:
 an entry never disappears.
 
-## The policy engine — three answers, not two
+## The policy engine: three answers, not two
 
 `allow`, `ask`, `deny` over seven risk classes: read, write, shell, network,
 credential, delegate, destructive. Path and command rules sit underneath. Shell
@@ -103,7 +103,7 @@ credentials-touching command, which no mode ever auto-approves; it also answers
 the agent's own questions by picking the recommended option and saying so, while
 questions about irreversible or untrusted actions still ask you). Set it with
 `keryx shell --trust`/`--auto`, or the `/mode` command once inside a session.
-Full reference, including exactly where the per-project default is stored:
+Introduction: [Approvals and modes](shell/approvals-and-modes.md). Full reference, including exactly where the per-project default is stored:
 [Choose an approval mode](guides/permission-modes.md).
 
 This layer never reaches `harness run`/`harness exec`/`keryx serve` or the
@@ -192,7 +192,7 @@ committed under `fixtures/external/live/` for `antigravity-cli`
 itself, not by hand), `claude-cli` and `codex-cli` (`2026-09-29`; the `codex-cli`
 capture is a usage-limit failure, not a successful run).
 
-#### `agy` — install, login, consent, data collection
+#### `agy`: install, login, consent, data collection
 
 Google's Antigravity CLI is a third one-way line-stream agent, reached through
 its own documented headless print mode. It needs three things beyond the
@@ -484,7 +484,7 @@ Stated here rather than left to be discovered:
   all) — see
   [what this deliberately does not do](#what-this-deliberately-does-not-do).
 
-## Shell smoke fixes (flow 406)
+## Shell tasks, notices and usage lines
 
 - `/tasks` lists this session's supervised shell tasks in both TUI and readline.
   `/tasks output <task_id> [cursor]` reads retained output without consuming the
@@ -498,5 +498,4 @@ Stated here rather than left to be discovered:
   derived only when both counters are present; missing counters mean unknown,
   not zero. Token counts alone are not a price calculation.
 - Subagent preparation is visible before configuration/model setup awaits;
-  setup failures terminate the fleet row. Startup latency reduction is not
-  claimed without measurement.
+  setup failures terminate the fleet row.
