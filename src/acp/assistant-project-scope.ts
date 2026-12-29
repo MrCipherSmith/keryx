@@ -137,11 +137,11 @@ export interface AssistantProjectScopeInput extends AssistantKeryxDeps {
 /** The workspace-bound tools this module rebinds (and only when the roster offered them). */
 export const PROJECT_SCOPED_NAMES: ReadonlySet<string> = new Set(["schedule_create", "schedule_list"]);
 
-/** Workspace-bound tools the assistant roster drops: see the header (`search_code` writes gdctx logs where it searches). */
-export const ASSISTANT_DROPPED_NAMES: ReadonlySet<string> = new Set(["search_code"]);
+/** Workspace-bound tools the assistant roster drops: see the header (`search_code` writes gdctx logs where it searches). A flow is discussed in its project's own session, so `flow_draft` stays there. */
+export const ASSISTANT_DROPPED_NAMES: ReadonlySet<string> = new Set(["search_code", "flow_draft"]);
 
 /**
- * The assistant roster: `tools` without `search_code`, every workspace-bound project tool replaced by its
+ * The assistant roster: `tools` without {@link ASSISTANT_DROPPED_NAMES}, every workspace-bound project tool replaced by its
  * project-scoped copy, plus
  * `keryx_query` and, when the roster offers operator cards, the keryx card tools.
  */
