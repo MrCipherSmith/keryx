@@ -1,6 +1,6 @@
 # Explore project knowledge in Keryx Desktop
 
-Open **Metaproject** in a project window, or press **⌘6**. Use **Graph** to
+Open **Metaproject** in a project window, or press **⌘4**. Use **Graph** to
 trace relationships between project objects and **Wiki** to read articles.
 Each view remembers its own search and selection. **Back** steps back through
 the items you selected, not only through view switches, and restores the
@@ -30,8 +30,8 @@ keryx openspec show openspec/specs/review/spec.md --json
 
 ## Set up the project
 
-1. Install [Keryx Desktop and its matching CLI](../desktop-app.md#install).
-   In Desktop, use **Open Folder…** to open the repository or worktree you
+1. Install [Keryx Desktop and its matching CLI](../desktop/install.md).
+   In Desktop, use **Add Project…** to open the repository or worktree you
    want to explore.
 2. If the repository already has a `.metaproject/`, use that workspace.
    Otherwise, initialize it from the repository root.
@@ -161,18 +161,19 @@ If the check of the selected CLI fails, the explorer shows the error with a
 
 ## Trace relationships in Graph
 
-![Graph view with the file src/bus/leases.ts selected: twelve importing files, the Agent Bus wiki page that describes it and its module bus on the left, the four files it imports on the right, group captions, a legend under the graph, and the details panel open on its Relationships tab](../images/desktop-metaproject/graph.jpg)
+![Graph view with the file src/lib/order.ts selected: the two files that import it and its module on the left, the two files it imports on the right, a legend under the graph, and the details panel open on its Relationships tab](../images/desktop/metaproject-graph.png)
 
 The graph shows a local neighborhood of the selected item in columns. What
 points at the selected item is on its left, and what it points at is on its
-right. In the picture, `src/bus/leases.ts` is selected: the files that import
-it, the Agent Bus page that describes it and its module are on the left, and
-the four files it imports are on the right. With **2 steps**, items one step
+right. In the picture, `src/lib/order.ts` of a small example project is
+selected: the two files that import it and its module are on the left, and the
+two files it imports are on the right. A wiki page that describes the file
+would be on the left too. With **2 steps**, items one step
 further out sit in additional columns beyond those, drawn fainter. The
 header row above the graph shows its caption, the zoom controls and the
 **Filters** button.
 
-1. Select a starting item, such as `src/bus/leases.ts`. The graph shows
+1. Select a starting item, such as `src/lib/order.ts`. The graph shows
    what points to it and what it points at. Use **Filters** to follow only one
    direction.
 2. Select **Filters** in the header row of the graph, next to the zoom
@@ -249,7 +250,7 @@ when you need to see which modules use its direct consumers.
 
 ## Read and follow links in Wiki
 
-![Wiki view showing the Agent Bus article with its repository path and a View in Graph button, and the catalog list on the left headed Catalog · 100 of 125](../images/desktop-metaproject/wiki.jpg)
+![Wiki view with an Order flow article, its repository path and a View in Graph button, and the pages grouped by type on the left](../images/desktop/metaproject-wiki.png)
 
 Select **Wiki** in the view switcher to read a page. Wiki keeps its own
 search and selection, separate from Graph. Expand **Relationships** below the

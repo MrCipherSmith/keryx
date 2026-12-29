@@ -15,6 +15,8 @@ You need Keryx Desktop and a connected model provider. No bot and no background 
 
 Questions and approvals appear as cards in the chat. To get them on your phone as well, set up [the assistant's own bot](#telegram-the-assistants-own-bot).
 
+![Assistant chat: an answer about open sessions, then a card "Open a new session in orchard and send this?" with No and Yes, and the Status panel on the right](../images/desktop/assistant-request.png)
+
 ## What the assistant chat is
 
 - One chat per app, not per project. It is never listed as a project.
@@ -58,7 +60,7 @@ The shell tools follow the permission mode of the chat session:
 
 The chat starts in **trust** in Keryx Desktop. A mode you pick is remembered for the next time. A turn that holds untrusted content, such as one after `sessions_list` or after a command the chat ran, still asks.
 
-The chat can act outside its workspace, so choose the mode with that in mind. See [Permission modes](../desktop-app.md#permission-modes).
+The chat can act outside its workspace, so choose the mode with that in mind. See [Permission modes](../desktop/approvals.md#permission-modes).
 
 Session names come from other processes, so `sessions_list` results are treated as untrusted. After the chat calls `sessions_list` in a turn, every tool that is not read-only asks you again for the rest of that turn, even in **trust** and **auto**. This includes `project_session_send`.
 
@@ -327,7 +329,7 @@ The assistant's Telegram messages start with an icon and a bold header: 👤 You
 - **Voice out.** A turn that came from a voice message is answered with a short spoken recap (a voice note and a 🔊 quote). The model is told this, so it does not say it cannot reply by voice.
 - **In the app.** A message that came from Telegram shows a Telegram mark, the topic name, a mic for a voice note, a label for each file, and "Forwarded" for a forwarded message. The assistant chat has the same voice controls as a project session: dictation into the composer, reading replies aloud, and the speaker button under each reply.
 
-## Configure it in Settings → Assistant
+## Configure the assistant in Settings
 
 Open **Settings** and choose the **Assistant** tab. It works without a project open, from a project window or from the welcome screen. Each section reads the saved values when the tab opens and shows what was saved after you press Save.
 
