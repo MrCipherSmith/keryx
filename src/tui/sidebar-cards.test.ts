@@ -465,11 +465,11 @@ otuiTest("Work focuses the current session decision without answering it, throug
     const sidebar = () => sidebarRows(h).join("\n");
     try {
       await h.flush();
-      expect(sidebar()).not.toContain("Нужно ваше решение");
+      expect(sidebar()).not.toContain("Your decision needed");
       const question = choose("Which checkout?", true);
       const approval = choose("Approve the patch?");
       await h.flush();
-      expect(sidebar()).toContain("Нужно ваше решение");
+      expect(sidebar()).toContain("Your decision needed");
       expect(sidebar()).toContain("Which checkout?");
       expect(sidebar()).not.toContain("Approve the patch?");
       const row = byId(h, "sb-work-decision");
@@ -502,7 +502,7 @@ otuiTest("Work focuses the current session decision without answering it, throug
       expect(await approval).toEqual({ kind: "id", id: "cancel" });
       geo.setMode("default");
       await h.flush();
-      expect(sidebar()).not.toContain("Нужно ваше решение");
+      expect(sidebar()).not.toContain("Your decision needed");
     } finally {
       signal.abort();
       host.destroy();

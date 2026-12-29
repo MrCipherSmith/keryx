@@ -46,6 +46,12 @@ export interface ApprovalGateInput {
    */
   destructive: boolean;
   /**
+   * The command loses work or releases something (`losesWork`, `src/lib/work-loss.ts`): a recursive delete,
+   * `git reset --hard`, `npm publish`. `trust` asks before it; unlike {@link destructive} it may be remembered as
+   * written. Optional; `undefined` behaves like `false`.
+   */
+  losesWork?: boolean;
+  /**
    * The action touches the agent's own credential/permission files
    * (`touchesAgentCredentials`) — mirrors `ApprovalMeta.credentials`.
    */
@@ -116,7 +122,8 @@ export type ApprovalGateDecision = "auto" | "ask" | "deny";
  *   - `ask`   — unchanged today's behavior; only `read` skips the prompt.
  *   - `trust` — auto-approve unless the action is `destructive` (static risk
  *     or per-action escalation — per-command for `shell`/`destructive`,
- *     per-patch-target for `write`); a destructive action still asks.
+ *     per-patch-target for `write`) or loses work (`losesWork`); such an
+ *     action still asks.
  *     The agent driver has one narrowly scoped exception ABOVE this generic
  *     risk decision: a human-approved, session-only grant for an exact MCP
  *     FQN can bypass repeat `use_tool` prompts in `trust` mode. It is bound to
@@ -129,7 +136,7 @@ export type ApprovalGateDecision = "auto" | "ask" | "deny";
  *     any action is skipped under it.
  */
 export function resolveApprovalDecision(input: ApprovalGateInput): ApprovalGateDecision {
-  const { mode, risk, destructive, credentials, sacReviewConfirmation, readOnly, publishLease, hcAgentLaunch } = input;
+  const { mode, risk, destructive, credentials, sacReviewConfirmation, readOnly, publishLease, hcAgentLaunch, losesWork } = input;
 
   if (risk === "read") {
     return "auto";
@@ -148,8 +155,7 @@ export function resolveApprovalDecision(input: ApprovalGateInput): ApprovalGateD
   }
 
   if (mode === "trust") {
-    const isDestructive = risk === "destructive" || destructive;
-    return isDestructive ? "ask" : "auto";
+    return risk === "destructive" || destructive || losesWork === true ? "ask" : "auto";
   }
 
   return "ask";

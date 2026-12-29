@@ -33,6 +33,7 @@ import { validateAgainstSchemaObject } from "../contracts/validator";
 import { tracePhase } from "../lib/phase-trace";
 import { reviewPublishRefusal } from "../review/publish-guard";
 import { hcAgentLaunchesOf, hcGrantableLaunchesOf, isDestructiveCommand, isPublishCommand, commandTouchesAgentCredentials, touchesHumanConfirmation } from "../lib/command-risk";
+import { losesWork } from "../lib/work-loss";
 import { classifyPatchRisk } from "../lib/patch-risk";
 import { isTrustRoutineCommand, isTrustRoutineTool, recordBunfigBaseline } from "../lib/trust-routine-command";
 import { DEFAULT_PERMISSION_MODE, resolveApprovalDecision, resolveQuestionAnswerer, type PermissionMode } from "./permission-mode";
@@ -380,6 +381,8 @@ export interface ApprovalMeta {
    * {@link publishLease}: no mode, saved rule or session grant answers it, and an approver shows it as the reason.
    */
   ownerRisk?: string;
+  /** The command loses work or releases something (`losesWork`, lib/work-loss.ts): why `trust` asks. It may be remembered as written. */
+  losesWork?: boolean;
   /** Flow 295 (AC7): the confirmation card, one line per element, for an `alwaysAsk` call. */
   card?: readonly string[];
   /**
@@ -7128,6 +7131,7 @@ async function executeCallUnbounded(
       if (operatorDenied(key)) return { output: REFUSED_EARLIER, isError: true };
     }
     const destructive = risk === "destructive" || isDestructiveCommand(command);
+    const workLoss = losesWork(command);
     const credentials = commandTouchesAgentCredentials(command) || commandTouchesOwnerFiles(withoutPlainReads(command), tool.workingDirectory ?? process.cwd());
     // Flow 299: SAC's `confirm-review` and `flow confirm` share this floor.
     const sacReviewConfirmation = touchesHumanConfirmation(command);
@@ -7168,6 +7172,7 @@ async function executeCallUnbounded(
       readOnly: isReadOnly,
       publishLease,
       hcAgentLaunch: hcLaunch !== undefined,
+      losesWork: workLoss,
     });
     const gated = composeWithHook(call.name, rawDecision, hookResult, hookInteractive);
     // The untrusted-content latch must not stall a long trust-mode review on routine local commands.
@@ -7246,6 +7251,7 @@ async function executeCallUnbounded(
               ...(publishLease ? { publishLease } : {}),
               ...(publishLease && publishLeaseDetail.length > 0 ? { publishLeaseDetail } : {}),
               ...(hcLaunch !== undefined ? { hcLaunch } : {}),
+              ...(workLoss ? { losesWork: true } : {}),
               ...(sacReviewConfirmation ? { alwaysAsk: true } : {}),
               ...riskField,
               ...(gated.hookAsked ? { hookAsk: true } : {}),
@@ -7258,6 +7264,7 @@ async function executeCallUnbounded(
                 hcLaunch: hcLaunch !== undefined,
                 hookAsk: gated.hookAsked,
                 untrusted: untrustedGate,
+                losesWork: workLoss,
                 shell: true,
               }),
               ...(mcpTrustPossible

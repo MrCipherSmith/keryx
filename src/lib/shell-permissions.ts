@@ -15,6 +15,7 @@ import { ensureKeryxConfigDir, readConfigFile, type ConfigReadResult } from "./c
 import { updateConfigFile } from "./config-update";
 import { shellConfigPath } from "./shell-config";
 import { hcAgentLaunchOf, isDestructiveCommand, touchesAgentCredentials, touchesHumanConfirmation, touchesSchedulerControl } from "./command-risk";
+import { losesWork } from "./work-loss";
 import { createHash } from "node:crypto";
 import { commandWord, hasUnquotedMetacharacter, splitWords, stripAssignments } from "./shell-syntax";
 
@@ -505,6 +506,8 @@ export function matchShellPattern(pattern: string, command: string): boolean {
  *    family or `flow confirm` (`touchesHumanConfirmation`), is never auto-approved from a stored
  *    pattern, no matter how that pattern got into the file.
  *
+ * A command that loses work (`losesWork`) is approved by an exact pattern only, never by a prefix.
+ *
  * Pure.
  */
 export function isShellCommandAllowed(command: string, allow: readonly string[]): boolean {
@@ -524,8 +527,16 @@ export function isShellCommandAllowed(command: string, allow: readonly string[])
   if (touchesHumanConfirmation(cmd)) {
     return false;
   }
+  // A command that loses work is approved only by a grant of exactly that command: `rm *` or `git *`, saved for something
+  // harmless, must not answer for `rm -rf ../other` or `git reset --hard`.
+  const exactOnly = losesWork(cmd);
   // A `*` / `VAR=value *` grant names no command: never honoured, however it got into the list.
-  return allow.some((pat) => bannedPrefixGrant(pat.trim())?.word !== "" && matchShellPattern(pat, cmd));
+  return allow.some(
+    (pat) =>
+      bannedPrefixGrant(pat.trim())?.word !== "" &&
+      !(exactOnly && parseShellPattern(pat.trim())?.prefix === true) &&
+      matchShellPattern(pat, cmd),
+  );
 }
 
 /**

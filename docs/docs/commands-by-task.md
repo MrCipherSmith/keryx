@@ -183,7 +183,7 @@ Generated. Do not hand-edit: regenerate with `bun scripts/generate-commands-by-t
 | `keryx integrations` | Install, audit and uninstall Keryx's hooks and instructions in another coding agent (see also /integrate, unrelated). |
 | `keryx herdr` | Register Keryx with the Herdr desktop app and herdr-core (opt-in install, remove, status). |
 | `keryx serve-mcp` | Expose Metaproject services over the Model Context Protocol (opt-in). |
-| `keryx bus` | Agent bus: list peers and leases, read the log, send a message, prune. |
+| `keryx bus` | Agent bus: list peers and leases, read the log, send a message, pause and resume peers, prune. |
 | `keryx report` | One-way, unverified report from an outside agent or script to a live keryx shell over the bus. |
 | `keryx workspace` | Shared Agent Context: workspaces, FWK reads, propose/review (module sac). |
 

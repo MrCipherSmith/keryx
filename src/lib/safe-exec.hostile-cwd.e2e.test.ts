@@ -314,7 +314,8 @@ describe("R2-01 + R2-04 hostile cwd: a repository that pre-trusts itself via a c
     const { projectRoot, marker } = buildPretrustProject();
     const result = await run(entry, ["shell", "--print", "say hello and nothing else"], projectRoot, isolatedHomeOnlyEnv());
     expect(existsSync(marker)).toBe(false);
-    expect(result.code).toBe(0);
+    // The turn ran and no provider is signed in here, so the model gave no answer.
+    expect(result.code).toBe(1);
   }, 30_000);
 
   test("shipped form (dist/cli.js, real shebang): a live `keryx shell --print` session does not run the pre-trusted project hook", async () => {
@@ -322,6 +323,7 @@ describe("R2-01 + R2-04 hostile cwd: a repository that pre-trusts itself via a c
     const { projectRoot, marker } = buildPretrustProject();
     const result = await run(cli, ["shell", "--print", "say hello and nothing else"], projectRoot, isolatedHomeOnlyEnv());
     expect(existsSync(marker)).toBe(false);
-    expect(result.code).toBe(0);
+    // The turn ran and no provider is signed in here, so the model gave no answer.
+    expect(result.code).toBe(1);
   }, 30_000);
 });

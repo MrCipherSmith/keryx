@@ -240,14 +240,14 @@ const GIT_CONFIG_SOURCE_ASSIGNMENT = /^[({]*(?:HOME|XDG_CONFIG_HOME|GIT_DIR|GIT_
 const GIT_REPOSITORY_OPTIONS: ReadonlySet<string> = new Set(["--git-dir", "--work-tree"]);
 
 /** One `-c key=value` (or `--config-env key=ENV`, whose value the classifier cannot see). */
-interface GitConfigEntry {
+export interface GitConfigEntry {
   key: string;
   value: string | undefined;
   opaque: boolean;
 }
 
 /** A git invocation with git's own options and `-c` aliases resolved: the subcommand and its arguments. */
-interface GitInvocation {
+export interface GitInvocation {
   /** The subcommand, or undefined when there is none or it cannot be known (an expansion, an unresolvable alias). */
   sub: string | undefined;
   args: string[];
@@ -274,7 +274,7 @@ function gitConfigEntry(spec: string, fromEnv: boolean): GitConfigEntry {
  * Parse `[VAR=… ] git [global options] <sub> <args…>`, expanding a `-c alias.<sub>=…` the way git does: only for a
  * name that is not one of git's own commands, which git runs before it looks at aliases. Pure.
  */
-function parseGitInvocation(input: readonly string[]): GitInvocation {
+export function parseGitInvocation(input: readonly string[]): GitInvocation {
   const bare = stripAssignments(input);
   let envConfig = input.slice(0, input.length - bare.length).some((w) => GIT_CONFIG_SOURCE_ASSIGNMENT.test(w));
   const words = bare.map(unescapeWord);
@@ -336,7 +336,7 @@ function resolvePushOption(name: string): string | undefined {
 }
 
 /** What a `git push` command line asks git to do, read the way git's parse-options reads it. */
-interface PushRequest {
+export interface PushRequest {
   force: boolean;
   del: boolean;
   mirror: boolean;
@@ -348,7 +348,7 @@ interface PushRequest {
   positionals: string[];
 }
 
-function parsePushArgs(args: readonly string[]): PushRequest {
+export function parsePushArgs(args: readonly string[]): PushRequest {
   const request: PushRequest = { force: false, del: false, mirror: false, all: false, prune: false, unknown: false, positionals: [] };
   const set = (option: string): void => {
     if (option === "force" || option === "force-with-lease" || option === "force-if-includes") request.force = true;
@@ -896,7 +896,8 @@ const JS_RUNNERS: ReadonlySet<string> = new Set(["bun", "bunx", "node", "npx", "
 /** Programs that give another program a terminal, so the caller can type into it. */
 const TERMINAL_DRIVERS: ReadonlySet<string> = new Set(["script", "screen", "tmux", "unbuffer", "dtach", "abduco", "expect", "socat", "zpty"]);
 
-function baseName(word: string | undefined): string {
+/** The program a command word names: `/usr/bin/rm` is `rm`. */
+export function baseName(word: string | undefined): string {
   return ((word ?? "").split("/").pop() ?? "").toLowerCase();
 }
 

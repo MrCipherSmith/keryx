@@ -327,6 +327,16 @@ export function wrappedLineCount(text: string, width: number): number {
 }
 
 /**
+ * The menu runs its first row on Enter, so a command typed in full comes first: `/mode` must not run `/model`, which
+ * only starts with it. The other matches keep their order. Pure.
+ */
+function exactMatchFirst(matches: readonly SlashCommandOption[], query: string): SlashCommandOption[] {
+  const typed = query.toLowerCase();
+  const isTyped = (option: SlashCommandOption): boolean => option.name.toLowerCase() === typed;
+  return [...matches.filter(isTyped), ...matches.filter((option) => !isTyped(option))];
+}
+
+/**
  * Prefix-filter `commands` by a composer query. `[]` when the query is not a
  * slash query; `/` alone returns all of them. Mirrors `filterCommands`
  * (`commands/agent-commands.ts`) but over the chrome's OWN list, because the
@@ -695,7 +705,8 @@ export async function createShellChrome(
 ): Promise<ShellChrome> {
   const r = renderer;
   const toastMs = opts.toastMs ?? TOAST_MS;
-  const filter = opts.filterCommands ?? ((query: string) => prefixFilter(opts.commands, query));
+  const matching = opts.filterCommands ?? ((query: string) => prefixFilter(opts.commands, query));
+  const filter = (query: string): SlashCommandOption[] => exactMatchFirst(matching(query), query);
   /** Unique suffix for generated renderable ids. */
   let uid = 0;
   let alive = true;

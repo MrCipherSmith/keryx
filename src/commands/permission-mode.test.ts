@@ -63,6 +63,11 @@ test("trust mode still asks for a destructive command", () => {
   expect(decide({ mode: "trust", risk: "shell", destructive: true })).toBe("ask");
 });
 
+test("a command that loses work asks in trust and runs in auto", () => {
+  expect(decide({ mode: "trust", risk: "shell", losesWork: true })).toBe("ask");
+  expect(decide({ mode: "auto", risk: "shell", losesWork: true })).toBe("auto");
+});
+
 test("trust mode still asks when the tool's own static risk is destructive", () => {
   expect(decide({ mode: "trust", risk: "destructive" })).toBe("ask");
 });

@@ -81,6 +81,14 @@ one.
   command will actually do. It is a heuristic and is documented as one in the
   module header, so no caller mistakes a `shell` verdict for a safety guarantee.
 
+## Addendum (2026-12-29): commands that lose work
+
+`trust` mode asked only about `destructive` commands, so it ran `rm -rf ./build`, `git reset --hard` and
+`npm publish` unasked. They are not `destructive` by this ADR's class, and widening the class would withhold
+"always" for everyday cleanup and move those commands out of what the assistant may put on a card. A second pure
+check, `lib/work-loss.ts`, covers them: `trust` asks, the approval says why, and "always" stores the exact command
+only. The rule above holds for it too: it adds a prompt and never denies.
+
 ## Alternatives considered
 
 - **Block destructive commands outright.** Rejected above: false confidence from

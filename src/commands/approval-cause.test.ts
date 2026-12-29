@@ -8,6 +8,7 @@ import {
   classifyApprovalCause,
   type ApprovalCause,
 } from "./approval-cause";
+import { resolveApprovalDecision } from "./permission-mode";
 import { describeApprovalForTopic } from "../remote/shell-bridge";
 
 test.each<[string, Parameters<typeof classifyApprovalCause>[0], ApprovalCause]>([
@@ -29,6 +30,8 @@ test.each<[string, Parameters<typeof classifyApprovalCause>[0], ApprovalCause]>(
   ["untrusted, shell unset", { untrusted: true }, "untrusted-content"],
   ["untrusted, not a shell call", { untrusted: true, shell: false }, "untrusted-content"],
   ["untrusted shell command outside the table", { untrusted: true, shell: true }, "not-in-routine-list"],
+  ["loses work", { losesWork: true, shell: true }, "loses-work"],
+  ["untrusted over loses work", { losesWork: true, untrusted: true, shell: true }, "not-in-routine-list"],
   ["no flags", {}, "mode-ask"],
   ["plain shell call", { shell: true }, "mode-ask"],
 ])("AC5 classify: %s", (_case, flags, cause) => {
@@ -46,6 +49,11 @@ test("AC5: each cause has one short line starting with why:", () => {
   }
 });
 
+test("the destructive line does not claim more than auto mode keeps", () => {
+  expect(resolveApprovalDecision({ mode: "auto", risk: "shell", destructive: true, credentials: false, sacReviewConfirmation: false, readOnly: false })).toBe("auto");
+  expect(approvalCauseLine("destructive")).toBe("why: destructive command — only auto mode runs it without asking");
+});
+
 test("AC5: causeOfMeta prefers the cause the agent set and falls back to the flags", () => {
   const base = { fingerprint: "f", destructive: false };
   expect(causeOfMeta("shell_exec", { ...base, cause: "publish" })).toBe("publish");
@@ -53,6 +61,7 @@ test("AC5: causeOfMeta prefers the cause the agent set and falls back to the fla
   expect(causeOfMeta("shell_exec", { ...base, untrustedOrigin: true })).toBe("not-in-routine-list");
   expect(causeOfMeta("web_fetch", { ...base, untrustedOrigin: true })).toBe("untrusted-content");
   expect(causeOfMeta("apply_patch", { ...base, alwaysAsk: true })).toBe("credentials");
+  expect(causeOfMeta("shell_exec", { ...base, losesWork: true })).toBe("loses-work");
   expect(causeOfMeta("shell_exec", undefined)).toBe("mode-ask");
 });
 

@@ -1884,6 +1884,8 @@ export async function runAgentRepl(
      * bounded without reaching into this function's closure.
      */
     onCompletionWaitersSize?: (size: number) => void;
+    /** Called after each main turn: whether the model answered. A failed, stopped or empty turn did not (`--print`'s exit code). */
+    onTurnSettled?: (answered: boolean) => void;
     /** Shutdown cancels a stream or recovery timer before cleanup. */
     signal?: AbortSignal;
     /**
@@ -2930,6 +2932,7 @@ export async function runAgentRepl(
     busWorking = true;
     turnMark.open(live?.dir);
     activeTurnAbort = new AbortController();
+    let answered = false;
     try {
       if (finalizing) return;
       const abort = new AbortController();
@@ -2944,7 +2947,9 @@ export async function runAgentRepl(
         ...(slateSession !== undefined ? { slateSession, pruneArchive: true } : {}),
       }).finally(finishIssueActivity);
       activeAgentFlight = flight;
-      await flight;
+      const result = await flight;
+      // A turn a budget ended still answers with its wrap-up; one a provider failure or a stop ended did not.
+      answered = result.finishReason !== "interrupted" && result.providerError === undefined && (turnText ?? "").trim().length > 0;
     } catch (error) {
       // Recorded before it is rethrown. A turn that threw and a turn that
       // answered nothing produce the same empty text in the transcript, and a
@@ -2968,6 +2973,7 @@ export async function runAgentRepl(
         ...(turnError === undefined ? {} : { errorMessage: turnError }),
       };
       events?.emit(end);
+      rich.onTurnSettled?.(answered);
     }
     if (finalizing) return;
     flushSessionCheckpoint();
@@ -4283,7 +4289,8 @@ export async function shellCommand(args: string[], runtime: ShellCommandRuntime 
   --review-system <mode>        inherit (default: approvals follow the permission mode) or review-auto
                                 (the review's own approval questions are answered automatically;
                                 destructive, credential, publish and hook-tightened calls still ask)
-  --print, -p <prompt>          Run one agent turn on this prompt and exit
+  --print, -p <prompt>          Run one agent turn on this prompt and exit: 0 when the model answered, 1 when
+                                it did not (a provider error, a stopped turn, an empty reply)
   --events-file <path>          Append an NDJSON transcript (turns, tools, usage)
   --events-max-field <n>        Per-field character cap in that transcript (default 4000)
   --debug                       Log the session (input, keys, dialogs, tools) and start a watcher
@@ -5416,9 +5423,12 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         // A `--print` one-shot run and piped stdin are not a person at the keyboard.
         const replInteractive = isInteractiveReplRun({ stdinIsTty: process.stdin.isTTY, oneShotPrompt });
         let endReason = "normal";
+        let answered = true;
         try {
-          const replLimits = { allowTools: flags.allowTools, ...(flags.retryLimitSeconds === undefined ? {} : { recovery: { maxTotalMs: flags.retryLimitSeconds * 1_000 } }) };
+          const replLimits = { onTurnSettled: (ok: boolean) => { answered = ok; }, allowTools: flags.allowTools, ...(flags.retryLimitSeconds === undefined ? {} : { recovery: { maxTotalMs: flags.retryLimitSeconds * 1_000 } }) };
           await runAgentRepl(replLines, { printPrompt, ...(decisionTerminal ? { decisionTerminal } : {}), safeBoundary: io.onSafeBoundary, signal: readlineAbort.signal, interactive: replInteractive, ...replLimits, ...(readlineInitialPrompt !== undefined ? { initialPrompt: readlineInitialPrompt } : {}) }, agentDeps, metaprojectPort, session, flags.permissionModeFlag, slateSessionBox, events, runtime.cacheDir, orient, (agentIo) => { readlineReviewIo = agentIo; });
+          // A script that runs `--print` learns from the exit code that the model gave no answer.
+          if (oneShotPrompt !== undefined && !answered) process.exitCode = 1;
         } catch (cause) {
           endReason = "error";
           throw cause;

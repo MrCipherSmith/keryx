@@ -562,7 +562,7 @@ export function mountSidebarCards(otui: OpenTui, renderer: Renderer, parent: Par
     decisionRow.visible = decision !== undefined && mode !== "rail";
     if (decision) {
       decisionRow.fg = roleColor("attention", theme);
-      decisionRow.content = [fitCells("Нужно ваше решение · F6", width), fitCells(decision.summary, width)].join("\n");
+      decisionRow.content = [fitCells("Your decision needed · F6", width), fitCells(decision.summary, width)].join("\n");
     }
     for (const card of cards) {
       const slot = slots.get(card.id);

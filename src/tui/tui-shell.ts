@@ -4813,7 +4813,7 @@ export function describeModeRow(
 /** `/mode` picker copy — one line per {@link PermissionMode}, kept beside the type it describes. */
 const MODE_PICKER_DESCRIPTIONS: Readonly<Record<PermissionMode, string>> = {
   ask: "Every mutating action asks first (today's default)",
-  trust: "Auto-approves safe actions; still asks for destructive/credential ones",
+  trust: "Auto-approves safe actions; still asks before one that deletes a folder, discards changes, publishes or touches credentials",
   auto: "Skips confirmation except for credential-touching commands; the agent answers its own questions",
 };
 
