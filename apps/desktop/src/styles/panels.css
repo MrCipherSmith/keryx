@@ -90,6 +90,8 @@
 .panel-tabs { display: flex; align-items: center; gap: 2px; padding: 4px var(--sp-2); border-bottom: 1px solid var(--border); overflow-x: auto; flex: none; }
 .panel-tab { display: inline-flex; align-items: center; gap: 2px; max-width: 180px; padding-right: 2px; border-radius: var(--r-md); color: var(--fg-muted); }
 .panel-tab.is-active { background: var(--bg-selected); color: var(--fg); }
+.browser-self-check { margin-left: auto; flex: none; }
+.browser-self-check.is-on { background: var(--bg-selected); color: var(--fg); }
 .panel-tab.is-exited .panel-tab-btn { opacity: 0.6; }
 .panel-tab-btn { display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 24px; padding: 0 6px; border: 0; background: none; color: inherit; font-size: var(--fs-sm); cursor: default; }
 .panel-empty { flex: 1; display: flex; align-items: center; justify-content: center; gap: var(--sp-2); padding: var(--sp-4); color: var(--fg-muted); font-size: var(--fs-sm); text-align: center; }
@@ -177,6 +179,7 @@
 .consent-site { font: 600 var(--fs-sm) var(--mono); word-break: break-all; }
 .consent-note { color: var(--fg-muted); font-size: var(--fs-sm); }
 .consent-stop { margin-right: auto; }
+.consent-command { margin: 0 0 var(--sp-3); max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-sm); }
 .code-head .code-run { margin-left: auto; margin-right: 6px; }
 
 /* Importing cookies from Chrome (CookieImportDialog). */

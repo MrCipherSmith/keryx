@@ -231,6 +231,8 @@ export interface ConsentRequest {
   chrome?: boolean;
   /** The agent's browser test that waits for the answer (`browserRunStop` stops it). */
   run?: number | null;
+  /** Not a site but the project's dev server is asked about; the site's fields are empty. */
+  command?: { folder: string; command: string; runs: string } | null;
 }
 
 /** Whether the agent can use the user's own Chrome (connected from the browser panel). */

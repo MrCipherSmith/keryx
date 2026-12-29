@@ -13,6 +13,8 @@ use super::external;
 use super::page::{Page, Shot};
 use super::record::{Recorder, Saved};
 use super::scenario::{self, Action, Host, Step};
+use super::secret;
+use crate::bridge::AppState;
 use crate::browser::{self, BrowserEvent};
 use crate::panels::PanelRoots;
 use serde_json::Value;
@@ -107,7 +109,9 @@ fn tab_line(app: &AppHandle, window: &str, place: Place, session_id: &Option<Str
 
 /// Run one `browser_*` tool for project view `window` in the panel's browser.
 pub fn call(app: &AppHandle, window: &str, session_id: &Option<String>, name: &str, params: &Value) -> Result<String, String> {
-    run(app, window, name, params, Place::Panel, session_id)
+    let env = app.state::<AppState>().user_environment();
+    let hidden = |text: String| secret::hide(&env, text);
+    run(app, window, name, params, Place::Panel, session_id).map(hidden).map_err(hidden)
 }
 
 /// Run one `chrome_*` tool for project view `window`: the `browser_*` tool of the same name, in the
@@ -339,9 +343,70 @@ impl Host for Target<'_> {
         upload_files(&root, names, addresses)
     }
 
+    fn secret(&self, name: &str) -> Result<String, String> {
+        if self.chrome() {
+            return Err("Passwords are filled in only in the browser panel, not in the user's own Chrome".into());
+        }
+        secret::value(&self.app.state::<AppState>().user_environment(), name)
+    }
+
     fn screenshot(&self, page: &Page, shot: &Shot) -> Result<String, String> {
         save_shot(self.app, self.window, self.place, self.id, page, shot, "png").map(|(path, _)| path.display().to_string())
     }
+}
+
+/// Where the project keeps its Playwright tests: what its config says, `e2e` otherwise.
+fn tests_dir(root: &Path) -> String {
+    let config = ["ts", "js", "mts", "mjs", "cts", "cjs"].iter().find_map(|ext| std::fs::read_to_string(root.join(format!("playwright.config.{ext}"))).ok());
+    let named = config.as_deref().and_then(|text| {
+        let rest = text.lines().find_map(|l| l.trim_start().strip_prefix("testDir"))?.trim_start().strip_prefix(':')?.trim_start();
+        let quote = rest.chars().next().filter(|c| "\"'`".contains(*c))?;
+        rest[1..].split(quote).next().map(|d| d.trim_start_matches("./").trim_end_matches('/').to_string())
+    });
+    named.unwrap_or_else(|| "e2e".into())
+}
+
+/// A test saved in the project.
+#[derive(serde::Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedTest {
+    /// In the project.
+    pub path: String,
+    /// The project has Playwright's test runner.
+    pub playwright: bool,
+}
+
+/// Write `code` as a new Playwright test of the project, called after `name`.
+pub fn save_test(root: &Path, name: &str, code: &str) -> Result<SavedTest, String> {
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let words: Vec<_> = name.to_ascii_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect();
+    let mut stem: String = words.join("-").chars().take(50).collect();
+    stem.truncate(stem.trim_end_matches('-').len());
+    if stem.is_empty() {
+        stem = "browser-test".into();
+    }
+    let folder = tests_dir(&root);
+    let dir = root.join(&folder);
+    // Seen before anything is made: neither `..` nor a link leads out of the project.
+    let there = dir.ancestors().find(|d| d.exists()).and_then(|d| d.canonicalize().ok());
+    if Path::new(&folder).components().any(|c| !matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir)) || !there.is_some_and(|d| d.starts_with(&root)) {
+        return Err(format!("The folder of the project's tests, {folder}, is outside the project"));
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {folder}: {e}"))?;
+    for n in 1..1000 {
+        let file = if n == 1 { format!("{stem}.spec.ts") } else { format!("{stem}-{n}.spec.ts") };
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join(&file)) {
+            Ok(mut f) => {
+                std::io::Write::write_all(&mut f, code.as_bytes()).map_err(|e| format!("Could not write {file}: {e}"))?;
+                let playwright = std::fs::read_to_string(root.join("package.json")).is_ok_and(|p| p.contains("\"@playwright/test\""));
+                let path = Path::new(&folder).join(file).display().to_string();
+                return Ok(SavedTest { path, playwright });
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("Could not write {file}: {e}")),
+        }
+    }
+    Err("There are too many tests of this name".into())
 }
 
 /// The step a single-action tool's arguments mean, and the words the user is asked with; `None` for a
@@ -358,7 +423,7 @@ fn single_step(name: &str, params: &Value) -> Result<Option<(&'static str, Step)
         "browser_hover" => ("hover", Step { target: Some(reference("ref")?), ..Step::new(Action::Hover) }),
         "browser_type" => (
             "type into",
-            Step { target: Some(reference("ref")?), text: Some(string("text").ok_or("text is required")?), submit: arg_bool(params, "submit"), ..Step::new(Action::Fill) },
+            Step { target: Some(reference("ref")?), text: string("text"), text_env: string("text_env"), submit: arg_bool(params, "submit"), ..Step::new(Action::Fill) },
         ),
         "browser_select" => ("choose an option on", Step { target: Some(reference("ref")?), options: strings("options"), ..Step::new(Action::Select) }),
         "browser_press_key" => ("press keys on", Step { target: arg_str(params, "ref").map(Into::into), key: Some(string("key").ok_or("key is required")?), ..Step::new(Action::Press) }),
@@ -654,6 +719,31 @@ mod tests {
         let mut left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         left.sort();
         assert_eq!(left, ["demo.mp4", "run-1-tab-mine.mp4", "run-10-tab-1.mp4", "run-11-tab-2.mp4"]);
+    }
+
+    #[test]
+    fn a_saved_test_is_a_new_file_of_the_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        let save = |name: &str| save_test(&root, name, "code");
+        assert_eq!(save("Sign in: «OK» / Saved!").unwrap(), SavedTest { path: "e2e/sign-in-ok-saved.spec.ts".into(), playwright: false });
+        assert_eq!(save("sign in ok saved").unwrap().path, "e2e/sign-in-ok-saved-2.spec.ts");
+        assert_eq!(save("../../Вход").unwrap().path, "e2e/browser-test.spec.ts");
+        assert_eq!(std::fs::read_to_string(root.join("e2e/browser-test.spec.ts")).unwrap(), "code");
+
+        std::fs::write(root.join("package.json"), r#"{"devDependencies":{"@playwright/test":"1"}}"#).unwrap();
+        std::fs::write(root.join("playwright.config.ts"), "export default defineConfig({\n  testDir: './tests/ui/',\n})").unwrap();
+        assert_eq!(save("a").unwrap(), SavedTest { path: "tests/ui/a.spec.ts".into(), playwright: true });
+        std::fs::write(root.join("playwright.config.ts"), "{\n testDir: \"../out\" }").unwrap();
+        assert!(save("a").unwrap_err().contains("outside"));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.path(), root.join("link")).unwrap();
+            std::fs::write(root.join("playwright.config.ts"), "{\n testDir: \"link/new\" }").unwrap();
+            assert!(save("a").unwrap_err().contains("outside"));
+            assert!(!dir.path().join("new").exists());
+        }
     }
 
     #[test]

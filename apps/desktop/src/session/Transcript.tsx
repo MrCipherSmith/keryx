@@ -4,7 +4,7 @@ import { BrandMark } from "../components/BrandMark";
 import type { ToolCallContent, ToolKind } from "../acp/types";
 import type { CommandItem, DelegateResultItem, Item, TerminalRunItem } from "./reducer";
 import type { Subagent } from "./activity";
-import { browserRunReport } from "./browserRun";
+import { browserRunReport, browserRunSteps } from "./browserRun";
 import { BrowserRunCard } from "./BrowserRunCard";
 import { CommandCard } from "./CommandCard";
 import { DelegateResultCard } from "./DelegateResultCard";
@@ -262,7 +262,7 @@ function ToolGroup({ items, spawned, onShowSubagent }: { items: ToolItem[]; spaw
   // A finished browser test says how it went, and shows its video, without a row being opened.
   const tests = items.map((t) => {
     const report = browserRunReport(t);
-    return report ? <BrowserRunCard key={`run-${t.id}`} report={report} /> : null;
+    return report ? <BrowserRunCard key={`run-${t.id}`} report={report} {...browserRunSteps(t, report.from)} /> : null;
   });
   if (folded.length < 2) return <><div className="tool-group">{items.map(row)}</div>{tests}</>;
   const { active } = summary;

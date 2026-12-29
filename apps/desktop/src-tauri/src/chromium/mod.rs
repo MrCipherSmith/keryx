@@ -28,6 +28,7 @@ pub mod mp4;
 pub mod page;
 pub mod record;
 pub mod scenario;
+pub mod secret;
 pub mod snapshot;
 pub mod tools;
 pub mod ws;

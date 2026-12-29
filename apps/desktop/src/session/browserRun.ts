@@ -1,3 +1,4 @@
+import type { RunStep } from "./playwrightTest";
 import type { Item } from "./reducer";
 
 /** What a finished `browser_run` call tells of its test. */
@@ -11,6 +12,8 @@ export interface BrowserRunReport {
   pageErrors: boolean;
   video: string | null;
   screenshot: string | null;
+  /** The page it began on, when it opened none itself. */
+  from: string | null;
 }
 
 const PASSED = /^PASSED: (\d+) steps in (\d+) ms$/;
@@ -18,10 +21,12 @@ const ENDED = /^(FAILED|STOPPED by the user) at step (\d+) of (\d+) after (\d+) 
 
 const VIDEO = /^video of the run for the user: (.+\.mp4) \(\d/;
 const SCREENSHOT = /^screenshot of the failure: (.+\.png)$/;
-const FILES = /^(no )?(video of the run|screenshot of the failure)/;
+const FROM = /^began at (\S+)$/;
+/** The host's own lines right after the outcome. */
+const HEAD = /^((no )?(video of the run|screenshot of the failure)|began at )/;
 
 /** The tool a call is for: keryx's own agent calls every MCP tool through `use_tool`. */
-function toolOf(item: Extract<Item, { kind: "tool" }>): string {
+export function toolOf(item: Extract<Item, { kind: "tool" }>): string {
   const input = item.rawInput;
   if (item.title === "use_tool" && typeof input === "object" && input !== null && "tool_name" in input) return String(input.tool_name);
   return item.title;
@@ -51,15 +56,33 @@ function hostText(output: string): string {
  * the first line that is one, and the files are named right after it, before any word of the page.
  */
 export function browserRunReport(item: Extract<Item, { kind: "tool" }>): BrowserRunReport | null {
-  if (!/(^|[^a-z])browser_run$/.test(toolOf(item)) || typeof item.rawOutput !== "string") return null;
-  const lines = hostText(item.rawOutput).split("\n");
+  return isRun(item) && typeof item.rawOutput === "string" ? readReport(hostText(item.rawOutput)) : null;
+}
+
+const isRun = (item: Extract<Item, { kind: "tool" }>) => /(^|[^a-z])browser_run$/.test(toolOf(item));
+
+/**
+ * The steps of a `browser_run` call, to do again or to save: from an address, also when the run began on
+ * the page that was open. Empty when the call does not show them.
+ */
+export function browserRunSteps(item: Extract<Item, { kind: "tool" }>, from: string | null): { steps: RunStep[]; record: boolean } {
+  const input = item.title === "use_tool" ? (item.rawInput as { tool_input?: unknown } | null)?.tool_input : item.rawInput;
+  const { steps, record } = (typeof input === "object" && input !== null ? input : {}) as { steps?: unknown; record?: unknown };
+  const known = Array.isArray(steps) && steps.every((s) => typeof s === "object" && s !== null && typeof s.action === "string") ? (steps as RunStep[]) : [];
+  const opens = known[0]?.action === "navigate" || from === null || known.length === 0;
+  return { steps: opens ? known : [{ action: "navigate", url: from }, ...known], record: record === true };
+}
+
+/** The report in the host's text; `null` when there is none. */
+export function readReport(text: string): BrowserRunReport | null {
+  const lines = text.split("\n");
   const at = lines.findIndex((l) => PASSED.test(l) || ENDED.test(l));
   if (at < 0) return null;
   const head = lines[at] ?? "";
   const passed = PASSED.exec(head);
   const ended = ENDED.exec(head);
   const report = lines.slice(at + 1);
-  const steps = report.findIndex((l) => !FILES.test(l));
+  const steps = report.findIndex((l) => !HEAD.test(l));
   const files = steps < 0 ? report : report.slice(0, steps);
   const named = (pattern: RegExp) => files.map((l) => pattern.exec(l)?.[1]).find((path) => path !== undefined) ?? null;
   const page = report.findIndex((l) => /^(the page now:|changes on the page:|nothing changed on the page|The page is on another site now)/.test(l));
@@ -74,5 +97,6 @@ export function browserRunReport(item: Extract<Item, { kind: "tool" }>): Browser
     pageErrors: own.some((l) => l === "console errors:" || l === "failed requests:"),
     video: named(VIDEO),
     screenshot: named(SCREENSHOT),
+    from: named(FROM),
   };
 }

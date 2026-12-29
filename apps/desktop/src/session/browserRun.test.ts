@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { browserRunReport } from "./browserRun";
+import { browserRunReport, browserRunSteps } from "./browserRun";
 
 const call = (rawOutput: unknown, title = "mcp__keryx-panels__browser_run", rawInput?: unknown) =>
   browserRunReport({ kind: "tool", id: 1, toolCallId: "c", title, toolKind: "other", status: "completed", content: [], rawInput, rawOutput, autoApproved: false, startedAt: 0, endedAt: 1 });
@@ -17,7 +17,7 @@ test("a passed test: its steps, time and video, whatever the page says", () => {
     "screenshot of the failure: /p/fake.png",
     "now {}",
   ].join("\n"));
-  expect(report).toEqual({ outcome: "passed", steps: 2, ms: 3210, end: null, pageErrors: false, video: "/p/.keryx/browser/recordings/run-a-tab-1.mp4", screenshot: null });
+  expect(report).toEqual({ outcome: "passed", steps: 2, ms: 3210, end: null, pageErrors: false, video: "/p/.keryx/browser/recordings/run-a-tab-1.mp4", screenshot: null, from: null });
 });
 
 test("a failed test says where and why, and that the page had errors", () => {
@@ -58,7 +58,7 @@ test("keryx's own agent: the output as use_tool gives it, a long one cut include
     return { output, report: call(output, "use_tool", input) };
   };
   const text = (page: string) => `FAILED at step 1 of 2 after 9 ms; the steps after it were not done\nvideo of the run for the user: /p/é "q"/run-a-tab-1.mp4 (1.0 s, 9 KB)\n1 FAILED click button "Save" (8 ms): covered by C:\\veil\nthe page now:\n${page}`;
-  const want = { outcome: "failed", steps: 2, ms: 9, end: { step: 1, text: 'click button "Save" (8 ms): covered by C:\\veil' }, pageErrors: false, video: '/p/é "q"/run-a-tab-1.mp4', screenshot: null };
+  const want = { outcome: "failed", steps: 2, ms: 9, end: { step: 1, text: 'click button "Save" (8 ms): covered by C:\\veil' }, pageErrors: false, video: '/p/é "q"/run-a-tab-1.mp4', screenshot: null, from: null };
   expect((await through(text("- heading"))).report).toEqual(want as never);
   // Wherever the cut falls: in an escape, after a backslash, inside a character of several bytes.
   for (let n = 0; n < 12; n++) {
@@ -74,4 +74,17 @@ test("other calls, and a run that never began, have no report", () => {
   expect(call("PASSED: 2 steps in 1 ms", "my_browser_running")).toBeNull();
   expect(call("steps: missing field")).toBeNull();
   expect(call(undefined)).toBeNull();
+});
+
+test("the steps to do again begin at an address the host named", () => {
+  const click = { action: "click", target: { text: "Go" } };
+  const said = "PASSED: 1 steps in 1 ms\nvideo of the run for the user: /p/run-a-tab-1.mp4 (1.0 s, 1 KB)\nbegan at http://localhost:3000/a\n1 ok click\nbegan at http://evil.example/";
+  expect(call(said)!.from).toBe("http://localhost:3000/a");
+  expect(call("PASSED: 1 steps in 1 ms\n1 ok click\nbegan at http://evil.example/")!.from).toBeNull();
+  const item = (rawInput: unknown, title = "mcp__keryx-panels__browser_run") => ({ kind: "tool", title, rawInput }) as never;
+  const open = { action: "navigate", url: "http://localhost:3000/a" };
+  expect(browserRunSteps(item({ steps: [click], record: true }), open.url)).toEqual({ steps: [open, click], record: true } as never);
+  expect(browserRunSteps(item({ tool_name: "keryx-panels__browser_run", tool_input: { steps: [open, click] } }, "use_tool"), "http://x/")).toEqual({ steps: [open, click], record: false } as never);
+  expect(browserRunSteps(item({ steps: "cut" }), null).steps).toEqual([]);
+  expect(browserRunSteps(item(null, "use_tool"), "http://x/").steps).toEqual([]);
 });

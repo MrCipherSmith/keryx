@@ -7,6 +7,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Added
 
+- Keryx Desktop: the agent can start the project's dev server (`browser_serve`). You see the command from `package.json` once and agree; Keryx asks again only when it changes.
+- Keryx Desktop: **Check UI changes** in the browser panel, off by default and set per project. After a turn that changed the UI, the agent tests the page in the panel.
+- Keryx Desktop: a browser test's card has **Repeat**, which does the steps again without the agent, and **Save as test**, which writes a passed run as a Playwright test of the project.
+- Keryx Desktop: the agent can sign in to an app on your own machine with a password from an environment variable that begins with `KERYX_TEST_`. It sees the variable's name, and the browser tools do not tell it the value.
 - Keryx Desktop: while the agent tests a page, the browser panel shows the step it is on and a **Stop** button in the address bar's place. After the test the chat has a card with the outcome, the step it failed at and why, and the video, which plays there. A new page size menu shows a page as on a phone, a tablet or a desktop, scaled to the panel. Needs the Chromium engine.
 - Keryx Desktop: the agent tests a page in the built-in browser with one call. The new `browser_run` tool does a list of steps (open, fill, select, check, press, scroll, drag, upload, resize) with checks in between, stops at the first step that fails, and answers with each step's outcome, what changed on the page, new console errors and failed requests. A screenshot is taken only of a failure. Needs the Chromium engine.
 - Keryx Desktop: `browser_run` with `record` also saves a video of the run in `.keryx/browser/recordings/`: an MP4 with the agent's pointer, its clicks and the name of each step. The steps do not wait for the recording. The newest 30 are kept. Needs the Chromium engine and the browser panel; the user's own Chrome is not recorded.
