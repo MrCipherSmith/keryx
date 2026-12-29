@@ -97,7 +97,7 @@ function withoutRunner(words: readonly string[]): readonly string[] {
   if (name === "npm" || name === "pnpm" || name === "yarn" || name === "bun") {
     if (!["exec", "dlx", "x"].includes(words[1] ?? "")) return words;
     at = 2;
-  } else if (name !== "npx" && name !== "bunx" && name !== "pnpx") {
+  } else if (!["npx", "bunx", "pnpx", "busybox"].includes(name)) {
     return words;
   }
   while (at < words.length && isOption(words[at]!)) at += 1;

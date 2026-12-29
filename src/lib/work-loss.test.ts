@@ -5,7 +5,7 @@ import { losesWork } from "./work-loss";
 
 const LOSES: readonly string[] = [
   // Folders with everything in them.
-  "rm -rf ./build", "rm -rf ../other", "rm -r src", "/bin/rm -Rf x", "FOO=1 rm --recursive x", "ls | xargs rm", "npx rimraf dist",
+  "rm -rf ./build", "rm -rf ../other", "rm -r src", "/bin/rm -Rf x", "FOO=1 rm --recursive x", "ls | xargs rm", "npx rimraf dist", "busybox rm -rf x",
   "find . -delete", "find . -name '*.o' -exec rm {} \\;",
   // Uncommitted changes, a stash, a branch.
   "git reset --hard", "git -C sub reset --hard HEAD~1", "git clean -fd", "git checkout -- .", "git checkout .", "git checkout HEAD src/a.ts",

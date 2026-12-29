@@ -384,9 +384,9 @@ export interface ChildRequestClassification {
   readonly credentials: boolean;
   readonly sacReviewConfirmation: boolean;
   readonly hcAgentLaunch: boolean;
-  /** What it risks, for work the owner asked the assistant for: asked in every mode (`ApprovalMeta.ownerRisk`). */
   /** The command loses work or releases something (`losesWork`): `trust` asks. */
   readonly losesWork?: boolean;
+  /** What it risks, for work the owner asked the assistant for: asked in every mode (`ApprovalMeta.ownerRisk`). */
   readonly ownerRisk?: string;
   /** Why, in operator words, for the prompt and the record. */
   readonly reasons: readonly string[];
