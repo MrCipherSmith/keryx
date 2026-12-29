@@ -5,27 +5,35 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
-## [1.0.5] - <release date>
+## [1.0.5] - 2026-12-29
 
-CLI 1.0.5 with Keryx Desktop 0.6.5. The agent tests a page in Keryx Desktop's built-in browser by itself: it clicks through the page in one call, checks the result and can record a video. A folio can be published to the Team Hub, for yourself, for people signed in there, or for anyone with the link.
+CLI 1.0.5 with Keryx Desktop 0.6.5. The agent tests a page in Keryx Desktop's built-in browser by itself: it starts the app, clicks through the page in one call, checks the result and can record a video. You see each step, can stop the test, and can save a passed one as a Playwright test. A folio can be published to the Team Hub, for yourself, for people signed in there, or for anyone with the link.
 
 Before you update:
 
 - Update the CLI and Keryx Desktop together. With an older CLI, the agent gives up on a browser question after a minute.
 - Testing a page and the video need the Chromium engine of the built-in browser.
+- **Check UI changes** is off. Turn it on per project in the browser panel if the agent should test the page after each turn that changed the UI.
 - Publishing a folio needs the Team Hub on 1.0.5 too. Behind Cloudflare Access, links that work without a sign-in also need one setting there: `docs/docs/team-hub-deployment.md`.
 
 ### Live check
 
-- Run by: <name>
-- Build: <keryx version and commit, Desktop version>
-- Result: <pass | fail: step N, what happened | skipped: why>
+- Run by: the release agent, on the maintainer's request
+- Build: keryx 1.0.5 and Keryx Desktop 0.6.5; the packed build was not run with a bot
+- Result: skipped: the five steps were not repeated for this release. They all passed on 1.0.3 the day before, and the assistant's code has not changed since. What changed around it is the text of the request to show a folio, how long an agent waits for a browser question, and that publishing a folio always asks
 
 Not checked at the release:
 
-- <the browser: what steps 5 and 6 leave open>
+- The browser tests were run in the app on a Mac with scripted answers in place of a model. No real model has driven them.
+- What is left of the project's dev server when Keryx Desktop is killed instead of closed.
+- Starting the dev server and **Check UI changes** do not work for projects over SSH. Recording a video was not tried there.
 - Folios were not published to a real Team Hub behind Cloudflare Access, and **Share** was not pressed in Keryx Desktop on a Mac.
 - That a folio follows the theme chosen in Keryx was not looked at on a Mac.
+
+Known limits:
+
+- A shell command that the agent runs can read a `KERYX_TEST_*` variable, and a screenshot of a page that shows the password as text still shows it.
+- In a browser panel 320 px wide, a new tab opens behind the **Check UI changes** button until you scroll the row of tabs.
 
 ### Added
 
