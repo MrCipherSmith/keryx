@@ -3,7 +3,8 @@
 `keryx shell` (both the OpenTUI surface and the `--no-tui` readline fallback)
 has three permission modes that decide whether a mutating tool call
 (`shell_exec`, `spawn_subagent`, or any tool declaring risk `destructive`)
-stops to ask you first. This page is the full reference: what each mode does,
+stops to ask you first. For a short introduction, read
+[Approvals and modes](../shell/approvals-and-modes.md). This page is the full reference: what each mode does,
 how to set it, and exactly where every piece of state lives on disk. It also
 covers the separate, orthogonal read-only `/plan` toggle, further down, for
 when nothing should be reachable at all.
@@ -20,9 +21,25 @@ when nothing should be reachable at all.
 
 | Mode | What happens |
 |---|---|
-| `ask` (default) | Every `shell_exec`, `spawn_subagent`, and destructive-risk tool call asks first — today's behavior, unchanged if you never touch this feature. |
-| `trust` | Safe calls run without asking. A call still asks when it is destructive — either the tool's own static risk, or a command keryx's classifier recognizes as destructive (`rm -rf`, force-push, and similar). |
+| `ask` (default) | Every `shell_exec`, `spawn_subagent`, and destructive-risk tool call asks first. |
+| `trust` | Safe calls run without asking. A call still asks when it is destructive — either the tool's own static risk, or a command keryx's classifier recognizes as destructive. The list is short: see [What counts as destructive](#what-counts-as-destructive). |
 | `auto` | Commands do not ask, **including destructive ones**, apart from the hard floors below (credentials, SAC review confirmation, publish lease) and the question floors in [Who answers a question](#who-answers-a-question) — the same shape as Claude Code's `--dangerously-skip-permissions` or the informal "yolo mode" other CLIs offer. Entering it always requires an explicit one-time confirmation first. |
+
+## What counts as destructive
+
+`trust` protects you from the commands below, and only from these. Everything else runs
+without a question, also when it deletes work.
+
+| Recognized: `trust` asks | Not recognized: `trust` runs it |
+|---|---|
+| `rm -rf` of `/`, `~`, `.` or a system folder | `rm -rf ./build`, `rm -rf ../other`, `rm -r src`, `find . -delete` |
+| `git push --force` to `main`, `master`, `develop`, `development` or `trunk`; `git push -f` without a branch | `git push --force origin feature`, `--force-with-lease` to a feature branch |
+| `sudo …` | `git reset --hard`, `git clean -fd`, `git checkout -- .`, `git branch -D`, `git stash drop` |
+| `curl … \| sh` | `npm publish` |
+| `docker run --privileged`, `dd of=/dev/…`, `chmod -R 777 /` | `psql -c 'drop table …'`, `kill -9` |
+
+Commit your work before a session in `trust`. [`/rewind`](rewind.md) restores files inside the
+project only.
 
 One thing no mode ever changes: a command that touches keryx's own
 credential/permission files (`auth.json`, `permissions.json`,
@@ -173,7 +190,7 @@ While a turn belongs to an automatic review:
 - **A disclosure counter.** The turn ends with a count of inputs the operator
   gave by hand against inputs the shell answered itself, in
   `automatic-run-inputs.json` inside the package and as one line in the
-  session. Flow 419 reads it.
+  session.
 
 The sidebar Mode row shows `· automatic review` while such a turn runs, and
 `/mode` prints the same rule and the emergency list.
@@ -342,7 +359,7 @@ names the cause, from a closed set:
 
 | Cause | Line |
 |---|---|
-| `destructive` | why: destructive command — no mode lifts this |
+| `destructive` | why: destructive command — no mode lifts this (shown in `ask` and `trust`; `auto` does not ask about these commands) |
 | `credentials` | why: touches credentials or needs your confirmation — no mode lifts this |
 | `publish` | why: a git-publish lease applies — no mode lifts this |
 | `hook-ask` | why: a policy hook asked about this call |
@@ -451,7 +468,7 @@ prints a line for it anyway — never silently:
 
 ```text
 ◇ auto-approved (trust) git status
-◇ auto-approved (auto) [destructive] rm -rf ./build
+◇ auto-approved (auto) [destructive] git push --force origin main
 ```
 
 That line is intentionally **not** dimmed, unlike the ordinary "remembered

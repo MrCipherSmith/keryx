@@ -3,9 +3,9 @@
 The agent mode of `keryx shell` and `keryx shell --no-tui` automatically waits
 and retries a temporary model-provider failure within the original turn. A
 Keryx Desktop session does the same, with a limit (see below). No new “continue”
-message is needed after the service or network recovers. Chat-only, print,
-unattended, subagent and side-worker calls do not retry this way; recovery is an
-explicit host opt-in.
+message is needed after the service or network recovers. `keryx shell --print` does
+the same, so give a script a limit with `--retry-limit <seconds>`. Chat-only,
+unattended, subagent and side-worker calls do not retry this way.
 
 ## Waiting and stopping
 
@@ -24,7 +24,8 @@ The exponential ceiling starts at 1 second, doubles per failure and caps at
 60 seconds. Jitter selects 50–100% of that ceiling, so long outages probe every
 30–60 seconds. A provider `Retry-After` hint (seconds or HTTP date) is a minimum,
 bounded to 5 minutes; malformed or negative hints do not create a busy loop.
-In the shell there is no short attempt-count cutoff: a recoverable outage keeps
+In the shell there is no attempt-count cutoff unless you set one with
+`--retry-limit` (line mode and `--print`): a recoverable outage keeps
 probing until success, cancellation, a permanent failure or a hard resource
 limit. These are runtime defaults, not new environment settings.
 
