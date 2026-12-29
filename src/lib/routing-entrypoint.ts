@@ -23,6 +23,7 @@ import {
 } from "./templates";
 import { AGENT_CONDUCT_RULE_PATH, renderAgentConductRuleFallback } from "./agent-conduct";
 import { bundledRulesSourcePath } from "../gdskills/install";
+import { openServiceBackups, type ServiceBackupSession } from "../gdskills/service-backups";
 
 const ROUTING_LOCK_FILENAME = ".routing-entrypoint.lock";
 
@@ -80,6 +81,8 @@ export type RoutingLifecycleContext = {
   /** Additional managed artifacts published under the same plan, applied before the pair. */
   steps?: readonly InstallStep[];
   resolution?: DivergenceResolution;
+  /** The caller's session that saves edited targets first; the caller finishes it and prints its warnings. */
+  backups?: ServiceBackupSession;
   /** Test seam: pin the writer version instead of reading package.json. */
   writerVersion?: string;
   /** Where the honest partial-state lines go. Defaults to silence. */
@@ -155,11 +158,21 @@ export async function writeRoutingEntrypointPair(
       steps,
       ...(context.writerVersion !== undefined ? { writerVersion: context.writerVersion } : {}),
     });
+    const backups = context.backups ?? await openServiceBackups(path.dirname(metaprojectRoot));
     const report = await applyInstallPlan({
       plan,
+      // The journal's digest is of bytes keryx wrote, also in a project with no record of service files yet.
+      beforeReplace: (step) => backups.prepare(
+        path.relative(metaprojectRoot, step.path).split(path.sep).join("/"),
+        step.content,
+        step.recordedDigest?.replace(/^sha256:/, ""),
+      ),
       ...(context.resolution !== undefined ? { resolution: context.resolution } : {}),
       ...(context.beforeStepMutation !== undefined ? { beforeStepMutation: context.beforeStepMutation } : {}),
     });
+    if (context.backups === undefined) {
+      for (const warning of await backups.finish()) context.onNotice?.(warning);
+    }
     if (report.blocked.length > 0) {
       throw new InstallPlanBlockedError(blockedMessage(report));
     }

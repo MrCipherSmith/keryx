@@ -1,6 +1,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { pathExists } from "../lib/fs";
+import type { ServiceBackupSession } from "../gdskills/service-backups";
 import { writeContained } from "../lib/contained-write";
 import {
   ensureMetaprojectReference,
@@ -62,6 +63,8 @@ export async function distillAgentEntrypoints(
     /** Flow 361: where the managed block goes; omitted, the shared team files (see `syncAgentRules`). */
     targets?: EntrypointTargets;
     onNotice?: (line: string) => void;
+    /** Passed to `syncAgentRules`. */
+    backups?: ServiceBackupSession;
   } = { enableTasks: false },
 ): Promise<DistillEntrypointsResult> {
   const targets = options.targets ?? sharedEntrypointTargets();
@@ -71,6 +74,7 @@ export async function distillAgentEntrypoints(
     manifestSources: options.manifestSources ?? [],
     createDefault: true,
     ...(options.onNotice === undefined ? {} : { onNotice: options.onNotice }),
+    ...(options.backups === undefined ? {} : { backups: options.backups }),
   });
   const sources = synced.map((rule) => rule.source);
   const rules: DistilledEntry[] = [];

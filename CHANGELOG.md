@@ -5,6 +5,11 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `keryx update` no longer loses your edits in the files it rewrites: `index.md`, `routing.md`, `rules/README.md`, `rules/core`, `rules/process`, `rules/activity`, the module skills in `skills/`, `modules/`, `core/`, `hooks/README.md` and `flows/README.md`. The file is still replaced, but your version is first saved under `.metaproject/data/service-backups/`, at the same path, and a warning says where. A file that cannot be saved is left as it is. `keryx init` on an existing project, `keryx rules sync`, `keryx rules distill` and `keryx skills install` do the same. What keryx wrote is recorded in `.metaproject/core/service-files-installed.json`; the first update after the upgrade has no record yet, so it saves every file that differs and reports them in one line.
+- `keryx skills update` no longer loses your edits in an imported skill. An edited `SKILL.md`, and a template that differs from the source's, is saved under `.metaproject/data/gdskills/project-skill-backups/<module>/<name>/` before it is replaced, and the output says where. A skill whose edited `SKILL.md` cannot be saved is skipped with its templates.
+
 ## [1.0.5] - 2026-12-29
 
 CLI 1.0.5 with Keryx Desktop 0.6.5. The agent tests a page in Keryx Desktop's built-in browser by itself: it starts the app, clicks through the page in one call, checks the result and can record a video. You see each step, can stop the test, and can save a passed one as a Playwright test. A folio can be published to the Team Hub, for yourself, for people signed in there, or for anyone with the link.

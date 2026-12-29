@@ -31,6 +31,7 @@ import {
   normalizeGdskillsProfile,
 } from "../gdskills/catalog";
 import { installGdskills } from "../gdskills/install";
+import { openServiceBackups, type ServiceBackupSession } from "../gdskills/service-backups";
 import {
   renderGdwikiManifest,
   renderGdwikiSkillReadme,
@@ -631,11 +632,14 @@ export async function initCommand(args: string[]): Promise<void> {
   });
   // A block installed in a local target the runtime no longer uses moves to the team file (review round 1, F-002).
   movedRulesBlocks.push(...(await rulesBlocksLeavingLocalTargets(projectRoot, entrypoints.targets)));
+  // Saves an edited service file before anything below replaces it (`init` on an initialized project).
+  const serviceBackups = await openServiceBackups(projectRoot);
   const syncedAgentRules = await syncAgentRules(projectRoot, metaprojectRoot, {
     enableTasks,
     targets: entrypoints.targets,
     manifestSources: entrypoints.importSources,
     createDefault: true,
+    backups: serviceBackups,
     onNotice: (line) => {
       entrypointNotices.push(line);
     },
@@ -649,7 +653,7 @@ export async function initCommand(args: string[]): Promise<void> {
 
   if (enableGdgraph) {
     await createGdgraphStructure(metaprojectRoot);
-    await installGdgraphCoreScripts(metaprojectRoot);
+    await installGdgraphCoreScripts(metaprojectRoot, serviceBackups);
     await seedAssetsLock(metaprojectRoot);
     if (enableGdgraphHook) {
       await installGdgraphPostCommitHook(projectRoot, hookWarnings);
@@ -670,7 +674,7 @@ export async function initCommand(args: string[]): Promise<void> {
   let gdskillsWarnings: string[] = [];
   let gdskillsNotices: string[] = [];
   if (enableGdskills) {
-    const gdskillsInstallResult = await installGdskills(metaprojectRoot, gdskillsProfile);
+    const gdskillsInstallResult = await installGdskills(metaprojectRoot, gdskillsProfile, { serviceBackups });
     gdskillsWarnings = gdskillsInstallResult.warnings;
     gdskillsNotices = gdskillsInstallResult.notices;
     if (enableGdskillsHook) {
@@ -835,18 +839,16 @@ export async function initCommand(args: string[]): Promise<void> {
       enableSecurity,
     }),
   );
-  await writeTextIfMissing(
-    projectRoot,
+  await writeServiceFileIfMissing(
+    serviceBackups,
     path.join(metaprojectRoot, "core", "README.md"),
     renderMetaprojectCoreReadme(),
   );
-  await writeTextIfChanged(
-    projectRoot,
+  await serviceBackups.write(
     path.join(metaprojectRoot, "hooks", "README.md"),
     renderHooksReadme(),
   );
-  await writeTextIfChanged(
-    projectRoot,
+  await serviceBackups.write(
     path.join(metaprojectRoot, "skills", "project-rules", "README.md"),
     renderProjectRulesSkillReadme({ sources: agentRuleSources }),
   );
@@ -866,6 +868,7 @@ export async function initCommand(args: string[]): Promise<void> {
       },
       {
         intent: "init",
+        backups: serviceBackups,
         steps: [rulesReadmeStep(metaprojectRoot, "create-if-absent")],
         ...(divergenceResolution === undefined ? {} : { resolution: divergenceResolution }),
         onNotice: (line) => {
@@ -879,6 +882,7 @@ export async function initCommand(args: string[]): Promise<void> {
     if (error instanceof InstallPlanBlockedError) {
       console.log("");
       console.log(error.message);
+      for (const warning of await serviceBackups.finish()) note(warning);
       process.exitCode = 1;
       return;
     }
@@ -901,18 +905,17 @@ export async function initCommand(args: string[]): Promise<void> {
   );
 
   if (enableGdgraph) {
-    await writeTextIfMissing(
-      projectRoot,
+    await writeServiceFileIfMissing(
+      serviceBackups,
       path.join(metaprojectRoot, "modules", "gdgraph.md"),
       renderGdgraphManifest(),
     );
-    await writeTextIfMissing(
-      projectRoot,
+    await writeServiceFileIfMissing(
+      serviceBackups,
       path.join(metaprojectRoot, "core", "gdgraph", "README.md"),
       renderGdgraphCoreReadme(),
     );
-    await writeTextIfChanged(
-      projectRoot,
+    await serviceBackups.write(
       path.join(metaprojectRoot, "skills", "gdgraph", "SKILL.md"),
       renderGdgraphSkillReadme(),
     );
@@ -925,18 +928,17 @@ export async function initCommand(args: string[]): Promise<void> {
       path.join(metaprojectRoot, "gdctx.config.json"),
       renderGdctxConfig(),
     );
-    await writeTextIfMissing(
-      projectRoot,
+    await writeServiceFileIfMissing(
+      serviceBackups,
       path.join(metaprojectRoot, "modules", "gdctx.md"),
       renderGdctxManifest(),
     );
-    await writeTextIfMissing(
-      projectRoot,
+    await writeServiceFileIfMissing(
+      serviceBackups,
       path.join(metaprojectRoot, "core", "gdctx", "README.md"),
       renderGdctxCoreReadme(),
     );
-    await writeTextIfChanged(
-      projectRoot,
+    await serviceBackups.write(
       path.join(metaprojectRoot, "skills", "gdctx", "SKILL.md"),
       renderGdctxSkillReadme(),
     );
@@ -953,13 +955,12 @@ export async function initCommand(args: string[]): Promise<void> {
       path.join(metaprojectRoot, "wiki", "templates", "page.md"),
       renderWikiPageTemplate(),
     );
-    await writeTextIfMissing(
-      projectRoot,
+    await writeServiceFileIfMissing(
+      serviceBackups,
       path.join(metaprojectRoot, "modules", "gdwiki.md"),
       renderGdwikiManifest(),
     );
-    await writeTextIfChanged(
-      projectRoot,
+    await serviceBackups.write(
       path.join(metaprojectRoot, "skills", "gdwiki", "SKILL.md"),
       renderGdwikiSkillReadme(),
     );
@@ -971,18 +972,17 @@ export async function initCommand(args: string[]): Promise<void> {
       path.join(metaprojectRoot, "health.config.json"),
       renderHealthConfig(projectRoot),
     );
-    await writeTextIfMissing(
-      projectRoot,
+    await writeServiceFileIfMissing(
+      serviceBackups,
       path.join(metaprojectRoot, "modules", "health.md"),
       renderHealthManifest(),
     );
-    await writeTextIfMissing(
-      projectRoot,
+    await writeServiceFileIfMissing(
+      serviceBackups,
       path.join(metaprojectRoot, "core", "health", "README.md"),
       renderHealthCoreReadme(),
     );
-    await writeTextIfChanged(
-      projectRoot,
+    await serviceBackups.write(
       path.join(metaprojectRoot, "skills", "health", "SKILL.md"),
       renderHealthSkillReadme(),
     );
@@ -998,18 +998,17 @@ export async function initCommand(args: string[]): Promise<void> {
         coverageMapEnabled: enableTestingTia,
       }),
     );
-    await writeTextIfMissing(
-      projectRoot,
+    await writeServiceFileIfMissing(
+      serviceBackups,
       path.join(metaprojectRoot, "modules", "testing.md"),
       renderTestingManifest(),
     );
-    await writeTextIfMissing(
-      projectRoot,
+    await writeServiceFileIfMissing(
+      serviceBackups,
       path.join(metaprojectRoot, "core", "testing", "README.md"),
       renderTestingCoreReadme(),
     );
-    await writeTextIfChanged(
-      projectRoot,
+    await serviceBackups.write(
       path.join(metaprojectRoot, "skills", "testing", "SKILL.md"),
       renderTestingSkillReadme(),
     );
@@ -1043,51 +1042,46 @@ export async function initCommand(args: string[]): Promise<void> {
       path.join(metaprojectRoot, "memory", "templates", "entry.md"),
       renderMemoryEntryTemplate(),
     );
-    await writeTextIfMissing(
-      projectRoot,
+    await writeServiceFileIfMissing(
+      serviceBackups,
       path.join(metaprojectRoot, "modules", "memory.md"),
       renderMemoryManifest(),
     );
-    await writeTextIfMissing(
-      projectRoot,
+    await writeServiceFileIfMissing(
+      serviceBackups,
       path.join(metaprojectRoot, "core", "memory", "README.md"),
       renderMemoryCoreReadme(),
     );
-    await writeTextIfChanged(
-      projectRoot,
+    await serviceBackups.write(
       path.join(metaprojectRoot, "skills", "memory", "SKILL.md"),
       renderMemorySkillReadme(),
     );
   }
 
   if (enableTasks) {
-    await writeTextIfMissing(
-      projectRoot,
+    await writeServiceFileIfMissing(
+      serviceBackups,
       path.join(metaprojectRoot, "flows", "README.md"),
       renderFlowsReadme(),
     );
-    await writeTextIfMissing(
-      projectRoot,
+    await writeServiceFileIfMissing(
+      serviceBackups,
       path.join(metaprojectRoot, "modules", "tasks.md"),
       renderTasksManifest(),
     );
-    await writeTextIfChanged(
-      projectRoot,
+    await serviceBackups.write(
       path.join(metaprojectRoot, "skills", "flow", "SKILL.md"),
       renderFlowSkillRouter(),
     );
-    await writeTextIfChanged(
-      projectRoot,
+    await serviceBackups.write(
       path.join(metaprojectRoot, "skills", "flow", "init.md"),
       renderFlowInitSkill(),
     );
-    await writeTextIfChanged(
-      projectRoot,
+    await serviceBackups.write(
       path.join(metaprojectRoot, "skills", "flow", "manage.md"),
       renderFlowManageSkill(),
     );
-    await writeTextIfChanged(
-      projectRoot,
+    await serviceBackups.write(
       path.join(metaprojectRoot, "skills", "flow", "complete.md"),
       renderFlowCompleteSkill(),
     );
@@ -1099,13 +1093,13 @@ export async function initCommand(args: string[]): Promise<void> {
       path.join(metaprojectRoot, "security.config.json"),
       renderSecurityConfig(),
     );
-    await writeTextIfMissing(
-      projectRoot,
+    await writeServiceFileIfMissing(
+      serviceBackups,
       path.join(metaprojectRoot, "modules", "security.md"),
       renderSecurityManifest(),
     );
-    await writeTextIfMissing(
-      projectRoot,
+    await writeServiceFileIfMissing(
+      serviceBackups,
       path.join(metaprojectRoot, "core", "security", "README.md"),
       renderSecurityCoreReadme(),
     );
@@ -1117,31 +1111,30 @@ export async function initCommand(args: string[]): Promise<void> {
       path.join(metaprojectRoot, "core", "mcp", "mcp.config.json"),
       renderMcpConfig(),
     );
-    await writeTextIfMissing(
-      projectRoot,
+    await writeServiceFileIfMissing(
+      serviceBackups,
       path.join(metaprojectRoot, "modules", "mcp.md"),
       renderMcpManifest(),
     );
-    await writeTextIfMissing(
-      projectRoot,
+    await writeServiceFileIfMissing(
+      serviceBackups,
       path.join(metaprojectRoot, "core", "mcp", "README.md"),
       renderMcpCoreReadme(),
     );
   }
 
   if (enableSac) {
-    await writeTextIfMissing(
-      projectRoot,
+    await writeServiceFileIfMissing(
+      serviceBackups,
       path.join(metaprojectRoot, "modules", "sac.md"),
       renderSacManifest(),
     );
-    await writeTextIfMissing(
-      projectRoot,
+    await writeServiceFileIfMissing(
+      serviceBackups,
       path.join(metaprojectRoot, "core", "sac", "README.md"),
       renderSacCoreReadme(),
     );
-    await writeTextIfChanged(
-      projectRoot,
+    await serviceBackups.write(
       path.join(metaprojectRoot, "skills", "sac", "SKILL.md"),
       renderSacSkillReadme(),
     );
@@ -1212,8 +1205,12 @@ export async function initCommand(args: string[]): Promise<void> {
       note(notice);
     }
   }
-  if (gdskillsWarnings.length > 0 || hookWarnings.length > 0) {
+  const serviceFileWarnings = await serviceBackups.finish();
+  if (serviceFileWarnings.length > 0 || gdskillsWarnings.length > 0 || hookWarnings.length > 0) {
     heading("Warnings");
+    for (const warning of serviceFileWarnings) {
+      note(warning);
+    }
     for (const warning of gdskillsWarnings) {
       note(warning);
     }
@@ -1607,7 +1604,7 @@ async function createTestingStructure(root: string, enableGdwiki: boolean): Prom
   await mkdirAllContained(projectRoot, dirs);
 }
 
-async function installGdgraphCoreScripts(root: string): Promise<void> {
+async function installGdgraphCoreScripts(root: string, backups: ServiceBackupSession): Promise<void> {
   const projectRoot = projectRootOf(root);
   const gdgraphCoreRoot = path.join(root, "core", "gdgraph");
   await mkdirContained(projectRoot, path.relative(projectRoot, gdgraphCoreRoot));
@@ -1617,14 +1614,12 @@ async function installGdgraphCoreScripts(root: string): Promise<void> {
   // here is what let `query.ts`'s import of `./target` break `gdgraph build` on
   // every fresh install while the suite stayed green.
   for (const file of GDGRAPH_CORE_SOURCES) {
-    await copyFileIfChanged(
-      projectRoot,
-      path.join(packageAssetRoot(), "src/gdgraph", file),
+    await backups.write(
       path.join(gdgraphCoreRoot, file),
+      await readFile(path.join(packageAssetRoot(), "src/gdgraph", file), "utf8"),
     );
   }
-  await writeTextIfChanged(
-    projectRoot,
+  await backups.write(
     path.join(gdgraphCoreRoot, "cli.ts"),
     renderGdgraphCoreCli(),
   );
@@ -2033,10 +2028,7 @@ async function writeTextIfMissing(
   await writeContained(projectRoot, path.relative(projectRoot, filePath), content);
 }
 
-async function copyFileIfChanged(projectRoot: string, from: string, to: string): Promise<void> {
-  const next = await readFile(from, "utf8");
-  if ((await pathExists(to)) && (await readFile(to, "utf8")) === next) {
-    return;
-  }
-  await writeContained(projectRoot, path.relative(projectRoot, to), next);
+/** `writeTextIfMissing` for a file `keryx update` replaces later: recorded, so that update can tell an edit of it. */
+async function writeServiceFileIfMissing(backups: ServiceBackupSession, filePath: string, content: string): Promise<void> {
+  if (!(await pathExists(filePath))) await backups.write(filePath, content);
 }

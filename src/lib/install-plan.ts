@@ -319,6 +319,11 @@ export async function applyInstallPlan(input: {
   plan: InstallPlan;
   resolution?: DivergenceResolution;
   now?: () => Date;
+  /**
+   * Called for each step whose content is, or is about to be, the bytes on
+   * disk. False leaves the target as it is: it has changes that could not be saved.
+   */
+  beforeReplace?: (step: PlannedStep) => Promise<boolean>;
   /** Test seam: fires after the durable `begun` record and before the write. */
   beforeStepMutation?: (stepId: string) => void | Promise<void>;
 }): Promise<InstallApplyReport> {
@@ -385,6 +390,12 @@ export async function applyInstallPlan(input: {
   };
 
   for (const [index, step] of plan.steps.entries()) {
+    const publishes = step.outcome === "conflict" ? input.resolution === "accept-version" : step.reason !== "present-create-if-absent";
+    if (publishes && input.beforeReplace !== undefined && !(await input.beforeReplace(step))) {
+      kept.push(step.id);
+      notices.push(`${step.id}: left the bytes on disk unchanged, because they could not be saved first.`);
+      continue;
+    }
     if (step.outcome === "conflict") {
       if (input.resolution === "keep-existing") {
         kept.push(step.id);

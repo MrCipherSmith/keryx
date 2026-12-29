@@ -420,7 +420,9 @@ export function renderMetaprojectGitignoreBlock(): string {
 # \`keryx review mutate\` runs the project's tests in a scratch copy of the tree under here; it is
 # removed when the run ends, but a killed run can leave it behind.
 .metaproject/data/review/mutate-scratch/
-# Copies of hand-edited skill and stack rule files that an install saved before replacing them.
+# Copies of hand-edited service, skill and rule files that an install or update saved before replacing them.
+.metaproject/data/service-backups/
+.metaproject/data/gdskills/project-skill-backups/
 .metaproject/data/gdskills/skill-backups/
 .metaproject/data/gdskills/stack-rule-backups/
 `;
