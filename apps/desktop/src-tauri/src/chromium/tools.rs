@@ -18,7 +18,7 @@ use crate::bridge::AppState;
 use crate::browser::{self, BrowserEvent};
 use crate::panels::PanelRoots;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -244,6 +244,27 @@ impl<'a> Target<'a> {
 pub struct Runs {
     next: AtomicU64,
     live: Mutex<HashMap<u64, (String, Arc<AtomicBool>)>>,
+    /// The tabs something is being done on.
+    busy: Mutex<HashSet<u64>>,
+}
+
+/// One tab, for one action or run at a time: the site a page is held to is the page's, so the end of
+/// one would lift the guard of another. The user's Repeat can meet the agent's own work.
+struct Acting<'a>(&'a Runs, u64);
+
+impl Runs {
+    fn act_on(&self, tab: u64) -> Result<Acting<'_>, String> {
+        match self.busy.lock().unwrap().insert(tab) {
+            true => Ok(Acting(self, tab)),
+            false => Err("Something else is being done on this tab: a browser test or another action. Nothing was done; try again when it has ended.".into()),
+        }
+    }
+}
+
+impl Drop for Acting<'_> {
+    fn drop(&mut self) {
+        self.0.busy.lock().unwrap().remove(&self.1);
+    }
 }
 
 impl Runs {
@@ -493,9 +514,11 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
         let opened = if opened.is_empty() { String::new() } else { format!("\n{}", opened.join("\n")) };
         format!("{text}{opened}\nnow {}", line(id))
     };
+    let runs = app.state::<Runs>();
     if let Some((verb, step)) = single_step(name, params)? {
         let before = tabs();
         let (id, page) = act(verb)?;
+        let _acting = runs.act_on(id)?;
         let target = Target::on(app, window, session_id, place, id, agreed.take());
         return scenario::single(&page, &target, &step).map(|text| with_tabs(text, id, &before));
     }
@@ -518,6 +541,7 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
             // A run that opens a page first asks for that one, not for the page the tab shows now.
             let verb = (steps[0].action != Action::Navigate).then_some("run a test on");
             let (id, page) = with_geometry(verb, true)?;
+            let _acting = runs.act_on(id)?;
             let mut target = Target::on(app, window, session_id, place, id, agreed.take());
             // The panel shows its own browser's runs only.
             let shown = (!chrome).then(|| Shown::begin(app, window, session_id, id));
@@ -583,6 +607,7 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
             };
             let before = tabs();
             let (id, page) = act("move in the history of")?;
+            let _acting = runs.act_on(id)?;
             let target = Target::on(app, window, session_id, place, id, agreed.take());
             scenario::single(&page, &target, &step).map(|text| with_tabs(text, id, &before))
         }
@@ -719,6 +744,16 @@ mod tests {
         let mut left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         left.sort();
         assert_eq!(left, ["demo.mp4", "run-1-tab-mine.mp4", "run-10-tab-1.mp4", "run-11-tab-2.mp4"]);
+    }
+
+    #[test]
+    fn a_tab_is_acted_on_by_one_at_a_time() {
+        let runs = Runs::default();
+        let first = runs.act_on(1).unwrap();
+        assert!(runs.act_on(1).is_err_and(|e| e.contains("Nothing was done")));
+        assert!(runs.act_on(2).is_ok());
+        drop(first);
+        assert!(runs.act_on(1).is_ok());
     }
 
     #[test]

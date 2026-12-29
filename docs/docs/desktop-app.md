@@ -957,7 +957,8 @@ subagents and tasks; the Pull requests indicator sits on the **GitHub** button.
   - **Sign in to a local app.** Export the test password in your shell profile under a name that
     begins with `KERYX_TEST_`, such as `KERYX_TEST_PASSWORD`, start Keryx again, and tell the
     agent the name. The value goes only into a password field of a page on your own machine. The
-    browser tools do not tell it to the agent, also when the page shows it as text; a shell
+    browser tools do not tell it to the agent, also when the page shows it as text; a screenshot
+    or video of such a page does show it. A shell
     command the agent runs can still read the variable, so use a password made for tests.
 - **Folios** lists the HTML pages the agent made in `.keryx/folios/`, shows one in an isolated frame and saves it
   as HTML or PDF. See [Make and share a page with folios](guides/desktop-folios.md).

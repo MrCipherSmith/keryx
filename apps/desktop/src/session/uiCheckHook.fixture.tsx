@@ -17,6 +17,8 @@ type Json = Record<string, unknown>;
 let selfCheck = true;
 /** What the agent does in each turn, and how the turn ends. */
 let edits = "src/App.tsx";
+/** Only the next turn edits that file; the ones after it edit no UI. */
+let editsOnce = false;
 let stopReason = "end_turn";
 const prompts: string[] = [];
 let calls = 0;
@@ -36,6 +38,7 @@ mockIPC(
     if (method === "session/prompt") {
       prompts.push((params.prompt as { text: string }[])[0]!.text);
       const update = { sessionUpdate: "tool_call", toolCallId: `t${++calls}`, title: "edit_file", kind: "edit", status: "completed", rawInput: { path: edits } };
+      if (editsOnce) edits = "src/server.ts";
       await send({ method: "session/update", params: { sessionId: params.sessionId, update } });
       await send({ id, result: { stopReason } });
       return null;
@@ -87,6 +90,12 @@ try {
   stopReason = "end_turn";
   // The check waits for the last of the user's own messages.
   assert.deepEqual(await turn("one", "two"), ["one", "two", UI_CHECK]);
+  // Also when only the first of them changed the UI.
+  editsOnce = true;
+  assert.deepEqual(await turn("one", "two"), ["one", "two", UI_CHECK]);
+  assert.deepEqual(await turn("three"), ["three"]);
+  editsOnce = false;
+  edits = "src/App.tsx";
   selfCheck = false;
   assert.deepEqual(await turn("off"), ["off"]);
   console.log("ui check: ok");

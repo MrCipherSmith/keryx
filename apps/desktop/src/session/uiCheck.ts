@@ -19,10 +19,11 @@ function changedFiles(item: Extract<Item, { kind: "tool" }>): string[] {
   return [...diffs, ...(item.toolKind === "edit" ? named : [])].filter((p): p is string => typeof p === "string");
 }
 
-/** The last turn changed a file of the UI and the agent has not looked at a page since. */
-export function wantsUiCheck(items: readonly Item[]): boolean {
+/** The last `turns` turns changed a file of the UI and the agent has not looked at a page since. */
+export function wantsUiCheck(items: readonly Item[], turns = 1): boolean {
   let wanted = false;
-  for (const item of items.slice(items.map((i) => i.kind).lastIndexOf("user") + 1)) {
+  const began = items.flatMap((i, at) => (i.kind === "user" ? [at] : [])).at(-turns) ?? -1;
+  for (const item of items.slice(began + 1)) {
     if (item.kind !== "tool" || item.status !== "completed") continue;
     if (LOOKED.test(toolOf(item))) wanted = false;
     else if (changedFiles(item).some((f) => UI_FILE.test(f) && !NOT_UI.test(f))) wanted = true;

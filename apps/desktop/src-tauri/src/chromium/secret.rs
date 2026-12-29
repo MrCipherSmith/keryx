@@ -45,12 +45,26 @@ pub fn hide(env: &HashMap<String, String>, mut text: String) -> String {
         let shown = format!("[{name}]");
         text = text.replace(value.as_str(), &shown);
         let quoted = serde_json::to_string(value).unwrap_or_default();
-        let quoted = quoted.trim_matches('"');
-        if quoted != value {
-            text = text.replace(quoted, &shown);
+        // As in JSON, in the address of a form sent by GET, and as scripts put it in an address.
+        for other in [quoted[1..quoted.len() - 1].to_string(), escaped(value, "*-._", true), escaped(value, "-_.!~*'()", false)] {
+            if other != *value {
+                text = text.replace(&other, &shown);
+            }
         }
     }
     text
+}
+
+/// `value` percent-encoded but for letters, digits and `kept`.
+fn escaped(value: &str, kept: &str, plus: bool) -> String {
+    value.bytes().fold(String::new(), |mut out, b| {
+        match b {
+            b if b.is_ascii_alphanumeric() || kept.as_bytes().contains(&b) => out.push(b as char),
+            b' ' if plus => out.push('+'),
+            b => out.push_str(&format!("%{b:02X}")),
+        }
+        out
+    })
 }
 
 #[cfg(test)]
@@ -81,6 +95,14 @@ mod tests {
         }
         for bad in ["https://shop.example/", "http://localhost.shop.example/", "about:blank", "data:text/html,x", ""] {
             assert!(check_page(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_value_in_an_address_is_hidden() {
+        let env = [("KERYX_TEST_PASSWORD".to_string(), "p w!é&".to_string())].into();
+        for url in ["/login?p=p+w%21%C3%A9%26&x=1", "/login?p=p%20w!%C3%A9%26&x=1"] {
+            assert_eq!(hide(&env, url.into()), "/login?p=[KERYX_TEST_PASSWORD]&x=1");
         }
     }
 

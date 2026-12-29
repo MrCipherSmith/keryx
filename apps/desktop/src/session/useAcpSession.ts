@@ -142,8 +142,8 @@ interface Turn {
 
 interface Live {
   client: AcpClient | null;
-  /** Sessions whose last turn may be followed by the UI check (`uiCheck.ts`), until they take another turn. */
-  uiChecks: Set<string>;
+  /** Sessions that may get the UI check (`uiCheck.ts`) once nothing is queued, and how many turns it looks back on. */
+  uiChecks: Map<string, number>;
   gen: number;
   initialized: boolean;
   /** This keryx passed the profile, live-sessions and version checks (or the user chose to continue anyway). */
@@ -254,7 +254,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
   /** The keryx this window runs (`acp_start`), for project commands run in a terminal tab. */
   const [keryxPath, setKeryxPath] = useState<string | null>(null);
   const challengeListeners = useRef(new Set<(c: LoginChallenge) => void>());
-  const live = useRef<Live>({ client: null, uiChecks: new Set(), gen: 0, initialized: false, usable: false, commandMethod: false, extensions: [], terminalResults: false, reviewDeadline: false, unlisten: null, reg: new SessionRegistry<Turn>() });
+  const live = useRef<Live>({ client: null, uiChecks: new Map(), gen: 0, initialized: false, usable: false, commandMethod: false, extensions: [], terminalResults: false, reviewDeadline: false, unlisten: null, reg: new SessionRegistry<Turn>() });
 
   // session/update notifications are queued and applied once per animation frame (a timer covers a
   // hidden window, where frames do not fire), so a long replay or a fast stream is not one render per update.
@@ -523,6 +523,8 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       // The slot is taken: a hold a load's caller placed for its own turn ends here (that turn, or one that came
       // first, which the caller's send then meets as busy). What waited goes when this turn ends.
       l.reg.heldForCaller.delete(sessionId);
+      // Not yet asked for, as this turn was queued behind the ones it is about.
+      const unchecked = l.uiChecks.get(sessionId) ?? 0;
       l.uiChecks.delete(sessionId);
       // A turn of the user's own words; the check itself asks for no other check.
       const checkable = params["_meta"] === undefined && !isUiCheck(params["prompt"]);
@@ -533,7 +535,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
           finishPendingTurn(identity, sessionId, attempt);
           if (l.client !== client) return;
           // Known before the slot is free: the check goes before anything that is not waiting for the session yet.
-          if (r?.stopReason === "end_turn" && checkable && isTauri() && (await browserProject().catch(() => null))?.selfCheck && l.client === client) l.uiChecks.add(sessionId);
+          if (r?.stopReason === "end_turn" && checkable && isTauri() && (await browserProject().catch(() => null))?.selfCheck && l.client === client) l.uiChecks.set(sessionId, unchecked + 1);
           const pending = r?._meta?.keryx?.pendingIssuePreparation;
           if (typeof pending === "boolean") dispatch({ t: "issuePreparationPending", sessionId, pending });
           const notice = (level: "info" | "warn", t: string) => dispatch({ t: "notice", sessionId, level, text: t });
@@ -712,7 +714,11 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         const meta = next?.issueLaunchId ? { issueLaunchId: next.issueLaunchId } : next?.source ? { source: next.source, ...(next.workOrigin !== undefined ? { workOrigin: next.workOrigin } : {}) } : undefined;
         if (next && !next.resumeIssueQuestions && sendPrompt(next.text, c.sessionId, undefined, false, undefined, meta)) dispatch({ t: "queueShift", sessionId: c.sessionId });
         // 4. the check of the UI the last turn changed, when the user has nothing more to say.
-        else if (!c.busy && !c.remoteTurn && !c.childWake && c.queue.length === 0 && l.uiChecks.delete(c.sessionId) && wantsUiCheck(c.items)) sendPrompt(UI_CHECK, c.sessionId);
+        else if (!c.busy && !c.remoteTurn && !c.childWake && c.queue.length === 0) {
+          const turns = l.uiChecks.get(c.sessionId);
+          l.uiChecks.delete(c.sessionId);
+          if (turns !== undefined && wantsUiCheck(c.items, turns)) sendPrompt(UI_CHECK, c.sessionId);
+        }
       }
     },
     [sendPrompt, dispatch, terminalRuns],

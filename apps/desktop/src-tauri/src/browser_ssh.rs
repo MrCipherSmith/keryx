@@ -147,7 +147,13 @@ mod tests {
         drop(owner);
         worker.join().unwrap();
         assert_eq!(stream.read(&mut buf).unwrap(), 0);
-        assert!(TcpStream::connect(addr).is_err());
+        // A process another test starts at this moment holds a copy of the listener between its fork and
+        // its exec, so the port may answer a little longer.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while TcpStream::connect(addr).is_ok() {
+            assert!(std::time::Instant::now() < deadline, "the listener is still open");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[test]

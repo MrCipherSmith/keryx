@@ -28,6 +28,12 @@ const USUAL: [&str; 3] = ["dev", "start", "serve"];
 const MANAGERS: [(&str, &str); 6] =
     [("bun.lock", "bun"), ("bun.lockb", "bun"), ("pnpm-lock.yaml", "pnpm"), ("yarn.lock", "yarn"), ("package-lock.json", "npm"), ("npm-shrinkwrap.json", "npm")];
 
+/// What a line about a port that another program holds has, and one that says the server is up.
+const TAKEN: [&str; 6] = ["in use", "eaddrinuse", "error", "trying", "occupied", "not available"];
+const UP: [&str; 5] = ["listening", "running", "started", "ready", "serving"];
+/// A server that prints its address and then fails has ended by then, or has named another address.
+const STEADY: Duration = Duration::from_millis(600);
+
 /// A command to start the server, and what the user agrees to.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -82,13 +88,15 @@ fn address(output: &str) -> Option<String> {
         }
         Some(url.to_string())
     };
-    let starts = output.match_indices("http").map(|(i, _)| &output[i..]).filter(|s| s.starts_with("http://") || s.starts_with("https://"));
+    // A line about a port that is taken names another program's address.
+    let lines: Vec<String> = output.lines().filter(|l| !TAKEN.iter().any(|t| l.to_ascii_lowercase().contains(t))).map(String::from).collect();
+    let starts = lines.iter().flat_map(|l| l.match_indices("http").map(|(i, _)| &l[i..])).filter(|s| s.starts_with("http://") || s.starts_with("https://"));
     if let Some(url) = starts.filter_map(|s| local(s.split(|c: char| c.is_whitespace() || "\"'<>()[]│|".contains(c)).next()?)).next() {
         return Some(url);
     }
-    let low = output.to_ascii_lowercase();
-    low.match_indices("port").find_map(|(i, _)| {
-        let rest = low[i + 4..].trim_start_matches([' ', ':', '=']);
+    // Only a line that says the server is up: errors and settings name ports too.
+    lines.iter().map(|l| l.to_ascii_lowercase()).filter(|l| UP.iter().any(|u| l.contains(u))).find_map(|low| {
+        let rest = low[low.find("port")? + 4..].trim_start_matches([' ', ':', '=']);
         let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
         digits.parse::<u16>().ok().filter(|p| *p > 0 && digits.len() > 1).map(|p| format!("http://localhost:{p}/"))
     })
@@ -106,7 +114,11 @@ fn ready(pty: &Pty, start: Duration) -> Result<String, String> {
     loop {
         cancel::check()?;
         let found = address(&output());
-        if let Some(url) = found.as_deref().filter(|u| answers(u)) {
+        if let Some(url) = found.as_deref().filter(|u| !pty.has_exited() && answers(u)) {
+            std::thread::sleep(STEADY);
+            if pty.has_exited() || address(&output()).as_deref() != Some(url) {
+                continue;
+            }
             return Ok(format!("The dev server runs at {url} (terminal tab {}). Open it with browser_navigate.", pty.id));
         }
         if pty.has_exited() {
@@ -225,7 +237,11 @@ mod tests {
             ("  ➜  Local:   http://localhost:5173/\n  ➜  Network: http://192.168.0.2:5173/", Some("http://localhost:5173/")),
             ("see https://vite.dev/config\nready on http://0.0.0.0:3000.", Some("http://localhost:3000/")),
             ("Listening on port 8080", Some("http://localhost:8080/")),
-            ("PORT=4000", Some("http://localhost:4000/")),
+            ("PORT=4000", None),
+            ("Port 5173 is in use, trying another one...", None),
+            ("Port 5173 is in use, trying another one...\n  Local: http://localhost:5174/", Some("http://localhost:5174/")),
+            ("http://localhost:3000 is already in use\nServer started on port 3001", Some("http://localhost:3001/")),
+            ("Error: listen EADDRINUSE: address already in use :::3000\n  code: 'EADDRINUSE',\n  syscall: 'listen',\n  address: '::',\n  port: 3000\n}\napp crashed", None),
             ("(http://127.0.0.1:8000/app)", Some("http://127.0.0.1:8000/app")),
             ("import report 1 of 2", None),
             ("docs at https://example.com", None),
@@ -250,6 +266,8 @@ mod tests {
         let up = run(&format!("echo http://127.0.0.1:{port}/; sleep 30"));
         assert!(ready(&up, Duration::from_secs(10)).unwrap().contains(&format!("runs at http://127.0.0.1:{port}/")));
         assert!(ready(&run("echo broken config; exit 1"), Duration::from_secs(10)).unwrap_err().contains("broken config"));
+        // Another app holds the port: its address is not this server's.
+        assert!(ready(&run(&format!("echo http://127.0.0.1:{port}/; sleep 0.3; echo EADDRINUSE; exit 1")), Duration::from_secs(10)).unwrap_err().contains("ended"));
         let silent = ready(&run("echo compiling; sleep 30"), Duration::from_secs(1)).unwrap_err();
         assert!(silent.contains("has not said where") && silent.contains("compiling"), "{silent}");
         ptys.close_all();

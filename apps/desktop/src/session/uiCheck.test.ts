@@ -24,6 +24,9 @@ test("other turns do not", () => {
   expect(wantsUiCheck([user, tool("read_file", { toolKind: "read", rawInput: { path: "src/App.tsx" } })])).toBe(false);
   // An earlier turn's change.
   expect(wantsUiCheck([user, edit("src/App.tsx"), user])).toBe(false);
+  // Unless the turn after it was only queued behind it.
+  expect(wantsUiCheck([user, edit("src/App.tsx"), user], 2)).toBe(true);
+  expect(wantsUiCheck([user, edit("src/App.tsx"), user, run], 2)).toBe(false);
   expect(wantsUiCheck([])).toBe(false);
 });
 
