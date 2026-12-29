@@ -1,19 +1,61 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { Button } from "../components/Button";
 import { Icon } from "../components/Icon";
+import { RunSessionContext } from "../components/Markdown";
 import { Badge } from "../components/Status";
 import { Spinner } from "../components/ui";
 import { errMessage } from "../lib/format";
+import { openFileInSidePanel } from "../panels/openFileBus";
+import { panelSessionScope } from "../panels/panelSessionScope";
+import { browserRunAgain, browserSaveTest, type SavedTest } from "../platform/browserTests";
 import { browserRecording, browserShowRecording } from "../platform/panels";
 import { AttachmentImage } from "./AttachmentImage";
 import { formatDuration } from "./duration";
-import type { BrowserRunReport } from "./browserRun";
+import { readReport, type BrowserRunReport } from "./browserRun";
+import { playwrightTest, testName, usesRefs, type RunStep } from "./playwrightTest";
 import { visibleProse } from "./toolInput";
 
 const TITLE = { passed: "Browser test passed", failed: "Browser test failed", stopped: "Browser test stopped" } as const;
 
-/** How the agent's browser test went, with its video and the screenshot of its failure on demand. */
-export function BrowserRunCard({ report }: { report: BrowserRunReport }) {
+const REFS = "This test names elements by refs, which last only while their page is open. Ask the agent to name them by role, label or text.";
+
+/**
+ * How the agent's browser test went, with its video and the screenshot of its failure on demand. The user can
+ * do it again without the agent, and keep one that passed as a Playwright test of the project.
+ */
+export function BrowserRunCard({ report: first, steps: script = [], record = false }: { report: BrowserRunReport; steps?: RunStep[]; record?: boolean }) {
+  const session = useContext(RunSessionContext);
+  const [again, setAgain] = useState<BrowserRunReport | null>(null);
+  const [busy, setBusy] = useState<"again" | "save" | null>(null);
+  const [saved, setSaved] = useState<SavedTest | null>(null);
+  const report = again ?? first;
+  const refs = usesRefs(script);
+  const repeat = async () => {
+    setBusy("again");
+    setError(null);
+    setOpen(null);
+    try {
+      const said = await browserRunAgain(script, record, panelSessionScope(session));
+      const next = readReport(said);
+      if (next) setAgain(next);
+      else setError(visibleProse(said.slice(0, 400)));
+    } catch (e) {
+      setError(errMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const save = async () => {
+    setBusy("save");
+    setError(null);
+    try {
+      setSaved(await browserSaveTest(testName(script), playwrightTest(script)));
+    } catch (e) {
+      setError(errMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  };
   const { outcome, steps, ms, end, pageErrors, video, screenshot } = report;
   const [open, setOpen] = useState<"video" | "screenshot" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -28,10 +70,11 @@ export function BrowserRunCard({ report }: { report: BrowserRunReport }) {
         <strong>{TITLE[outcome]}</strong>
         <span>{end ? `at step ${end.step} of ${steps}` : `${steps} ${steps === 1 ? "step" : "steps"}`}</span>
         {pageErrors ? <Badge tone="warn" title="The page logged errors or had failed requests; open the call for the list">page errors</Badge> : null}
+        {again ? <span>repeated by you</span> : null}
         <span className="run-card-dur">{formatDuration(ms)}</span>
       </div>
       {end?.text ? <div className="run-card-status browser-run-why">{visibleProse(end.text)}</div> : null}
-      {video || screenshot ? (
+      {video || screenshot || script.length ? (
         <div className="run-card-actions">
           {video ? (
             <>
@@ -46,6 +89,22 @@ export function BrowserRunCard({ report }: { report: BrowserRunReport }) {
               {open === "screenshot" ? "Hide screenshot" : "Show screenshot"}
             </Button>
           ) : null}
+          {script.length ? (
+            <Button size="sm" disabled={refs || busy !== null} title={refs ? REFS : "Do the same steps again, without the agent"} onClick={() => void repeat()}>
+              {busy === "again" ? <Spinner size={11} /> : <Icon name="refresh" size={11} />} {busy === "again" ? "Repeating…" : "Repeat"}
+            </Button>
+          ) : null}
+          {script.length && outcome === "passed" && !saved ? (
+            <Button size="sm" disabled={refs || busy !== null} title={refs ? REFS : "Save as a Playwright test of the project, which runs without Keryx"} onClick={() => void save()}>
+              Save as test
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {saved ? (
+        <div className="run-card-status" role="status">
+          Saved as <button type="button" className="link-btn" onClick={() => openFileInSidePanel(saved.path)}>{saved.path}</button>.
+          {saved.playwright ? null : <> To run it, add Playwright to the project: <code>npm init playwright</code>.</>}
         </div>
       ) : null}
       {error ? <div className="run-card-status run-not-sent" role="alert">{error}</div> : null}

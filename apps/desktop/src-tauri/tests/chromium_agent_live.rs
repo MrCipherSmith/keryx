@@ -7,7 +7,7 @@
 //! or point CHROME_BIN at another Chrome/Chromium binary.
 
 use keryx_desktop_lib::chromium::agent::Locator;
-use keryx_desktop_lib::chromium::{cancel, consent};
+use keryx_desktop_lib::chromium::{cancel, consent, secret};
 use keryx_desktop_lib::chromium::record::{Recorder, Saved};
 use keryx_desktop_lib::chromium::launch::{find_chrome, Chromium};
 use keryx_desktop_lib::chromium::page::{Browser, Page, Shot};
@@ -129,6 +129,9 @@ impl Host for Test {
         page.call("Emulation.setDeviceMetricsOverride", json!({ "width": w, "height": h, "deviceScaleFactor": 1, "mobile": false }))?;
         // As the engine does.
         if *self.shown.borrow() { page.cast(1800.0, 1200.0) } else { Ok(()) }
+    }
+    fn secret(&self, name: &str) -> Result<String, String> {
+        secret::value(&[("KERYX_TEST_PASSWORD".to_string(), "s3cret".to_string())].into(), name)
     }
     fn files(&self, names: &[String], addresses: &[String]) -> Result<Vec<String>, String> {
         if let Some(site) = addresses.iter().find_map(|a| consent::origin_key(a)) {
@@ -408,7 +411,7 @@ fn a_run_does_many_steps_in_one_call() {
     let r = t.run(json!([{ "action": "click", "target": button("Break") }, { "action": "expect", "no_failed_requests": true }])).unwrap_err();
     assert!(r.contains("1 failed requests, the first: GET 404"), "{r}");
     let r = t.run(json!([{ "action": "click", "target": button("Plain") }, { "action": "fill", "target": { "label": "Email" } }])).unwrap_err();
-    assert!(r.contains("step 2: fill needs target and text; nothing was done") && !t.log().ends_with("[plain true]"), "{r}");
+    assert!(r.contains("step 2: fill needs target and either text or text_env; nothing was done") && !t.log().ends_with("[plain true]"), "{r}");
 }
 
 /// A page that moves to an outside site while a step waits for its element: nothing is pressed, typed
@@ -492,6 +495,39 @@ fn keys_do_not_reach_a_password_or_a_closed_frame() {
     t.eval("document.querySelector('iframe').focus()");
     let e = t.step(json!({ "action": "press", "key": "x" })).unwrap_err();
     assert!(e.contains("frame of an outside site"), "{e}");
+}
+
+/// A password comes from the environment, by name, and goes to a password field of a local page only.
+#[test]
+#[ignore = "needs Chrome"]
+fn a_password_goes_from_the_environment_to_a_local_password_field_only() {
+    let t = open();
+    let fill = |target: Value| json!({ "action": "fill", "target": target, "text_env": "KERYX_TEST_PASSWORD" });
+    let form = "document.body.innerHTML = '<form onsubmit=\"sent.value = pass.value; return false\"><input id=user aria-label=User><input id=pass type=password aria-label=Pass><button>Go</button></form><output id=sent></output>'";
+    t.eval(form);
+    let mut step = fill(json!({ "label": "Pass" }));
+    step["submit"] = json!(true);
+    let said = t.run(json!([step])).unwrap();
+    assert!(said.contains("fill label \"Pass\" with $KERYX_TEST_PASSWORD") && said.contains(&format!("began at {}", t.base)), "{said}");
+    assert_eq!(t.eval("pass.value + '/' + sent.value"), "s3cret/s3cret");
+    // No other field, no other variable, and not together with a text.
+    assert!(t.step(fill(json!({ "label": "User" }))).unwrap_err().contains("is not a password field"));
+    assert!(t.step(json!({ "action": "fill", "target": { "label": "Pass" }, "text_env": "HOME" })).unwrap_err().contains("KERYX_TEST_"));
+    assert!(t.step(json!({ "action": "fill", "target": { "label": "Pass" }, "text_env": "KERYX_TEST_PASSWORD", "text": "x" })).unwrap_err().contains("either"));
+    // A field that hands the keyboard on when it gets it.
+    t.eval(&format!("{form}; pass.onfocus = () => user.focus()"));
+    assert!(t.step(fill(json!({ "label": "Pass" }))).is_err());
+    assert_eq!(t.eval("user.value + pass.value"), "");
+    // A frame of the page has the field; one of another machine does not get it, though the user let the agent use it.
+    t.eval("document.body.innerHTML = '<iframe srcdoc=\"<input type=password aria-label=Pin>\"></iframe>'");
+    t.step(fill(json!({ "label": "Pin" }))).unwrap();
+    assert_eq!(t.eval("document.querySelector('iframe').contentDocument.querySelector('input').value"), "s3cret");
+    // An outside page, though agreed to.
+    t.page.navigate(&t.outside("")).unwrap();
+    *t.site.borrow_mut() = consent::origin_key(&t.page.url());
+    t.eval(form);
+    assert!(t.step(fill(json!({ "label": "Pass" }))).unwrap_err().contains("the user's own machine"));
+    assert_eq!(t.eval("pass.value"), "");
 }
 
 /// What ffprobe says of a video: codec, size, and when each picture is shown.
@@ -756,4 +792,41 @@ fn the_panel_shows_the_page_as_it_is_after_a_recording() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// Two sessions have a tab each, and the panel shows one at a time. The agent of the other goes on
+/// with its own: that page still draws, moves and answers. (Chrome on macOS stopped it.)
+#[test]
+#[ignore = "needs Chrome"]
+fn a_tab_the_panel_does_not_show_is_tested_as_well() {
+    let mut t = open();
+    let other = Browser::new(t.cdp.clone()).open_page().unwrap();
+    other.call("Emulation.setDeviceMetricsOverride", json!({ "width": 900, "height": 600, "deviceScaleFactor": 1, "mobile": false })).unwrap();
+    other.navigate(&t.base).unwrap();
+    let show = |page: &Page, before: Option<&Page>| {
+        if let Some(b) = before {
+            b.call("Page.stopScreencast", json!({})).unwrap();
+        }
+        page.call("Page.bringToFront", json!({})).unwrap();
+        page.cast(1800.0, 1200.0).unwrap();
+    };
+    let first = t.page.clone();
+    show(&first, None);
+    show(&other, Some(&first));
+    show(&first, Some(&other));
+    // The one that is not shown.
+    t.page = other;
+    let base = t.base.clone();
+    for round in 0..3 {
+        std::thread::sleep(Duration::from_secs(1));
+        assert_eq!(t.eval("document.visibilityState"), json!("visible"), "round {round}");
+        let began = Instant::now();
+        t.run(json!([
+            { "action": "navigate", "url": format!("{base}second") },
+            { "action": "click", "target": { "role": "button", "name": "Only here" } },
+            { "action": "navigate", "url": base },
+            { "action": "expect", "text": "Later" },
+        ])).unwrap();
+        assert!(began.elapsed() < Duration::from_secs(5), "round {round}: {:?}", began.elapsed());
+    }
 }

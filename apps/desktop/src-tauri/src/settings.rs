@@ -31,6 +31,8 @@ pub struct Settings {
     /// Run the bundled `keryx assistant start` when the app opens. On by default since assistant v2 P3 (the assistant
     /// is a service now); it was off before (ADR-0005 decision 7), and a file that stores `false` keeps it off.
     pub assistant_autostart: bool,
+    /// What each project agreed to in its browser panel, by the project's folder.
+    pub browser_projects: std::collections::BTreeMap<String, crate::dev_server::BrowserProject>,
 }
 
 impl Default for Settings {
@@ -45,6 +47,7 @@ impl Default for Settings {
             settings_version: 0,
             changes_review: ChangesReview::default(),
             assistant_autostart: true,
+            browser_projects: Default::default(),
         }
     }
 }
@@ -162,7 +165,7 @@ fn set_settings(path: &Path, next: Settings) -> std::io::Result<Settings> {
     }
     update(path, move |s| {
         *s = Settings { recent_projects: std::mem::take(&mut s.recent_projects), removed_projects: std::mem::take(&mut s.removed_projects),
-            changes_review: s.changes_review, assistant_autostart: s.assistant_autostart, settings_version: SETTINGS_VERSION, ..next }
+            changes_review: s.changes_review, assistant_autostart: s.assistant_autostart, browser_projects: std::mem::take(&mut s.browser_projects), settings_version: SETTINGS_VERSION, ..next }
     })
 }
 
@@ -175,6 +178,17 @@ fn set_changes_review(path: &Path, review: ChangesReview) -> std::io::Result<Set
 /// The launch switch is owned by `settings_set_assistant_autostart`: saving the Settings form never reverts it.
 fn set_assistant_autostart(path: &Path, on: bool) -> std::io::Result<Settings> {
     update(path, move |s| s.assistant_autostart = on)
+}
+
+/// Owned by the browser panel: saving the Settings form never reverts it.
+pub fn update_browser_project(app: &AppHandle, project: &str, change: impl FnOnce(&mut crate::dev_server::BrowserProject)) -> Result<crate::dev_server::BrowserProject, String> {
+    update(&settings_path(app)?, |s| change(s.browser_projects.entry(project.into()).or_default()))
+        .map(|mut s| s.browser_projects.remove(project).unwrap_or_default())
+        .map_err(|e| e.to_string())
+}
+
+pub fn browser_project(app: &AppHandle, project: &str) -> crate::dev_server::BrowserProject {
+    load_settings(app).browser_projects.remove(project).unwrap_or_default()
 }
 
 /// Run blocking settings file I/O off the main thread and the async workers.
@@ -267,6 +281,7 @@ mod tests {
             settings_version: SETTINGS_VERSION,
             changes_review: ChangesReview { layout: ChangesLayout::Split, wrap: true, blame: true },
             assistant_autostart: true,
+            browser_projects: Default::default(),
         };
         s.save(&path).unwrap();
         let raw = std::fs::read_to_string(&path).unwrap();
@@ -335,10 +350,12 @@ mod tests {
         std::fs::write(&path, "{\"assistantAutostart\":false}").unwrap();
         assert!(!Settings::load(&path).assistant_autostart);
         assert!(set_assistant_autostart(&path, true).unwrap().assistant_autostart);
+        update(&path, |s| s.browser_projects.entry("/p".into()).or_default().self_check = true).unwrap();
         // The form was loaded while it was on: saving it keeps the stored switch.
         assert!(!set_assistant_autostart(&path, false).unwrap().assistant_autostart);
         let saved = set_settings(&path, Settings { keryx_source: KeryxSource::Path, ..form }).unwrap();
         assert!(!saved.assistant_autostart);
+        assert!(saved.browser_projects["/p"].self_check, "what a project agreed to in its browser is not the form's");
         assert!(!Settings::load(&path).assistant_autostart);
         assert!(std::fs::read_to_string(&path).unwrap().contains("\"assistantAutostart\": false"));
         assert!(set_assistant_autostart(&path, true).unwrap().assistant_autostart);

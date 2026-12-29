@@ -75,6 +75,9 @@ pub struct Step {
     pub onto: Option<Locator>,
     #[serde(default)]
     pub text: Option<String>,
+    /// `fill`: the environment variable a password is taken from (`secret`).
+    #[serde(default)]
+    pub text_env: Option<String>,
     #[serde(default)]
     pub submit: bool,
     #[serde(default)]
@@ -124,6 +127,7 @@ impl Step {
             target: None,
             onto: None,
             text: None,
+            text_env: None,
             submit: false,
             options: Vec::new(),
             key: None,
@@ -156,7 +160,10 @@ impl Step {
         match self.action {
             Action::Navigate => need(self.url.is_some(), "url"),
             Action::Click | Action::DoubleClick | Action::Hover | Action::Check | Action::Uncheck => need(target, "target"),
-            Action::Fill => need(target && self.text.is_some(), "target and text"),
+            Action::Fill => {
+                need(target && (self.text.is_some() != self.text_env.is_some()), "target and either text or text_env")?;
+                self.text_env.as_deref().map_or(Ok(()), super::secret::check_name)
+            }
             Action::Select => need(target && !self.options.is_empty(), "target and options"),
             Action::Press => need(self.key.is_some(), "key"),
             Action::Drag => need(target && self.onto.is_some(), "target and onto"),
@@ -186,6 +193,7 @@ impl Step {
         let quoted = |s: &str| serde_json::to_string(&s.chars().take(60).collect::<String>()).unwrap_or_default();
         match self.action {
             Action::Navigate => format!("{name} {}", self.url.as_deref().unwrap_or("")),
+            Action::Fill if self.text_env.is_some() => format!("{name}{target} with ${}", self.text_env.as_deref().unwrap_or("")),
             Action::Fill => format!("{name}{target} with {}", quoted(self.text.as_deref().unwrap_or(""))),
             Action::Select => format!("{name} {} in{target}", self.options.iter().map(|o| quoted(o)).collect::<Vec<_>>().join(", ")),
             Action::Press => format!("{name} {}{}", self.key.as_deref().unwrap_or(""), if target.is_empty() { String::new() } else { format!(" on{target}") }),
@@ -242,6 +250,10 @@ pub trait Host {
     fn resize(&self, page: &Page, size: Option<(u32, u32)>) -> Result<(), String>;
     /// The files to upload, as absolute paths the agent may hand to a page at `addresses`.
     fn files(&self, names: &[String], addresses: &[String]) -> Result<Vec<String>, String>;
+    /// The value of the environment variable `name`, for a password field.
+    fn secret(&self, name: &str) -> Result<String, String> {
+        Err(format!("{name} cannot be used here"))
+    }
     /// Step `at` (from 1) of a run of `of` steps begins; for the user to see.
     fn step(&self, _at: usize, _of: usize, _title: &str) {}
     /// Save a screenshot and return its path.
@@ -305,6 +317,10 @@ fn act(page: &Page, host: &dyn Host, step: &Step, run: &Mark) -> Result<Vec<Stri
         Action::Click => page.click(target()?, 1, wait).map(quiet),
         Action::DoubleClick => page.click(target()?, 2, wait).map(quiet),
         Action::Hover => page.hover(target()?, wait).map(quiet),
+        Action::Fill if step.text_env.is_some() => {
+            let value = host.secret(step.text_env.as_deref().unwrap_or(""))?;
+            page.type_password(target()?, &value, step.submit, wait).map(quiet)
+        }
         Action::Fill => {
             let now = page.type_text(target()?, step.text.as_deref().unwrap_or(""), step.submit, wait)?;
             Ok(now.map(|n| format!("the field now holds {}", serde_json::to_string(&n.chars().take(200).collect::<String>()).unwrap_or_default())).into_iter().collect())
@@ -507,6 +523,8 @@ fn all_steps(page: &Page, host: &dyn Host, steps: &[Step], limit: Duration) -> R
             return Err(format!("The page cannot be read; nothing was done: {e}"));
         }
     }
+    // Where a run that opens no page of its own begins: for doing it again (`browserRun.ts`).
+    let from = (steps[0].action != Action::Navigate && host.may_read(page)).then(|| page.url());
     let mut lines = Vec::new();
     let mut failure = None;
     // The last step opened a new page.
@@ -568,6 +586,9 @@ fn all_steps(page: &Page, host: &dyn Host, steps: &[Step], limit: Duration) -> R
             Some(i) => format!("FAILED at step {} of {} after {total} ms{}", i + 1, steps.len(), if i + 1 < steps.len() { "; the steps after it were not done" } else { "" }),
         },
     );
+    if let Some(url) = from {
+        lines.insert(1, format!("began at {url}"));
+    }
     lines.extend(reported(page, host, &mark));
     lines.extend(changed(page, host, opened));
     if failure.is_some() && !super::cancel::stopped() && host.may_read(page) {

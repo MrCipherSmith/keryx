@@ -39,6 +39,33 @@ export function ConsentDialog({ host = HOST }: { host?: typeof HOST }) {
     void host.browserRunStop(run).catch(() => {});
   };
 
+  if (current.command) {
+    const { folder, command, runs } = current.command;
+    return (
+      <Dialog
+        title="Start the project's dev server?"
+        icon="terminal"
+        onClose={() => answer(false, false)}
+        focusRoot
+        footer={
+          <>
+            <Button onClick={() => answer(false, false)}>Don't start</Button>
+            <Button variant="primary" onClick={() => answer(true, true)}>Start</Button>
+          </>
+        }
+      >
+        <p>
+          The agent wants to run this in {folder ? <strong>{folder}</strong> : "the project's folder"}, to test the app in the browser panel:
+        </p>
+        <p className="consent-site">{command}</p>
+        <pre className="consent-command">{runs}</pre>
+        <p className="consent-note">
+          It runs in a terminal tab, where you can stop it. Keryx remembers your answer for this project and asks again only if these scripts change.
+        </p>
+      </Dialog>
+    );
+  }
+
   return (
     <Dialog
       title="Allow the agent on this site?"

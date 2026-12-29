@@ -75,6 +75,8 @@ import { HubShareCommands, hubShareAnswer, hubShareArgs, hubShareTimeouts, readH
 import { HubSessions } from "./hubSessions";
 import { readRemoteTurn, sameRemoteTurn } from "./remoteTurn";
 import { PendingSubjects } from "./subjectBinding";
+import { isUiCheck, UI_CHECK, wantsUiCheck } from "./uiCheck";
+import { browserProject } from "../platform/browserTests";
 import { readChildWake, readResumeCommand, resumeRefusal } from "./children";
 
 export type { PendingAsk, PendingPermission } from "./dialogQueue";
@@ -140,6 +142,8 @@ interface Turn {
 
 interface Live {
   client: AcpClient | null;
+  /** Sessions that may get the UI check (`uiCheck.ts`) once nothing is queued, and how many turns it looks back on. */
+  uiChecks: Map<string, number>;
   gen: number;
   initialized: boolean;
   /** This keryx passed the profile, live-sessions and version checks (or the user chose to continue anyway). */
@@ -250,7 +254,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
   /** The keryx this window runs (`acp_start`), for project commands run in a terminal tab. */
   const [keryxPath, setKeryxPath] = useState<string | null>(null);
   const challengeListeners = useRef(new Set<(c: LoginChallenge) => void>());
-  const live = useRef<Live>({ client: null, gen: 0, initialized: false, usable: false, commandMethod: false, extensions: [], terminalResults: false, reviewDeadline: false, unlisten: null, reg: new SessionRegistry<Turn>() });
+  const live = useRef<Live>({ client: null, uiChecks: new Map(), gen: 0, initialized: false, usable: false, commandMethod: false, extensions: [], terminalResults: false, reviewDeadline: false, unlisten: null, reg: new SessionRegistry<Turn>() });
 
   // session/update notifications are queued and applied once per animation frame (a timer covers a
   // hidden window, where frames do not fire), so a long replay or a fast stream is not one render per update.
@@ -519,12 +523,19 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       // The slot is taken: a hold a load's caller placed for its own turn ends here (that turn, or one that came
       // first, which the caller's send then meets as busy). What waited goes when this turn ends.
       l.reg.heldForCaller.delete(sessionId);
+      // Not yet asked for, as this turn was queued behind the ones it is about.
+      const unchecked = l.uiChecks.get(sessionId) ?? 0;
+      l.uiChecks.delete(sessionId);
+      // A turn of the user's own words; the check itself asks for no other check.
+      const checkable = params["_meta"] === undefined && !isUiCheck(params["prompt"]);
       turn.done = (async () => {
         let busyRefusal = false;
         try {
           const r = await client.request<{ stopReason?: string; _meta?: { keryx?: { reviewDeadlineReached?: boolean; pendingIssuePreparation?: boolean } } }>("session/prompt", { sessionId, ...params });
           finishPendingTurn(identity, sessionId, attempt);
           if (l.client !== client) return;
+          // Known before the slot is free: the check goes before anything that is not waiting for the session yet.
+          if (r?.stopReason === "end_turn" && checkable && isTauri() && (await browserProject().catch(() => null))?.selfCheck && l.client === client) l.uiChecks.set(sessionId, unchecked + 1);
           const pending = r?._meta?.keryx?.pendingIssuePreparation;
           if (typeof pending === "boolean") dispatch({ t: "issuePreparationPending", sessionId, pending });
           const notice = (level: "info" | "warn", t: string) => dispatch({ t: "notice", sessionId, level, text: t });
@@ -676,7 +687,8 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
    * 1. the issue-question resume a load queued behind a running turn, when it is at the front of that
    *    session's queue (a load's resume takes the session first, as it does when it can send at once);
    * 2. the Run results waiting for the session (`terminalRuns.flush`);
-   * 3. the next prompt the user queued, where neither of those took the slot.
+   * 3. the next prompt the user queued, where neither of those took the slot;
+   * 4. the check of the UI the last turn changed (`uiCheck.ts`), when the user has nothing queued.
    * Sending takes the slot at once (`runTurn` registers the turn), so a later step finds it taken. A session
    * whose load's caller holds its slot for its own turn (`holdForCaller`) is passed over: the results prompt
    * refuses it too (`sendTerminalResults`), and the hold's end runs this for it (`releaseHold`). So is a session
@@ -701,6 +713,12 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         // A resume at the front was step 1's: sent there, or refused on the same checks it would meet here.
         const meta = next?.issueLaunchId ? { issueLaunchId: next.issueLaunchId } : next?.source ? { source: next.source, ...(next.workOrigin !== undefined ? { workOrigin: next.workOrigin } : {}) } : undefined;
         if (next && !next.resumeIssueQuestions && sendPrompt(next.text, c.sessionId, undefined, false, undefined, meta)) dispatch({ t: "queueShift", sessionId: c.sessionId });
+        // 4. the check of the UI the last turn changed, when the user has nothing more to say.
+        else if (!c.busy && !c.remoteTurn && !c.childWake && c.queue.length === 0) {
+          const turns = l.uiChecks.get(c.sessionId);
+          l.uiChecks.delete(c.sessionId);
+          if (turns !== undefined && wantsUiCheck(c.items, turns)) sendPrompt(UI_CHECK, c.sessionId);
+        }
       }
     },
     [sendPrompt, dispatch, terminalRuns],

@@ -934,12 +934,32 @@ subagents and tasks; the Pull requests indicator sits on the **GitHub** button.
   newest 30 are kept. An outside site you have not allowed is left out of it. Embedded frames are part of the page; a frame of another
   outside site is read only after you allow it, and **Allow once** lasts until the tab
   opens another page. Files are uploaded only to pages on
-  your own machine, and the agent never types into password fields. A page the agent
+  your own machine. The agent types into a password field only on such a page, and only from
+  an environment variable (see below). A page the agent
   gave a size of its own is shown whole, scaled to fit the panel.
   While a test runs, the address bar's place shows the step it is on and **Stop**, which
   ends the run at that step; the question about an outside site has it too. The chat then has a card with the outcome, where and why the
   test failed, and its video. The **Page size** menu shows the open page as on a phone,
   a tablet or a desktop, or at the panel's size again; the size stays with the tab.
+  **Repeat** on the card does the same steps again without the agent, and **Save as test**
+  keeps a passed run as a [Playwright](https://playwright.dev/) test of the project, in the
+  `testDir` of its Playwright config or in `e2e/`. That file is yours: it runs without Keryx,
+  in CI too. A run that named elements by refs offers neither.
+  - **Start the app.** The agent can start the project's dev server with the `dev`, `start` or
+    `serve` script of a `package.json`. Keryx shows you the command first. Your answer is kept for
+    the project in the app's settings, and Keryx asks again when the script changes. The server
+    runs in a terminal tab.
+  - **Check UI changes**, in the panel's tab row, is off until you turn it on for the project.
+    Then a message goes to the agent after each turn that edited a UI file (such as `.tsx`,
+    `.vue`, `.css` or `.html`) without looking at a page: test the change in the panel. It goes
+    once per turn, after your own queued messages. Edits made through a shell command are not
+    noticed. Not for SSH projects.
+  - **Sign in to a local app.** Export the test password in your shell profile under a name that
+    begins with `KERYX_TEST_`, such as `KERYX_TEST_PASSWORD`, start Keryx again, and tell the
+    agent the name. The value goes only into a password field of a page on your own machine. The
+    browser and terminal tools do not tell it to the agent, also when the page or the server prints
+    it as text; a screenshot or video of such a page does show it. A shell
+    command the agent runs can still read the variable, so use a password made for tests.
 - **Folios** lists the HTML pages the agent made in `.keryx/folios/`, shows one in an isolated frame and saves it
   as HTML or PDF. See [Make and share a page with folios](guides/desktop-folios.md).
 - **GitHub** shows compact pull request and issue lists; **Open PR board** or **Open Issues board** opens the

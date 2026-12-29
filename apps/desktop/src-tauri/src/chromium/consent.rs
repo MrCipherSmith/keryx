@@ -50,6 +50,8 @@ pub struct ConsentRequest {
     /// The agent's run that waits for the answer; the user can stop it from the question, which
     /// covers the panel's own Stop.
     pub run: Option<u64>,
+    /// Not a site but the project's dev server is asked about; the site's fields are empty.
+    pub command: Option<crate::dev_server::Command>,
 }
 
 /// Whether `url` is the user's own machine or a local test host.
@@ -167,10 +169,38 @@ fn ask(app: &AppHandle, window: &str, chrome: bool, action: &str, url: &str) -> 
     if rememberable && consents.granted.lock().unwrap().contains(&(scope.clone(), origin.clone())) {
         return Ok(());
     }
+    let req = ConsentRequest { id: 0, action: action.into(), origin: origin.clone(), url: url.into(), chrome, run: super::cancel::run(), command: None };
+    match question(app, window, req)? {
+        Some((true, remember)) => {
+            if remember && rememberable {
+                consents.granted.lock().unwrap().insert((scope, origin));
+            }
+            // Answered as the agent gave up: it takes the call for undone.
+            super::cancel::check()?;
+            Ok(())
+        }
+        Some((false, _)) => Err(format!("The user did not allow the agent to {action} {origin}. Ask them what to do instead.")),
+        None => super::cancel::check().and_then(|_| Err(format!("The user did not answer whether the agent may {action} {origin}; nothing was done."))),
+    }
+}
+
+/// Ask whether the agent may start the project's dev server with `command`.
+pub fn confirm_command(app: &AppHandle, window: &str, command: &crate::dev_server::Command) -> Result<(), String> {
+    let req = ConsentRequest { id: 0, action: String::new(), origin: String::new(), url: String::new(), chrome: false, run: None, command: Some(command.clone()) };
+    match question(app, window, req)? {
+        Some((true, _)) => super::cancel::check(),
+        Some(_) => Err(format!("The user did not allow `{}`. Ask them how to start the app.", command.command)),
+        None => super::cancel::check().and_then(|_| Err(format!("The user did not answer whether `{}` may be started; nothing was done.", command.command))),
+    }
+}
+
+/// Show the question and wait for its answer (allow, remember); `None` without one.
+fn question(app: &AppHandle, window: &str, mut req: ConsentRequest) -> Result<Option<(bool, bool)>, String> {
+    let consents = app.state::<Consents>();
     let id = consents.next.fetch_add(1, Ordering::SeqCst) + 1;
+    req.id = id;
     let (tx, rx) = mpsc::channel();
     consents.waiting.lock().unwrap().insert(id, (window.to_string(), tx));
-    let req = ConsentRequest { id, action: action.into(), origin: origin.clone(), url: url.into(), chrome, run: super::cancel::run() };
     if app.emit_to(window, "panel://consent", req).is_err() {
         consents.waiting.lock().unwrap().remove(&id);
         return Err("Could not ask the user".into());
@@ -185,18 +215,7 @@ fn ask(app: &AppHandle, window: &str, chrome: bool, action: &str, url: &str) -> 
     consents.waiting.lock().unwrap().remove(&id);
     // Tell the view the question is gone (answered elsewhere or timed out).
     let _ = app.emit_to(window, "panel://consent-closed", id);
-    match answer {
-        Ok((true, remember)) => {
-            if remember && rememberable {
-                consents.granted.lock().unwrap().insert((scope, origin));
-            }
-            // Answered as the agent gave up: it takes the call for undone.
-            super::cancel::check()?;
-            Ok(())
-        }
-        Ok((false, _)) => Err(format!("The user did not allow the agent to {action} {origin}. Ask them what to do instead.")),
-        Err(_) => super::cancel::check().and_then(|_| Err(format!("The user did not answer whether the agent may {action} {origin}; nothing was done."))),
-    }
+    Ok(answer.ok())
 }
 
 /// Ask for `url` (read by `current` from the browser), then read it again and refuse when the page

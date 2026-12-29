@@ -42,6 +42,7 @@ import {
   type SignInHint,
   type UserChromeStatus,
 } from "../platform/panels";
+import { browserProject, browserSetSelfCheck } from "../platform/browserTests";
 import { ChromeView } from "./ChromeView";
 import { CookieImportDialog } from "./CookieImportDialog";
 import { PageDialog } from "./PageDialog";
@@ -566,6 +567,13 @@ function SessionBrowserPanel({ cwd, visible, remoteHost, sessionId, pickSessionI
     });
   };
 
+  const [selfCheck, setSelfCheck] = useState<boolean | null>(null);
+  useEffect(() => {
+    // An SSH project has no folder here to keep the choice for: no button then.
+    if (engine === "chromium") browserProject().then((p) => setSelfCheck(p.selfCheck), () => setSelfCheck(null));
+  }, [engine]);
+  const toggleSelfCheck = () => void browserSetSelfCheck(!selfCheck).then((p) => setSelfCheck(p.selfCheck), (e) => setError(errText(e)));
+
   const [sizeMenu, setSizeMenu] = useState<HTMLElement | null>(null);
   const size = activeTab?.size ?? null;
   const sizeText = size ? `${size[0]} × ${size[1]}` : "the panel's";
@@ -597,6 +605,16 @@ function SessionBrowserPanel({ cwd, visible, remoteHost, sessionId, pickSessionI
         <IconButton size="sm" disabled={restore !== "ready"} onClick={newTab} label="New browser tab" title="New tab">
           <Icon name="plus" size={13} />
         </IconButton>
+        {selfCheck !== null ? (
+          <Button
+            type="button" size="sm" className={`browser-self-check${selfCheck ? " is-on" : ""}`} aria-pressed={selfCheck} onClick={toggleSelfCheck}
+            title={selfCheck
+              ? "On for this project: after a turn that changed the UI, the agent tests the page here. Click to turn it off."
+              : "Off for this project. Turned on, the agent tests the page here after every turn that changed the UI."}
+          >
+            <Icon name={selfCheck ? "circleCheck" : "circle"} size={12} /> Check UI changes
+          </Button>
+        ) : null}
       </div>
       {run ? (
         <div className="browser-bar browser-run" role="group" aria-label="Browser test">
