@@ -6,7 +6,7 @@ full rules are in [Choose an approval mode](../guides/permission-modes.md).
 
 ## The short version
 
-| Mode | Files and safe commands | Commands keryx knows as destructive | Use it when |
+| Mode | Files and ordinary commands | Commands that [cannot be taken back](#what-trust-asks-about) | Use it when |
 |---|---|---|---|
 | `ask` (default) | Ask | Ask | You want to see every step. |
 | `trust` | Run | Ask | You work in git and will read the diff. |
@@ -48,29 +48,39 @@ Every approval has a `why:` line with the reason for the question.
 | **Always allow** `bun *` | Offered for some commands: never ask again for anything that starts with this word. This is much wider. |
 | **Deny** or `Esc` | Do not run it. The agent looks for another way. |
 
-`Ctrl+O` scrolls a command that does not fit. A command that keryx recognises as
-destructive has no **Always allow**:
+`Ctrl+O` scrolls a command that does not fit. A command that can damage the machine or
+shared history has no **Always allow**:
 
 ![The question "DESTRUCTIVE command, allow?" for a force push to main, with Allow once and Deny](../images/shell/approval-destructive.png)
 
 Commands you allowed for good are listed by `/permissions`, where `d` removes one,
 or by `keryx permissions list` in a terminal.
 
-## What trust does not catch
+## What trust asks about
 
-`trust` asks only for commands on a fixed list. Know the difference before you use
-it in a folder with work you have not committed.
+`trust` stops before a command that cannot be taken back:
 
-| Still asks | Runs without a question |
+| Kind | Examples |
 |---|---|
-| `rm -rf` on `/`, `~`, `.` or a system folder | `rm -rf ./build`, `rm -rf ../other-folder` |
-| `git push --force` to `main`, `master`, `develop`, `development` or `trunk`, and `git push -f` without a branch | `git push --force origin my-feature` |
-| `sudo` | `git reset --hard`, `git clean -fd`, `git branch -D` |
-| `curl … \| sh` | `npm publish` |
-| `docker run --privileged`, `dd` to a disk, `chmod -R 777 /` | `psql -c 'drop table …'`, `kill -9` |
+| Damages the machine or shared history | `sudo`, `rm -rf /`, `curl … \| sh`, `git push --force` to `main` |
+| Deletes a folder | `rm -rf ./build`, `find . -delete` |
+| Discards git work | `git reset --hard`, `git clean -fd`, `git checkout -- .`, `git branch -D` |
+| Overwrites or deletes a remote branch | `git push --force`, `git push --delete` |
+| Publishes | `npm publish`, `gh release create`, `gh pr merge` |
+| Empties a database | `DROP TABLE`, `DELETE` without `WHERE` |
 
-`/rewind` restores files in the project folder. It does not undo anything outside
-it: another folder, a database, a pushed branch, a published package.
+![The question for rm -rf ./build in trust mode: "this can delete files, discard changes or publish something", with Allow once, Always allow and Deny](../images/shell/approval-work-loss.png)
+
+For all but the first row, **Always allow** can remember exactly this command.
+
+!!! warning "keryx reads the command, not what it does"
+    A deletion inside a script, a `make` target or inline code is not seen. A plain
+    `rm file`, `git rebase`, `docker compose down -v` and `terraform destroy` run without a
+    question. Commit your work before you use `trust`.
+
+The full list is in [Which commands trust asks about](../guides/permission-modes.md#which-commands-trust-asks-about).
+`/rewind` restores files in the project folder. It does not undo anything outside it:
+another folder, a database, a pushed branch, a published package.
 
 ## Read-only mode
 

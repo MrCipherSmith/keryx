@@ -312,7 +312,7 @@ keryx shell --print "<prompt>" [--retry-limit <seconds>] [the options above]
 | `--permission-mode <mode>`, `--ask`, `--trust`, `--auto` | The [permission mode](guides/permission-modes.md) of this session. The last of these flags wins. Without one: the project's saved default, else `ask`. Ignored with `--chat`. |
 | `--deny-tools <a,b>` | Withhold these tools from the session: the model does not see them. Comma-separated, repeatable. An unknown name is refused, and the message lists the valid ones. |
 | `--allow-tools <a,b>` | Give the session these tools only; every other one is withheld, tools of connected MCP servers included. `--deny-tools` still removes from what is left. |
-| `-p`, `--print "<prompt>"` | Run one agent turn on this prompt in line mode and exit. Nobody can answer an approval, so a call that would ask is denied. The exit code is `0` even when the model call failed; read `turn_end.errorMessage` in the events file. See [One-shot runs](shell/automation.md). |
+| `-p`, `--print "<prompt>"` | Run one agent turn on this prompt in line mode and exit. Nobody can answer an approval, so a call that would ask is denied. Exits `0` when the model answered, `1` when it did not (a provider error, a stopped turn, an empty reply); `turn_end.errorMessage` in the events file has the reason. See [One-shot runs](shell/automation.md). |
 | `--retry-limit <seconds>` | In line mode (`--no-tui`, `--print`): the longest one model request may wait for retries before the turn ends with its error. Default: it retries until you cancel. |
 | `--events-file <path>` | Append a transcript, one JSON object per line: `turn_start`, `assistant`, `tool_call`, `tool_result`, `usage`, `recovering`, `turn_end`. |
 | `--events-max-field <n>` | Cut each field of that transcript at `n` characters. Default `4000`. |
@@ -2986,7 +2986,7 @@ nobody present, and records what happened.
 | Field | Required | Meaning |
 |---|---|---|
 | `provider`, `model` | yes | The model the agent runs on. **A `flow-next` dispatch only** (a schedule is not restricted, see the `schedule` section): only providers known to report token usage on every response are accepted: `anthropic`, `openai`, `gemini`, and an OpenAI-compatible provider whose registry entry sets `streamUsage` (today: `grok` and `deepseek`). Anything else is refused (`provider-usage-unknown`). A provider with no usable credential is refused before anything is written. |
-| `permissionMode` | no (`ask`) | `ask` — every non-read call is denied (read-only by construction; unattended, nobody answers a prompt). `trust` — non-destructive `shell_exec`/`apply_patch` run, **inside the hardened sandbox, which is then mandatory**. `auto` is **rejected at load for a `flow-next` dispatch**; a schedule (`agent-task`) may use it (see `keryx schedule`). |
+| `permissionMode` | no (`ask`) | `ask` — every non-read call is denied (read-only by construction; unattended, nobody answers a prompt). `trust` — `shell_exec`/`apply_patch` run, except [what `trust` asks about](guides/permission-modes.md#which-commands-trust-asks-about), which is denied, **inside the hardened sandbox, which is then mandatory**. `auto` is **rejected at load for a `flow-next` dispatch**; a schedule (`agent-task`) may use it (see `keryx schedule`). |
 | `rates` | yes | `{ inputUsdPerMTok, outputUsdPerMTok }` — USD per million tokens, both **greater than zero**. Without rates, or with a zero rate, a run is free to the ceiling; the entry is rejected at load. |
 | `ceilingUsd` | yes | This trigger's own spend ceiling, on top of the project-wide one. Rejected at load when absent. |
 | `maxSeconds` | no (1800) | Wall-clock limit for one agent run. |
@@ -3430,7 +3430,8 @@ starts with `-`. A gate belongs to a free-form task, not to `--digest` or `--rev
 **Permission mode.** `--mode ask|trust|auto` (default `ask`) is the mode the unattended
 run uses, and you choose it. Nobody is there to answer a prompt, so `ask` means every
 command that would need approval is **denied** (read-only calls and granted tools still
-run). `trust` runs non-destructive commands in the sandbox. `auto` runs every command in
+run). `trust` runs commands in the sandbox, except [those it would ask about](guides/permission-modes.md#which-commands-trust-asks-about),
+which are denied. `auto` runs every command in
 the sandbox except those that touch credentials or hit another hard floor (a publish
 lease, untrusted content, the unattended text floor). `trust` and `auto` refuse to start
 without the hardened sandbox. The mode is on the card, in `list`/`show`, in `/schedules`,
@@ -3544,8 +3545,8 @@ serve runs and covers the project (its working directory or a registered project
 
 `--mode ask` (the default) makes every shell command an approval request, and an
 unattended run denies every approval request. Granted tools still run under `ask`,
-because they are read-only. `--mode trust` lets non-destructive shell commands run
-inside the sandbox, and refuses to start without one. `--mode auto` lets every shell
+because they are read-only. `--mode trust` lets shell commands run inside the sandbox,
+except [those it would ask about](guides/permission-modes.md#which-commands-trust-asks-about), and refuses to start without one. `--mode auto` lets every shell
 command run inside the sandbox, destructive ones included, except those that touch
 credentials or hit another hard floor; it refuses without a sandbox too.
 The floor additionally refuses `keryx schedule add|remove|pause|resume|run`,

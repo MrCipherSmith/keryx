@@ -97,8 +97,8 @@ Four properties are worth knowing before you rely on it:
 The properties above are unconditional — they hold for `keryx harness run`,
 `keryx harness exec`, and `keryx serve` no matter what. `keryx shell` sits on
 top of that same approval gate and adds a **session-level convenience layer**
-with three modes: `ask` (default, unchanged), `trust` (safe calls run without
-asking; a destructive one still asks), and `auto` (nothing asks except a
+with three modes: `ask` (default, unchanged), `trust` (calls run without
+asking, except destructive ones and commands that lose work or publish something), and `auto` (nothing asks except a
 credentials-touching command, which no mode ever auto-approves; it also answers
 the agent's own questions by picking the recommended option and saying so, while
 questions about irreversible or untrusted actions still ask you). Set it with

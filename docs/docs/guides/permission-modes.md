@@ -22,24 +22,44 @@ when nothing should be reachable at all.
 | Mode | What happens |
 |---|---|
 | `ask` (default) | Every `shell_exec`, `spawn_subagent`, and destructive-risk tool call asks first. |
-| `trust` | Safe calls run without asking. A call still asks when it is destructive — either the tool's own static risk, or a command keryx's classifier recognizes as destructive. The list is short: see [What counts as destructive](#what-counts-as-destructive). |
+| `trust` | Safe calls run without asking. A call still asks when the tool itself is destructive, or when the command is destructive, loses work or publishes something: see [Which commands trust asks about](#which-commands-trust-asks-about). |
 | `auto` | Commands do not ask, **including destructive ones**, apart from the hard floors below (credentials, SAC review confirmation, publish lease) and the question floors in [Who answers a question](#who-answers-a-question) — the same shape as Claude Code's `--dangerously-skip-permissions` or the informal "yolo mode" other CLIs offer. Entering it always requires an explicit one-time confirmation first. |
 
-## What counts as destructive
+## Which commands trust asks about
 
-`trust` protects you from the commands below, and only from these. Everything else runs
-without a question, also when it deletes work.
+In `trust` a command runs without a question unless it belongs to one of two groups.
 
-| Recognized: `trust` asks | Not recognized: `trust` runs it |
+**Destructive commands** can damage the machine or shared history. They are never
+remembered: there is no "Always allow".
+
+- `rm -rf` of `/`, `~`, `.` or a system folder
+- a push that forces or deletes `main`, `master`, `develop`, `development` or `trunk`, a
+  forced push without a branch, and `git push --mirror`
+- `sudo …`, `curl … | sh`, `docker run --privileged`, `dd of=/dev/…`, `chmod -R 777 /`
+
+**Commands that lose work or publish something** are ordinary in a project but cannot be
+taken back. "Always allow" is offered for exactly the command you see. A wider saved rule
+such as `rm *` or `git *` does not answer for them, in `ask` either.
+
+| Kind | Commands |
 |---|---|
-| `rm -rf` of `/`, `~`, `.` or a system folder | `rm -rf ./build`, `rm -rf ../other`, `rm -r src`, `find . -delete` |
-| `git push --force` to `main`, `master`, `develop`, `development` or `trunk`; `git push -f` without a branch | `git push --force origin feature`, `--force-with-lease` to a feature branch |
-| `sudo …` | `git reset --hard`, `git clean -fd`, `git checkout -- .`, `git branch -D`, `git stash drop` |
-| `curl … \| sh` | `npm publish` |
-| `docker run --privileged`, `dd of=/dev/…`, `chmod -R 777 /` | `psql -c 'drop table …'`, `kill -9` |
+| Delete folders | `rm -r`, `rimraf`, `shred`, `find … -delete`, `find … -exec rm`, `xargs rm` |
+| Discard git work | `git reset --hard` or `--merge`, `git clean`, `git checkout -- <path>`, `git checkout .` or `-f`, `git restore`, `git switch -f`, `git stash drop` or `clear`, `git branch -D`, `git rm -f`, `git worktree remove -f` |
+| Change a remote branch | `git push` with `--force`, `--force-with-lease`, `--delete` or `--prune`, on any other branch |
+| Publish | `publish` of npm, pnpm, yarn, Bun, Cargo, Poetry and uv, `twine upload`, `gem push` and `yank`, `gh release create`, `edit`, `upload` or `delete`, `gh pr merge`, `gh repo delete` |
+| Empty a database | `DROP`, `TRUNCATE`, `DELETE` without `WHERE`, database resets |
 
-Commit your work before a session in `trust`. [`/rewind`](rewind.md) restores files inside the
-project only.
+A dry run (`npm publish --dry-run`, `git clean -n`) does not ask.
+
+!!! warning "What `trust` still runs without asking"
+    keryx reads the command line, not what the command does. It does not see a deletion
+    inside a script, a `make` target or inline code such as `python -c`. It also does not ask
+    about a plain `rm file`, `git checkout <file>` without `--`, `git rebase`, `kill`,
+    `docker compose down -v`, `kubectl delete` or `terraform destroy`. Commit your work before
+    a session in `trust`. [`/rewind`](rewind.md) restores files inside the project only.
+
+Nobody can answer in `keryx shell --print` or in an unattended run, so both groups are
+refused there in `trust`. `auto` runs both without asking.
 
 One thing no mode ever changes: a command that touches keryx's own
 credential/permission files (`auth.json`, `permissions.json`,
@@ -359,7 +379,8 @@ names the cause, from a closed set:
 
 | Cause | Line |
 |---|---|
-| `destructive` | why: destructive command — no mode lifts this (shown in `ask` and `trust`; `auto` does not ask about these commands) |
+| `destructive` | why: destructive command — only auto mode runs it without asking |
+| `loses-work` | why: this can delete files, discard changes or publish something |
 | `credentials` | why: touches credentials or needs your confirmation — no mode lifts this |
 | `publish` | why: a git-publish lease applies — no mode lifts this |
 | `hook-ask` | why: a policy hook asked about this call |
