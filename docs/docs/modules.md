@@ -87,9 +87,9 @@ opt-in `--mcp`, `--sac` (`--no-sac`) and `--treesitter`; `update` accepts
 - `scripts/install.sh` — project/global installer.
 
 **How it works.** The defining pattern is **idempotent write helpers**:
-`writeTextIfMissing` (seed once, never overwrite user edits),
+`writeTextIfMissing` (seed once, never overwrite user edits) and
 `writeTextIfChanged`/`writeJsonIfChanged` (managed files reconciled to their
-rendered template), and `copyFileIfChanged`. The core invariant is **data vs
+rendered template). The core invariant is **data vs
 service separation**: `init`/`update` regenerate templates, manifests, skills,
 hooks, and dashboards and leave data artifacts under `.metaproject/data/` alone.
 What they do write there is their own records, for example under `data/gdskills/`

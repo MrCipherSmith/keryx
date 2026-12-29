@@ -472,7 +472,6 @@ share the managed-block / idempotent-writer mechanism that makes this safe:
 - `writeTextIfChanged` / `writeJsonIfChanged` — managed files, always reconciled to
   the freshly rendered template (no-op when identical, so no needless churn). A copy
   that differs from what keryx wrote is saved under `data/service-backups/` first.
-- `copyFileIfChanged` — vendored runtime scripts.
 - **Sentinel-delimited managed regions** inside otherwise user-owned files —
   `# keryx:<id>:begin … :end` (`.git/info/exclude`, git hooks) and
   `<!-- keryx:index -->` (the agent entrypoint block) — so regeneration replaces
