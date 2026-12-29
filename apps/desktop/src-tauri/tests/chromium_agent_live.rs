@@ -7,8 +7,8 @@
 //! or point CHROME_BIN at another Chrome/Chromium binary.
 
 use keryx_desktop_lib::chromium::agent::Locator;
-use keryx_desktop_lib::chromium::consent;
-use keryx_desktop_lib::chromium::record::Recorder;
+use keryx_desktop_lib::chromium::{cancel, consent};
+use keryx_desktop_lib::chromium::record::{Recorder, Saved};
 use keryx_desktop_lib::chromium::launch::{find_chrome, Chromium};
 use keryx_desktop_lib::chromium::page::{Browser, Page, Shot};
 use keryx_desktop_lib::chromium::scenario::{self, Host, Step};
@@ -43,6 +43,8 @@ fn serve() -> u16 {
                     "/frame" => ("200 OK", FRAME.to_string()),
                     "/second" => ("200 OK", "<!doctype html><title>Second</title><h1>Second page</h1><button>Only here</button>".to_string()),
                     "/login" => ("200 OK", "<!doctype html><title>Login</title><input aria-label='User' autofocus oninput='document.title = value'><button onclick='document.title = 1'>Go on</button> outside words <input type='file'>".to_string()),
+                    "/noisy" => ("200 OK", "<!doctype html><script>fetch('/their-missing'); setInterval(() => console.error('their secret'), 5)</script>Noisy".to_string()),
+                    "/broken" => ("500 Internal Server Error", "<!doctype html><script>console.error('our mistake')</script>Broken".to_string()),
                     "/red" => ("200 OK", "<!doctype html><body style='background:red'>Red".to_string()),
                     "/busy" => ("200 OK", "<!doctype html><button onclick='n.textContent++'>Go</button><b id=n>0</b><canvas id=c width=800 height=500></canvas><script>const x = c.getContext('2d'); (function f(t) { x.fillStyle = `hsl(${t / 20} 70% 60%)`; x.fillRect(0, 0, 800, 500); x.fillStyle = '#000'; x.fillRect(t / 3 % 800, 200, 60, 60); requestAnimationFrame(f); })(0)</script>".to_string()),
                     "/slow" => {
@@ -68,8 +70,11 @@ struct Test {
     shots: RefCell<usize>,
     /// The outside site the user agreed to.
     site: RefCell<Option<String>>,
+    asked: RefCell<usize>,
     /// The user agrees to every site a step opens.
     agrees: RefCell<bool>,
+    /// How long the user takes to agree.
+    thinks: RefCell<Duration>,
     _browser: Chromium,
     _profile: tempfile::TempDir,
 }
@@ -88,11 +93,12 @@ fn open() -> Test {
     page.call("Emulation.setDeviceMetricsOverride", json!({ "width": 900, "height": 600, "deviceScaleFactor": 1, "mobile": false })).unwrap();
     let base = format!("http://127.0.0.1:{}/", serve());
     page.navigate(&base).expect("navigate");
-    Test { page, base, shots: RefCell::default(), site: RefCell::default(), agrees: RefCell::default(), _browser: browser, _profile: profile }
+    Test { page, base, shots: RefCell::default(), site: RefCell::default(), agrees: RefCell::default(), thinks: RefCell::default(), asked: RefCell::default(), _browser: browser, _profile: profile }
 }
 
 impl Host for Test {
-    fn allow(&self, _: &Page) -> Result<(), String> {
+    fn allow(&self, page: &Page) -> Result<(), String> {
+        *self.asked.borrow_mut() += usize::from(!self.may_read(page));
         Ok(())
     }
     fn may_read(&self, page: &Page) -> bool {
@@ -102,6 +108,7 @@ impl Host for Test {
         self.site.borrow().clone()
     }
     fn open(&self, page: &Page, url: &str) -> Result<(), String> {
+        consent::waiting(|| std::thread::sleep(*self.thinks.borrow()));
         page.navigate(url)?;
         if *self.agrees.borrow() {
             *self.site.borrow_mut() = consent::origin_key(&page.url());
@@ -517,7 +524,8 @@ fn a_run_is_recorded_without_waiting_for_it() {
     let recorded = at.elapsed();
     let at = std::time::Instant::now();
     let path = dir.join("run.mp4");
-    let (ms, bytes) = recorder.finish(&path).unwrap();
+    let Saved { ms, bytes, cut } = recorder.finish(&path).unwrap();
+    assert_eq!(cut, None);
     println!("plain {plain:?} start {started:?} recorded {recorded:?} finish {:?}; {ms} ms, {bytes} bytes", at.elapsed());
     let v = probe(&path);
     println!("{v}");
@@ -545,7 +553,8 @@ fn a_recording_of_a_moving_page_has_no_holes() {
         took.push(at.elapsed());
         let Some(recorder) = recorder else { continue };
         let path = t._profile.path().join("busy.mp4");
-        let (ms, bytes) = recorder.finish(&path).unwrap();
+        let Saved { ms, bytes, cut } = recorder.finish(&path).unwrap();
+    assert_eq!(cut, None);
         let v = probe(&path);
         let times: Vec<f64> = v["frames"].as_array().unwrap().iter().map(|f| f["pts_time"].as_str().unwrap().parse().unwrap()).collect();
         let hole = times.windows(2).map(|w| w[1] - w[0]).fold(0.0, f64::max);
@@ -604,4 +613,65 @@ fn a_site_passed_through_is_not_recorded() {
     let (red, all) = red_pictures(&path);
     println!("{red} of {all} red");
     assert!(red == 0 && all > 5, "{red} of {all}");
+}
+
+/// A run that opens a page first asks nothing about the outside page the tab shows.
+#[test]
+#[ignore = "needs Chrome"]
+fn a_run_may_begin_by_leaving_an_outside_page() {
+    let t = open();
+    t.page.navigate(&t.outside("login")).unwrap();
+    t.run(json!([{ "action": "navigate", "url": t.base }, { "action": "expect", "text": "Agent fixture" }])).unwrap();
+    assert_eq!(*t.asked.borrow(), 0);
+
+    // What that page reported is not told, and what the new one did is, its own request included.
+    t.page.navigate(&t.outside("noisy")).unwrap();
+    let broken = format!("{}broken", t.base);
+    let ran = t.run(json!([{ "action": "navigate", "url": broken }, { "action": "expect", "text": "Broken" }])).unwrap();
+    assert!(!ran.contains("their") && ran.contains("our mistake") && ran.contains("500 http"), "{ran}");
+    t.page.navigate(&t.outside("noisy")).unwrap();
+    t.run(json!([{ "action": "navigate", "url": t.base }, { "action": "expect", "no_console_errors": true }])).unwrap();
+    assert_eq!(*t.asked.borrow(), 0);
+}
+
+/// The run's limit is for its own work.
+#[test]
+#[ignore = "needs Chrome"]
+fn the_users_time_to_answer_is_not_the_runs() {
+    let t = open();
+    let limit = Duration::from_secs(3);
+    let steps: Vec<Step> = serde_json::from_value(json!([{ "action": "navigate", "url": t.base }, { "action": "expect", "text": "Agent fixture" }])).unwrap();
+    *t.thinks.borrow_mut() = limit + Duration::from_millis(500);
+    scenario::run(&t.page, &t, &steps, limit).unwrap();
+    // Its own work still counts.
+    *t.thinks.borrow_mut() = Duration::ZERO;
+    let slow: Vec<Step> = serde_json::from_value(json!([{ "action": "expect", "text": "never here", "timeout_ms": 9000 }])).unwrap();
+    let at = Instant::now();
+    assert!(scenario::run(&t.page, &t, &slow, Duration::from_secs(1)).is_err() && at.elapsed() < Duration::from_secs(4));
+}
+
+/// The agent's side gave the call up: the step that waits ends, and nothing is done after it.
+#[test]
+#[ignore = "needs Chrome"]
+fn a_call_given_up_does_nothing_more() {
+    let t = open();
+    let call = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let give_up = call.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        give_up.store(true, std::sync::atomic::Ordering::SeqCst);
+    });
+    let at = Instant::now();
+    let plain = json!({ "action": "click", "target": { "role": "button", "name": "Plain" } });
+    let e = cancel::during(call, || t.run(json!([{ "action": "expect", "text": "never here", "timeout_ms": 9000 }, plain]))).unwrap_err();
+    assert!(e.contains("given up") && at.elapsed() < Duration::from_secs(4), "{e}");
+    assert!(!t.log().contains("plain"), "{}", t.log());
+
+    // Steps that need no answer from the user are not done either.
+    let documents = t.page.mark().documents;
+    for step in [json!({ "action": "reload" }), json!({ "action": "navigate", "url": t.base })] {
+        let call = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        assert!(cancel::during(call, || t.run(json!([step]))).unwrap_err().contains("given up"));
+    }
+    assert_eq!(t.page.mark().documents, documents);
 }

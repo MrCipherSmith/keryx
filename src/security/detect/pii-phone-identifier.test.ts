@@ -180,3 +180,9 @@ test("STILL flags a phone number that merely sits next to punctuation", () => {
   expect(phones("(415-555-0199)")).toEqual(["415-555-0199"]);
   expect(phones("phone: 415-555-0199, ext 4")).toEqual(["415-555-0199"]);
 });
+
+test("the paths Keryx Desktop's browser tools answer with are left alone", () => {
+  for (const path of [".keryx/browser/recordings/run-mjq9u9ds-tab-31.mp4", ".keryx/browser/screenshots/chrome-tab-310-mjq9u9ds.png"]) {
+    expect(detectPii(path)).toEqual([]);
+  }
+});

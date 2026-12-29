@@ -5,6 +5,7 @@
 //! new console errors and failed requests, and a screenshot only of a failure.
 
 use super::agent::Locator;
+use super::consent;
 use super::page::{DialogAnswer, Mark, Page, Shot};
 use super::snapshot;
 use serde::Deserialize;
@@ -248,13 +249,18 @@ pub trait Host {
 /// Do one step; `run` is where the run began, which expectations about errors look back to.
 /// `Ok` holds what is worth saying beyond that it is done.
 pub fn perform(page: &Page, host: &dyn Host, step: &Step, run: &Mark) -> Result<Vec<String>, String> {
-    let mark = page.mark();
+    super::cancel::check()?;
+    let leaves = leaves_unread(page, host, step);
+    let mut mark = page.mark();
     page.hold_to(Some(host.site()));
     // A dialog this step opens is the agent's to answer, also just after the user's own input.
     let answer = DialogAnswer { accept: step.accept_dialog.unwrap_or(step.dialog_text.is_some()), text: step.dialog_text.clone() };
     let verdict = if answer.accept { "accepted" } else { "dismissed; accept_dialog accepts it" };
     page.answer_dialogs(Some(answer));
     let done = act(page, host, step, run);
+    if leaves {
+        mark = page.mark_opened(&mark);
+    }
     let mut notes = Vec::new();
     if done.is_ok() && !matches!(step.action, Action::Expect | Action::Screenshot | Action::Resize) {
         if let Some(busy) = page.settle(&mark, SETTLE) {
@@ -269,6 +275,12 @@ pub fn perform(page: &Page, host: &dyn Host, step: &Step, run: &Mark) -> Result<
         notes.extend(page.dialogs_since(&mark).into_iter().map(|text| format!("{text} ({verdict})")));
     }
     Ok(notes)
+}
+
+/// The step opens an address from a page the agent may not read. It is not asked about that page, so
+/// it is told nothing of what that page reported.
+fn leaves_unread(page: &Page, host: &dyn Host, step: &Step) -> bool {
+    step.action == Action::Navigate && !host.may_read(page)
 }
 
 fn act(page: &Page, host: &dyn Host, step: &Step, run: &Mark) -> Result<Vec<String>, String> {
@@ -480,10 +492,16 @@ pub fn run(page: &Page, host: &dyn Host, steps: &[Step], limit: Duration) -> Res
 
 fn all_steps(page: &Page, host: &dyn Host, steps: &[Step], limit: Duration) -> Result<String, String> {
     let began = Instant::now();
-    let mark = page.mark();
+    let waited = consent::waited();
+    // The user's time to answer is not the run's, but the agent waits for one answer's length at most.
+    let spent = || began.elapsed().saturating_sub((consent::waited() - waited).min(consent::WAIT));
+    let mut mark = page.mark();
     // What the changes at the end are told against.
-    if page.snapshot().is_err() {
-        return Err("The page cannot be read; nothing was done".into());
+    if let Err(e) = page.snapshot() {
+        // A run that opens a page of its own needs nothing of the one before it.
+        if steps[0].action != Action::Navigate {
+            return Err(format!("The page cannot be read; nothing was done: {e}"));
+        }
     }
     let mut lines = Vec::new();
     let mut failure = None;
@@ -491,14 +509,17 @@ fn all_steps(page: &Page, host: &dyn Host, steps: &[Step], limit: Duration) -> R
     let mut opened = false;
     for (i, step) in steps.iter().enumerate() {
         if let Some(r) = page.recording() {
-            r.caption(format!("{}/{}  {}", i + 1, steps.len(), step.title()));
+            r.step(page, format!("{}/{}  {}", i + 1, steps.len(), step.title()));
         }
-        let documents = page.mark().documents;
+        let before = page.mark();
+        let leaves = leaves_unread(page, host, step);
         let at = Instant::now();
-        let done = if began.elapsed() >= limit {
+        let done = if spent() >= limit {
             Err(format!("the run took longer than {} s; do the rest in another call", limit.as_secs()))
         } else {
-            host.allow(page).and_then(|_| {
+            // Opening an address asks for that address, not for the page it leaves.
+            let allowed = if step.action == Action::Navigate { Ok(()) } else { host.allow(page) };
+            allowed.and_then(|_| {
                 page.hold_to(Some(host.site()));
                 if opened {
                     // From here on the changes are told against the page the last step opened.
@@ -506,12 +527,15 @@ fn all_steps(page: &Page, host: &dyn Host, steps: &[Step], limit: Duration) -> R
                 }
                 // The last steps get what is left of the run's time.
                 let mut step = step.clone();
-                step.timeout_ms = Some(step.wait().min(limit.saturating_sub(began.elapsed())).as_millis() as u64);
+                step.timeout_ms = Some(step.wait().min(limit.saturating_sub(spent())).as_millis() as u64);
                 perform(page, host, &step, &mark)
             })
         };
         let ms = at.elapsed().as_millis();
-        opened = page.mark().documents != documents;
+        opened = page.mark().documents != before.documents;
+        if leaves {
+            mark = page.mark_opened(&before);
+        }
         match done {
             Ok(notes) => {
                 let notes = if notes.is_empty() { String::new() } else { format!(": {}", notes.join("; ")) };

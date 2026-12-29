@@ -88,6 +88,8 @@ pub(super) struct Logs {
     /// What a native drag carries, once the page started one (`Page::drag`).
     pub(super) dragged: Option<Value>,
     pub(super) last_request: Option<Instant>,
+    /// Where the main frame's document began.
+    pub(super) opened: Mark,
 }
 
 /// A point in a page's log: what came after it belongs to the action that started there.
@@ -97,6 +99,8 @@ pub struct Mark {
     pub network: u64,
     pub documents: u64,
     pub moves: u64,
+    /// The request of the document the mark stands at the beginning of: it was sent before that.
+    pub request: Option<u64>,
 }
 
 /// What went wrong on a page in a while, one line each.
@@ -120,7 +124,9 @@ impl Logs {
         Activity {
             errors: self.console_since(mark).filter(|e| e.level == "error" && !e.text.starts_with("Failed to load resource")).map(|e| e.text.clone()).collect(),
             failed: self
-                .network_since(mark)
+                .network_request(mark.request)
+                .into_iter()
+                .chain(self.network_since(mark))
                 .filter(|n| !n.url.ends_with("/favicon.ico"))
                 .filter_map(|n| failed(n).map(|why| format!("{} {why} {} id={}", n.method, n.url, n.id)))
                 .collect(),
@@ -128,7 +134,22 @@ impl Logs {
     }
 
     pub(super) fn mark(&self) -> Mark {
-        Mark { console: self.console_total, network: self.network_total, documents: self.documents, moves: self.moves }
+        Mark { console: self.console_total, network: self.network_total, documents: self.documents, moves: self.moves, request: None }
+    }
+
+    /// The request with this number, unless the cap has dropped it.
+    fn network_request(&self, number: Option<u64>) -> Option<&NetworkEntry> {
+        let dropped = self.network_total - self.network.len() as u64;
+        self.network.get(number?.checked_sub(dropped)? as usize)
+    }
+
+    /// The main frame has a new document, which the request `loader` brought.
+    fn document_opened(&mut self, loader: Option<&str>) {
+        self.documents += 1;
+        self.moves += 1;
+        let at = self.network.iter().rposition(|n| Some(n.id.as_str()) == loader);
+        let dropped = self.network_total - self.network.len() as u64;
+        self.opened = Mark { request: at.map(|at| dropped + at as u64), ..self.mark() };
     }
 
     pub(super) fn console_since(&self, mark: &Mark) -> impl Iterator<Item = &ConsoleEntry> {
@@ -252,10 +273,7 @@ fn record_main_frame(logs: &mut Logs, ev: &Event, main: &str) {
     match ev.method.as_str() {
         "Page.frameStartedLoading" => logs.loading = true,
         "Page.frameStoppedLoading" => logs.loading = false,
-        "Page.frameNavigated" => {
-            logs.documents += 1;
-            logs.moves += 1;
-        }
+        "Page.frameNavigated" => logs.document_opened(p.pointer("/frame/loaderId").and_then(Value::as_str)),
         "Page.navigatedWithinDocument" => logs.moves += 1,
         _ => {}
     }
@@ -486,6 +504,7 @@ impl Page {
     /// Fail when the page has moved to an outside site the user has not agreed to. A page can move at
     /// any moment, so this comes right before each input and each reading, not once before an action.
     pub(super) fn on_site(&self) -> Result<(), String> {
+        super::cancel::check()?;
         let Some(agreed) = self.site.lock().unwrap().clone() else { return Ok(()) };
         if consent::same_site(&self.url(), &agreed) {
             return Ok(());
@@ -578,6 +597,13 @@ impl Page {
 
     pub fn mark(&self) -> Mark {
         self.logs.lock().unwrap().mark()
+    }
+
+    /// Where the document that opened since `mark` began, or now when none did: nothing that the page
+    /// before it reported comes after this.
+    pub fn mark_opened(&self, mark: &Mark) -> Mark {
+        let logs = self.logs.lock().unwrap();
+        if logs.documents > mark.documents { logs.opened } else { logs.mark() }
     }
 
     /// Wait until what started after `mark` is over: the page has drawn its answer to the action, a
@@ -873,6 +899,27 @@ mod tests {
         record_main_frame(&mut logs, &ev("Page.navigatedWithinDocument", json!({ "frameId": "main" })), "main");
         record_main_frame(&mut logs, &ev("Page.frameStoppedLoading", json!({ "frameId": "main" })), "main");
         assert_eq!((logs.documents, logs.moves, logs.loading), (1, 2, false));
+    }
+
+    #[test]
+    fn a_document_begins_with_its_own_request() {
+        let mut logs = Logs::default();
+        let request = |logs: &mut Logs, id: &str| {
+            record(logs, &ev("Network.requestWillBeSent", json!({ "requestId": id, "type": "Document", "request": { "method": "GET", "url": format!("http://localhost/{id}") } })));
+            record(logs, &ev("Network.responseReceived", json!({ "requestId": id, "response": { "status": 500 } })));
+        };
+        for id in ["before", "new", "late"] {
+            request(&mut logs, id);
+        }
+        record_main_frame(&mut logs, &ev("Page.frameNavigated", json!({ "frame": { "id": "main", "loaderId": "new" } })), "main");
+        request(&mut logs, "after");
+        let failed = logs.activity_since(&logs.opened).failed.join(" ");
+        assert!(failed.contains("id=new") && failed.contains("id=after") && !failed.contains("id=before") && !failed.contains("id=late"), "{failed}");
+        // The cap has dropped it.
+        for i in 0..MAX_LOG {
+            request(&mut logs, &format!("n{i}"));
+        }
+        assert!(!logs.activity_since(&logs.opened).failed.join(" ").contains("id=new"));
     }
 
     #[test]

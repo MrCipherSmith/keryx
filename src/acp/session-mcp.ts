@@ -77,6 +77,22 @@ export interface ParsedAcpMcpServers {
    * own browser rather than a second one keryx happens to have configured.
    */
   readonly owned?: ReadonlyMap<string, readonly string[]>;
+  /**
+   * How long a tool of a first-party server may take, in seconds (`_meta.keryx.toolTimeoutSec`): the
+   * desktop app's browser tools wait for the user's answer about a site.
+   */
+  readonly toolTimeouts?: ReadonlyMap<string, number>;
+}
+
+/** The longest `_meta.keryx.toolTimeoutSec` taken, in seconds. */
+const MAX_TOOL_TIMEOUT_SEC = 3600;
+
+/** `_meta.keryx.toolTimeoutSec` of a first-party entry, if it is a usable number. */
+function readToolTimeout(entry: Record<string, unknown>): number | undefined {
+  const meta = entry["_meta"];
+  const keryx = isRecord(meta) ? meta["keryx"] : undefined;
+  const seconds = isRecord(keryx) ? keryx["toolTimeoutSec"] : undefined;
+  return typeof seconds === "number" && seconds > 0 && seconds <= MAX_TOOL_TIMEOUT_SEC ? seconds : undefined;
 }
 
 /** An owned prefix: a lower-case tool-name start of at least 3 characters (never "everything"). */
@@ -169,6 +185,7 @@ export function parseAcpMcpServers(method: string, raw: unknown): ParsedAcpMcpSe
   const secrets: string[] = [];
   const firstParty = new Map<string, ReadonlySet<string>>();
   const owned = new Map<string, readonly string[]>();
+  const toolTimeouts = new Map<string, number>();
   const seen = new Set<string>();
   raw.forEach((entry, index) => {
     if (!isRecord(entry) || typeof entry["name"] !== "string" || entry["name"].length === 0) {
@@ -219,6 +236,8 @@ export function parseAcpMcpServers(method: string, raw: unknown): ParsedAcpMcpSe
       firstParty.set(name, floorTools);
       const prefixes = readOwned(entry);
       if (prefixes.length > 0) owned.set(name, prefixes);
+      const seconds = readToolTimeout(entry);
+      if (seconds !== undefined) toolTimeouts.set(name, seconds);
     }
     stdio.push({
       name,
@@ -241,7 +260,7 @@ export function parseAcpMcpServers(method: string, raw: unknown): ParsedAcpMcpSe
       },
     });
   });
-  return { stdio, refused, secrets, ...(firstParty.size > 0 ? { firstParty } : {}), ...(owned.size > 0 ? { owned } : {}) };
+  return { stdio, refused, secrets, ...(firstParty.size > 0 ? { firstParty } : {}), ...(owned.size > 0 ? { owned } : {}), ...(toolTimeouts.size > 0 ? { toolTimeouts } : {}) };
 }
 
 /**
@@ -335,6 +354,7 @@ export function acpMcpSetKey(parsed: ParsedAcpMcpServers): string {
     refused: parsed.refused,
     firstParty: [...(parsed.firstParty ?? new Map()).entries()].map(([server, floor]) => [server, [...floor].sort()]),
     owned: [...(parsed.owned ?? new Map()).entries()],
+    toolTimeouts: [...(parsed.toolTimeouts ?? new Map()).entries()],
   };
   return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
 }
@@ -359,6 +379,8 @@ export interface AcpSessionMcp {
   readonly firstParty?: ReadonlyMap<string, ReadonlySet<string>>;
   /** Tool-name prefixes those servers own (see {@link ParsedAcpMcpServers.owned}). */
   readonly owned?: ReadonlyMap<string, readonly string[]>;
+  /** How long a tool of those servers may take (see {@link ParsedAcpMcpServers.toolTimeouts}). */
+  readonly toolTimeouts?: ReadonlyMap<string, number>;
   /** Servers that were dialled and did not start. Complete once `ready` has settled. Scrubbed. */
   failed(): readonly AcpMcpServerProblem[];
   /**
@@ -456,6 +478,7 @@ export function startAcpSessionMcp(parsed: ParsedAcpMcpServers, options: StartAc
     tools: createMcpInteractiveTools({
       catalog: () => catalog,
       servers: () => states,
+      toolTimeoutSec: (server) => parsed.toolTimeouts?.get(server),
       // Scrubbed where the text is produced — after serialisation, before
       // sanitising and truncation — not on the finished output: a secret the
       // truncation cap cuts in two no longer matches afterwards.
@@ -467,6 +490,7 @@ export function startAcpSessionMcp(parsed: ParsedAcpMcpServers, options: StartAc
     refused,
     ...(parsed.firstParty !== undefined ? { firstParty: parsed.firstParty } : {}),
     ...(parsed.owned !== undefined ? { owned: parsed.owned } : {}),
+    ...(parsed.toolTimeouts !== undefined ? { toolTimeouts: parsed.toolTimeouts } : {}),
     failed: () =>
       states
         .filter((state) => state.status === "failed")

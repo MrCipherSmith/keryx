@@ -37,7 +37,8 @@ const CALL: Duration = Duration::from_secs(10);
 struct Scene {
     /// The page's newest picture (base64 JPEG), until it is encoded.
     picture: Option<String>,
-    /// The page's size in CSS pixels, as of the last picture.
+    /// The page's size in CSS pixels, which the pointer's place is a share of. As the page has it: what
+    /// Chrome says with a picture was seen to be off by the screen's scale on a Mac.
     size: (f64, f64),
     seen: bool,
     caption: String,
@@ -57,6 +58,18 @@ pub struct Recording {
 }
 
 impl Recording {
+    /// A step begins; the one before it may have given the page another size.
+    pub(super) fn step(&self, page: &Page, text: String) {
+        self.measure(page);
+        self.caption(text);
+    }
+
+    fn measure(&self, page: &Page) {
+        if let Ok(size) = page_size(page) {
+            self.scene.lock().unwrap().size = size;
+        }
+    }
+
     pub(super) fn caption(&self, text: String) {
         let mut s = self.scene.lock().unwrap();
         s.caption = text;
@@ -82,6 +95,7 @@ impl Recording {
 
     /// Take the page as it is now for the last picture, and no more after it.
     pub(super) fn close(&self, page: &Page) {
+        self.measure(page);
         let mark = page.mark();
         // Not when it went anywhere meanwhile: that could be a site not to show.
         if let Some(jpeg) = page.screenshot(&Shot::Viewport, "jpeg").ok().filter(|_| page.mark().documents == mark.documents) {
@@ -98,6 +112,16 @@ struct Encoded {
     config: ([u8; 4], Vec<u8>),
     samples: Vec<Sample>,
     end: u64,
+    cut: Option<String>,
+}
+
+/// A video as it was written.
+#[derive(Debug)]
+pub struct Saved {
+    pub ms: u64,
+    pub bytes: usize,
+    /// Why the end of the recording is missing, when it is.
+    pub cut: Option<String>,
 }
 
 /// A recording from `start` to `finish`; dropped, it ends without a file.
@@ -180,16 +204,24 @@ fn frame_size(pages: &[(f64, f64)], scale: f64) -> (u16, u16, u16) {
     (even(w * s), even(h * s), even((w * s / 26.0).clamp(28.0, 44.0)))
 }
 
+/// The size of what the page shows, scroll bars included, in CSS pixels.
+fn page_size(page: &Page) -> Result<(f64, f64), String> {
+    let world = page.isolated_world("keryx-agent")?;
+    let v = page.evaluate_in(world, "[innerWidth, innerHeight]", Duration::from_secs(1))?;
+    match (v[0].as_f64(), v[1].as_f64()) {
+        (Some(w), Some(h)) if w > 0.0 && h > 0.0 => Ok((w, h)),
+        _ => Err("The page has no size".into()),
+    }
+}
+
 impl Recorder {
     /// Begin to record `page`, held to `site` (`Page::hold_to`) from here to the end of the run. The page
     /// will take `sizes` besides the one it has.
     pub fn start(page: &Arc<Page>, site: Option<String>, sizes: &[(u32, u32)]) -> Result<Recorder, String> {
         page.hold_to(Some(site));
         let cdp = page.cdp().clone();
-        let layout = page.call("Page.getLayoutMetrics", json!({}))?;
-        let side = |k: &str| layout["cssLayoutViewport"][k].as_f64().unwrap_or(0.0);
         let scale = page.call("Runtime.evaluate", json!({ "expression": "devicePixelRatio", "returnByValue": true }))?["result"]["value"].as_f64().unwrap_or(1.0);
-        let mut pages = vec![(side("clientWidth"), side("clientHeight"))];
+        let mut pages = vec![page_size(page)?];
         pages.extend(sizes.iter().map(|(w, h)| (f64::from(*w), f64::from(*h))));
         let (width, height, bar) = frame_size(&pages, scale);
 
@@ -218,7 +250,7 @@ impl Recorder {
     }
 
     /// End the recording and write it to `path`; its length in milliseconds and size in bytes.
-    pub fn finish(mut self, path: &Path) -> Result<(u64, usize), String> {
+    pub fn finish(mut self, path: &Path) -> Result<Saved, String> {
         self.recording.stopped.store(true, Ordering::SeqCst);
         let v = self.encoding.take().ok_or("The recording has ended")?.join().map_err(|_| "The encoder stopped")??;
         if v.samples.is_empty() {
@@ -227,7 +259,7 @@ impl Recorder {
         let (width, height) = self.size;
         let file = mp4::file(&Video { entry: v.entry, config: (v.config.0, &v.config.1), width, height, samples: &v.samples, end: v.end });
         std::fs::write(path, &file).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
-        Ok((v.end, file.len()))
+        Ok(Saved { ms: v.end, bytes: file.len(), cut: v.cut })
     }
 }
 
@@ -320,8 +352,8 @@ fn take(r: &Recording, page: &Page, cdp: &Cdp, session: &str, size: u16, events:
             continue;
         }
         let _ = cdp.call_within(Some(session), "Page.screencastFrameAck", json!({ "sessionId": ev.params["sessionId"] }), CALL);
-        let meta = |k: &str| ev.params["metadata"][k].as_f64().filter(|v| *v > 0.0);
-        if !page.is_held() || page.on_site().is_err() || !elsewhere.admits(meta("timestamp").unwrap_or(0.0)) {
+        let taken = ev.params["metadata"]["timestamp"].as_f64().unwrap_or(0.0);
+        if !page.is_held() || page.on_site().is_err() || !elsewhere.admits(taken) {
             continue;
         }
         // The page may have left and come back since the picture came; that is told by now.
@@ -336,9 +368,6 @@ fn take(r: &Recording, page: &Page, cdp: &Cdp, session: &str, size: u16, events:
         }
         s.picture = Some(data.to_string());
         s.seen = true;
-        if let (Some(w), Some(h)) = (meta("deviceWidth"), meta("deviceHeight")) {
-            s.size = (w, h);
-        }
     }
 }
 
@@ -347,18 +376,58 @@ fn cast(cdp: &Cdp, session: &str, longest: u16) -> Result<(), String> {
     cdp.call_within(Some(session), "Page.startScreencast", json!({ "format": "jpeg", "quality": 80, "maxWidth": longest, "maxHeight": longest }), CALL).map(|_| ())
 }
 
-fn encode(r: &Recording, encoder: &Encoder, codec: &str) -> Result<Encoded, String> {
-    let mut samples = Vec::new();
-    let mut drawn = (0, false);
-    let mut last = None;
-    let b64 = base64::engine::general_purpose::STANDARD;
-    let mut keep = |chunks: &Value| -> Result<(), String> {
-        for c in chunks.as_array().into_iter().flatten() {
-            let data = b64.decode(c["data"].as_str().unwrap_or("")).map_err(|e| e.to_string())?;
-            samples.push(Sample { key: c["key"] == json!(true), at: c["at"].as_u64().unwrap_or(0), data });
+/// What the encoder has given so far.
+#[derive(Default)]
+struct Output {
+    samples: Vec<Sample>,
+    /// H.264 only: comes with the first picture.
+    config: Option<Vec<u8>>,
+}
+
+impl Output {
+    fn keep(&mut self, v: &Value) -> Result<(), String> {
+        let bytes = |v: &Value| base64::engine::general_purpose::STANDARD.decode(v.as_str().unwrap_or("")).map_err(|e| e.to_string());
+        if v["config"].is_string() {
+            self.config = Some(bytes(&v["config"])?);
+        }
+        for c in v["chunks"].as_array().into_iter().flatten() {
+            self.samples.push(Sample { key: c["key"] == json!(true), at: c["at"].as_u64().unwrap_or(0), data: bytes(&c["data"])? });
         }
         Ok(())
+    }
+}
+
+fn encode(r: &Recording, encoder: &Encoder, codec: &str) -> Result<Encoded, String> {
+    let mut out = Output::default();
+    let mut last = None;
+    let mut cut = None;
+    // An encoder that hangs or fails takes with it what it still holds, not the video up to there.
+    if let Err(e) = feed(r, encoder, &mut out, &mut last).and_then(|_| encoder.evaluate("recorder.finish()")).and_then(|v| out.keep(&v)) {
+        if out.samples.is_empty() && last.is_some() {
+            return Err(e);
+        }
+        // Every picture gives one sample.
+        let kept = out.samples.last().map(|s| s.at);
+        if kept < last {
+            last = kept;
+            cut = Some(e);
+        }
+    }
+    let (entry, config) = if codec.starts_with("avc1") {
+        (*b"avc1", (*b"avcC", out.config.unwrap_or_default()))
+    } else {
+        // VP9 profile 0, level 5, 8 bits, 4:2:0, BT.709.
+        (*b"vp09", (*b"vpcC", vec![1, 0, 0, 0, 0, 50, 0x82, 1, 1, 1, 0, 0]))
     };
+    if config.1.is_empty() && !out.samples.is_empty() {
+        return Err("The encoder gave no configuration".into());
+    }
+    Ok(Encoded { entry, config, samples: out.samples, end: last.unwrap_or(0) + TAIL_MS, cut })
+}
+
+/// Give the encoder what changes, until the recording ends. `last` is the time of the last picture.
+fn feed(r: &Recording, encoder: &Encoder, out: &mut Output, last: &mut Option<u64>) -> Result<(), String> {
+    let mut drawn = (0, false);
     loop {
         // Read before the scene: what came before the end is still drawn.
         let stopped = r.stopped.load(Ordering::SeqCst);
@@ -376,24 +445,14 @@ fn encode(r: &Recording, encoder: &Encoder, codec: &str) -> Result<Encoded, Stri
         if let Some((picture, overlay)) = next {
             // The video starts with its first picture; every later one has a time of its own.
             let at = last.map_or(0, |l: u64| r.ms().max(l + 1));
-            last = Some(at);
-            keep(&encoder.evaluate(&format!("recorder.add({at}, {}, {overlay})", json!(picture)))?)?;
+            *last = Some(at);
+            out.keep(&encoder.evaluate(&format!("recorder.add({at}, {}, {overlay})", json!(picture)))?)?;
         }
         if stopped {
-            break;
+            return Ok(());
         }
         std::thread::sleep((Duration::from_secs(1) / RATE).saturating_sub(began.elapsed()));
     }
-    let Some(last) = last else { return Ok(Encoded { entry: *b"avc1", config: (*b"avcC", Vec::new()), samples: Vec::new(), end: 0 }) };
-    let rest = encoder.evaluate("recorder.finish()")?;
-    keep(&rest["chunks"])?;
-    let (entry, config) = if codec.starts_with("avc1") {
-        (*b"avc1", (*b"avcC", b64.decode(rest["config"].as_str().ok_or("The encoder gave no configuration")?).map_err(|e| e.to_string())?))
-    } else {
-        // VP9 profile 0, level 5, 8 bits, 4:2:0, BT.709.
-        (*b"vp09", (*b"vpcC", vec![1, 0, 0, 0, 0, 50, 0x82, 1, 1, 1, 0, 0]))
-    };
-    Ok(Encoded { entry, config, samples, end: last + TAIL_MS })
 }
 
 /// Tells the page's recording, if there is one, about the agent.

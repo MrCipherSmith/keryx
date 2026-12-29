@@ -13,11 +13,12 @@
 //! session" grants last until the app quits, per project view and origin.
 
 use serde::Serialize;
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, Url, Webview};
 
 pub const WAIT: Duration = Duration::from_secs(180);
@@ -139,6 +140,23 @@ pub fn grant_scope(window: &str, chrome: bool) -> String {
     }
 }
 
+thread_local! {
+    static WAITED: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+}
+
+/// Do `f`, which waits for the user, and count its time in `waited`.
+pub fn waiting<T>(f: impl FnOnce() -> T) -> T {
+    let at = Instant::now();
+    let done = f();
+    WAITED.set(WAITED.get() + at.elapsed());
+    done
+}
+
+/// How long this thread has waited for the user's answers so far.
+pub fn waited() -> Duration {
+    WAITED.get()
+}
+
 fn ask(app: &AppHandle, window: &str, chrome: bool, action: &str, url: &str) -> Result<(), String> {
     let Need::Ask { origin, rememberable } = need(url) else { return Ok(()) };
     let consents = app.state::<Consents>();
@@ -154,7 +172,13 @@ fn ask(app: &AppHandle, window: &str, chrome: bool, action: &str, url: &str) -> 
         consents.waiting.lock().unwrap().remove(&id);
         return Err("Could not ask the user".into());
     }
-    let answer = rx.recv_timeout(WAIT);
+    let until = Instant::now() + WAIT;
+    let answer = waiting(|| loop {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < until && super::cancel::check().is_ok() => {}
+            answer => break answer,
+        }
+    });
     consents.waiting.lock().unwrap().remove(&id);
     // Tell the view the question is gone (answered elsewhere or timed out).
     let _ = app.emit_to(window, "panel://consent-closed", id);
@@ -163,6 +187,8 @@ fn ask(app: &AppHandle, window: &str, chrome: bool, action: &str, url: &str) -> 
             if remember && rememberable {
                 consents.granted.lock().unwrap().insert((scope, origin));
             }
+            // Answered as the agent gave up: it takes the call for undone.
+            super::cancel::check()?;
             Ok(())
         }
         Ok((false, _)) => Err(format!("The user did not allow the agent to {action} {origin}. Ask them what to do instead.")),

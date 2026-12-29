@@ -121,7 +121,8 @@ export function mergeAcpMcp(keryx: McpRuntime | undefined, clientSet: AcpSession
         const dropped = shadowedNames();
         return [...(keryx?.servers() ?? []), ...(client?.servers().filter((state) => !dropped.has(state.name)) ?? [])];
       },
-      ...(keryx !== undefined ? { toolTimeoutSec: keryx.toolTimeoutSec } : {}),
+      toolTimeoutSec: (server, rawName) =>
+        shadowedNames().has(server) ? keryx?.toolTimeoutSec(server, rawName) : (client?.toolTimeouts?.get(server) ?? keryx?.toolTimeoutSec(server, rawName)),
       ...(client !== undefined ? { redact: client.redact } : {}),
     },
     shadowed,
