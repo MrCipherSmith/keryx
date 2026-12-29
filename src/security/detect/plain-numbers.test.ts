@@ -133,5 +133,6 @@ test("hostile text is read in linear time", () => {
   redactSensitiveText(`@@ -1 +1 @@\n${"+5550123456 ".repeat(20_000)}`);
   redactSensitiveText(`password ${"a=1798160066161,".repeat(6_000)}`);
   redactSensitiveText("password 1798160066161 ".repeat(5_000));
-  expect(performance.now() - started).toBeLessThan(5_000);
-});
+  // The limit tells linear from quadratic, not fast from slow: a loaded CI runner needed 3.1 s for linear work.
+  expect(performance.now() - started).toBeLessThan(15_000);
+}, 60_000);
