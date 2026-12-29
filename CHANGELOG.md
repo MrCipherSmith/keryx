@@ -5,6 +5,30 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.6] - 2026-12-29
+
+CLI 1.0.6 with Keryx Desktop 0.6.6. `keryx update` saves your edited rules and skills before it replaces them, `trust` mode asks before a command that cannot be taken back, and the Team Hub shows Markdown tables. The documentation is rewritten: https://mrciphersmith.github.io/keryx/
+
+Before you update:
+
+- Update the CLI and Keryx Desktop together. Desktop 0.6.6 has no changes of its own; it brings keryx 1.0.6 inside.
+- Install 1.0.6 before you run `keryx update` in a project where you edited rules or skills. Version 1.0.5 replaces them without a copy.
+- The first `keryx update` with 1.0.6 can save many files you never edited, because there is no record yet of what an older keryx wrote. They are in `.metaproject/data/service-backups/`.
+- An unattended run in `trust` now refuses the commands that `trust` asks about, because nobody can answer. Check your schedules and scripts that delete folders, force a push or publish.
+- A script that calls `keryx shell --print` now gets exit code 1 when the model gave no answer.
+- The table fix needs the Team Hub itself on 1.0.6.
+
+### Live check
+
+- Run by: the release agent, on the maintainer's request
+- Build: keryx 1.0.6 and Keryx Desktop 0.6.6; the packed build was not run with a bot
+- Result: skipped: the five steps were not repeated for this release. They all passed on 1.0.3, and the assistant's own code has not changed since. What changed around it is which commands `trust` mode asks about
+
+Known limits:
+
+- `trust` reads the command line only. What a script file, a make target or inline code does is not seen, and a plain `rm <file>` or a normal `git push` still runs without a question.
+- `skills/catalog.md`, `keryx-dashboard.html` and the output of `keryx rules distill` are replaced without a copy, and so is a skill imported again with `keryx skills import --force`.
+
 ### Changed
 
 - Documentation: the site is now in sections (Desktop, Metaproject, Shell, CLI, Team Hub, Guides). The README is a short introduction, and its details moved to the pages. New pages explain how the parts fit together, how to run a flow, review a change, work in several checkouts, automate work, use MCP servers, keep private work in-house, and what to do when something fails. Keryx Desktop has a section of 14 pages, and Desktop, the shell and the Team Hub have current screenshots. Facts from old versions were removed.
