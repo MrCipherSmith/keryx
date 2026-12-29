@@ -114,12 +114,13 @@ nav:
       - Settings: desktop/settings.md
       - Troubleshooting Desktop: desktop/troubleshooting.md
       - Develop the app: desktop/develop.md
-      - Use the assistant chat: guides/assistant-chat.md
-      - Use Desktop from Telegram: guides/desktop-telegram.md
-      - Work on a GitHub issue: guides/desktop-issues.md
-      - Explore project knowledge: guides/desktop-metaproject.md
-      - Make and share a page with folios: guides/desktop-folios.md
-      - Telegram module internals: desktop-telegram-module.md
+      - In detail:
+          - Use the assistant chat: guides/assistant-chat.md
+          - Use Desktop from Telegram: guides/desktop-telegram.md
+          - Work on a GitHub issue: guides/desktop-issues.md
+          - Explore project knowledge: guides/desktop-metaproject.md
+          - Make and share a page with folios: guides/desktop-folios.md
+          - Telegram module internals: desktop-telegram-module.md
   - Metaproject:
       - metaproject/index.md
       - Rules: metaproject/rules.md
@@ -127,17 +128,18 @@ nav:
       - "Write your own rules, skills and agents": metaproject/extend.md
       - Everyday commands: metaproject/tools.md
       - Update keryx and keep your changes: metaproject/updates.md
-      - Workspace and lifecycle: workspace-and-lifecycle.md
-      - Give an agent context: guides/give-an-agent-context.md
-      - Make agents follow my project rules: guides/apply-project-rules.md
-      - "What every agent is told (agent conduct)": guides/agent-conduct.md
-      - Name your subagents: guides/agent-catalog.md
-      - Build and review interfaces: guides/build-and-review-ui.md
-      - Keep the wiki current: guides/keep-the-wiki-current.md
-      - Self-learning loop: learning.md
-      - Move skills, rules and memory between projects: guides/portability.md
-      - "Shared Agent Context (experimental)": guides/shared-agent-context.md
-      - Module reference: modules.md
+      - In detail:
+          - Workspace and lifecycle: workspace-and-lifecycle.md
+          - Give an agent context: guides/give-an-agent-context.md
+          - Make agents follow my project rules: guides/apply-project-rules.md
+          - "What every agent is told (agent conduct)": guides/agent-conduct.md
+          - Name your subagents: guides/agent-catalog.md
+          - Build and review interfaces: guides/build-and-review-ui.md
+          - Keep the wiki current: guides/keep-the-wiki-current.md
+          - Self-learning loop: learning.md
+          - Move skills, rules and memory between projects: guides/portability.md
+          - "Shared Agent Context (experimental)": guides/shared-agent-context.md
+          - Module reference: modules.md
   - Shell:
       - shell/index.md
       - Your first session: shell/first-session.md
@@ -149,22 +151,23 @@ nav:
       - Settings: shell/settings.md
       - One-shot runs: shell/automation.md
       - Shell troubleshooting: shell/troubleshooting.md
-      - Choose an approval mode: guides/permission-modes.md
-      - "Undo a turn with /rewind": guides/rewind.md
-      - "Keep going with /goal": guides/goal.md
-      - Slate for external agents: guides/slate.md
-      - Record recommendations and choices: guides/recommendation-journal.md
-      - Web search: guides/web-search.md
-      - Web search with your own SearXNG: guides/use-local-searxng.md
-      - Contain an agent: guides/contain-an-agent.md
-      - Drive a foreign ACP agent: guides/acp-client.md
-      - Let an external agent write: guides/external-agent-write.md
-      - Run Keryx in Herdr: guides/herdr.md
-      - Diagnose shell startup: guides/shell-startup.md
-      - When the provider fails: shell-recovery.md
-      - What is saved on exit: shell-preservation.md
-      - Lifecycle hooks: hooks.md
-      - The agent harness: harness.md
+      - In detail:
+          - Choose an approval mode: guides/permission-modes.md
+          - "Undo a turn with /rewind": guides/rewind.md
+          - "Keep going with /goal": guides/goal.md
+          - Slate for external agents: guides/slate.md
+          - Record recommendations and choices: guides/recommendation-journal.md
+          - Web search: guides/web-search.md
+          - Web search with your own SearXNG: guides/use-local-searxng.md
+          - Contain an agent: guides/contain-an-agent.md
+          - Drive a foreign ACP agent: guides/acp-client.md
+          - Let an external agent write: guides/external-agent-write.md
+          - Run Keryx in Herdr: guides/herdr.md
+          - Diagnose shell startup: guides/shell-startup.md
+          - When the provider fails: shell-recovery.md
+          - What is saved on exit: shell-preservation.md
+          - Lifecycle hooks: hooks.md
+          - The agent harness: harness.md
   - CLI:
       - cli/index.md
       - Everyday tasks: cli/everyday-tasks.md
