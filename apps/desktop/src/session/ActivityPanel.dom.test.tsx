@@ -4,6 +4,7 @@ import type { TaskInfo } from "../acp/providers";
 import type { Subagent } from "./activity";
 import type { Item } from "./reducer";
 import { registerDom, unregisterDom } from "../test/dom";
+import { waitFor } from "./testWait";
 
 let root: Root;
 let host: HTMLElement;
@@ -114,7 +115,7 @@ test("selecting a running task polls its output by cursor, marks a gap, and stop
   };
   await renderPanel({ tasks: [task()], onRefreshTasks: () => void refreshed++ });
   await click(document.querySelector("[data-task]")!);
-  await wait(120);
+  await waitFor(() => refreshed > 0, act);
   const oc = outputCalls();
   expect(oc[0]!.params).toEqual({ sessionId: "s1", taskId: "t1" }); // no cursor on the first read
   expect(oc[1]!.params).toEqual({ sessionId: "s1", taskId: "t1", since: "c1" });
@@ -134,15 +135,14 @@ test("polling stops when the row is no longer shown", async () => {
   handler = () => ({ output: "", nextCursor: "c", status: "running" });
   await renderPanel({ tasks: [task()] });
   await click(document.querySelector("[data-task]")!);
-  await wait(60);
-  expect(outputCalls().length).toBeGreaterThan(2);
+  await waitFor(() => outputCalls().length > 2, act);
   await click(button("All tasks"));
   const count = outputCalls().length;
   await wait(60);
   expect(outputCalls().length).toBe(count);
   // and on unmount
   await click(document.querySelector("[data-task]")!);
-  await wait(40);
+  await waitFor(() => outputCalls().length > count + 2, act);
   await act(() => root.render(null));
   const after = outputCalls().length;
   await wait(60);

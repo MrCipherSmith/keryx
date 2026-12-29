@@ -542,9 +542,10 @@ test("a save that finishes after the draft was dropped is discarded, not kept", 
   await act(() => root.render(null));
   const discarded: string[] = [];
   let release: (path: string) => void = () => {};
+  let saving = false;
   await act(() => root.render(createElement(Composer, {
     ...props("DROP", createRef()),
-    saveImage: () => new Promise<string>((resolve) => { release = resolve; }),
+    saveImage: () => new Promise<string>((resolve) => { release = resolve; saving = true; }),
     discardFile: async (p: string) => { discarded.push(p); },
     loadImage: async () => SHOT,
   })));
@@ -552,10 +553,11 @@ test("a save that finishes after the draft was dropped is discarded, not kept", 
   const file = new File([Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10)], "late.png", { type: "image/png" });
   Object.defineProperty(event, "clipboardData", { value: { files: [file], getData: () => "" } });
   await act(async () => { host.querySelector("textarea")?.dispatchEvent(event); });
-  await new Promise((r) => setTimeout(r, 30));
+  // The file is read before the save starts: closing the draft earlier would skip the save.
+  await waitFor(() => saving, act);
   await act(() => root.render(null));
   await act(async () => { release("/tmp/keryx-chat-images-drop/late.png"); });
-  await new Promise((r) => setTimeout(r, 20));
+  await waitFor(() => discarded.length > 0, act);
   expect(discarded).toEqual(["/tmp/keryx-chat-images-drop/late.png"]);
 });
 
@@ -563,9 +565,10 @@ test("sending while attachments are still saving says so instead of doing nothin
   await act(() => root.render(null));
   const ref = createRef<import("./Composer").ComposerHandle>();
   let release: (path: string) => void = () => {};
+  let saving = false;
   await act(() => root.render(createElement(Composer, {
     ...props("WAIT", ref),
-    saveImage: () => new Promise<string>((resolve) => { release = resolve; }),
+    saveImage: () => new Promise<string>((resolve) => { release = resolve; saving = true; }),
     loadImage: async () => SHOT,
   })));
   await act(async () => ref.current!.setText("hello"));
@@ -573,7 +576,7 @@ test("sending while attachments are still saving says so instead of doing nothin
   const file = new File([Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10)], "slow.png", { type: "image/png" });
   Object.defineProperty(event, "clipboardData", { value: { files: [file], getData: () => "" } });
   await act(async () => { host.querySelector("textarea")?.dispatchEvent(event); });
-  await new Promise((r) => setTimeout(r, 30));
+  await waitFor(() => saving, act);
   await act(async () => { host.querySelector("textarea")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
   expect(host.querySelector('[role="alert"]')?.textContent).toContain("Wait for the attachments");
   await act(async () => { release("/tmp/keryx-chat-images-wait/slow.png"); });
