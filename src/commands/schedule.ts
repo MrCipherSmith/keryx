@@ -13,6 +13,7 @@
 //   remove   uninstall the timer (only keryx-written files) and delete the entry, after a confirmation
 
 import { createInterface } from "node:readline/promises";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { runTriggerOnce } from "./trigger";
@@ -29,7 +30,10 @@ import {
   type DraftContext,
   type ScheduleRequest,
   type ScheduleSummary,
+  gateCardLines,
 } from "../trigger/schedules";
+import { GATE_SCRIPT_INTERPRETERS, type GateScriptInterpreter } from "../trigger/config";
+import { cardSafe } from "../lib/card-safe";
 import { GRANTED_TOOL_CATALOGUE } from "../trigger/granted-tools";
 import { digestStatus, digestStatusLines } from "../scheduler/digest-status";
 import { digestEntries } from "../scheduler/digest-ticker";
@@ -112,7 +116,8 @@ Usage:
       --provider <p> --model <m> [--mode ask|trust|auto] [--rates <in>,<out>] [--ceiling <usd>] \\
       [--max-seconds 600] [--network off|full|allowlist] \\
       [--domain example.com]... [--port 443]... [--tool <id>]... [--repo owner/name]... [--backend systemd|launchd|cron] \\
-      [--gate <program> [--gate-arg <arg>]... [--gate-timeout <seconds>] [--gate-fallback-minutes N] [--gate-fail-on <regex>]...] [--yes]
+      [--gate <program> [--gate-arg <arg>]... [--gate-timeout <seconds>] [--gate-fallback-minutes N] [--gate-fail-on <regex>]... [--gate-only-new]] \\
+      [--gate-script <file> [--gate-interpreter sh|bash|python3|node]] [--yes]
   keryx schedule add --digest --name <name> --every "<cadence>" \\
       --provider <p> --model <m> [--rates <in>,<out>] [--ceiling <usd>] \\
       [--repo owner/name]... [--topic <name>] [--memory-mb 512] [--max-seconds 600] [--yes]
@@ -164,6 +169,10 @@ gate leaves behind never extends the wait. A network or credential failure (HTTP
 ECONNREFUSED, …) starts nothing; any other failure (exit code, timeout, output cap, a
 --gate-fail-on match) starts one full run at most once per --gate-fallback-minutes
 (default 60).
+--gate-script <file> takes the text of a short script instead of a program. keryx copies it
+into the signed schedule and prints it in full on the card; the file is not needed afterwards.
+--gate-only-new starts a turn only for lines no earlier run finished with. A line the gate
+stops printing is forgotten, so a condition that comes back counts as new.
 
 "add --digest" creates a GitHub and board digest instead of a free-form task. It reads open
 issues and PRs, reviews waiting for you and failed CI for each --repo (default: this
@@ -300,8 +309,17 @@ export function requestFromArgs(args: readonly string[]): ScheduleRequest {
   const gateTimeout = numberFlag(args, "--gate-timeout");
   const gateFallback = numberFlag(args, "--gate-fallback-minutes");
   const gateFailOn = flagValues(args, "--gate-fail-on");
-  if (gateProgram === undefined && (gateArgs.length > 0 || gateTimeout !== undefined || gateFallback !== undefined || gateFailOn.length > 0)) {
-    throw new Error("--gate-arg, --gate-timeout, --gate-fallback-minutes and --gate-fail-on belong to a gate: add --gate <program>");
+  const gateScript = flag(args, "--gate-script");
+  if (args.includes("--gate-script") && gateScript === undefined) throw new Error("--gate-script needs the script file to read");
+  const gateInterpreter = flag(args, "--gate-interpreter");
+  if (gateInterpreter !== undefined && !(GATE_SCRIPT_INTERPRETERS as readonly string[]).includes(gateInterpreter)) {
+    throw new Error(`--gate-interpreter must be one of ${GATE_SCRIPT_INTERPRETERS.join(", ")}`);
+  }
+  const gateOnlyNew = args.includes("--gate-only-new");
+  if (gateScript !== undefined && (gateProgram !== undefined || gateArgs.length > 0)) throw new Error("--gate-script replaces --gate and --gate-arg: give one or the other");
+  if (gateInterpreter !== undefined && gateScript === undefined) throw new Error("--gate-interpreter belongs to --gate-script <file>");
+  if (gateProgram === undefined && gateScript === undefined && (gateArgs.length > 0 || gateTimeout !== undefined || gateFallback !== undefined || gateFailOn.length > 0 || gateOnlyNew)) {
+    throw new Error("--gate-arg, --gate-timeout, --gate-fallback-minutes, --gate-fail-on and --gate-only-new belong to a gate: add --gate <program> or --gate-script <file>");
   }
   return {
     name: flag(args, "--name")!,
@@ -329,10 +347,13 @@ export function requestFromArgs(args: readonly string[]): ScheduleRequest {
     repos,
     ...(domains.length > 0 ? { domains } : {}),
     ...(ports.length > 0 ? { ports } : {}),
-    ...(gateProgram !== undefined
+    ...(gateProgram !== undefined || gateScript !== undefined
       ? {
           gate: {
-            command: [gateProgram, ...gateArgs],
+            ...(gateScript !== undefined
+              ? { script: { text: readFileSync(gateScript, "utf8"), ...(gateInterpreter !== undefined ? { interpreter: gateInterpreter as GateScriptInterpreter } : {}) } }
+              : { command: [gateProgram!, ...gateArgs] }),
+            ...(gateOnlyNew ? { onlyNew: true } : {}),
             ...(gateTimeout !== undefined ? { timeoutSeconds: gateTimeout } : {}),
             ...(gateFallback !== undefined ? { fallbackIntervalMinutes: gateFallback } : {}),
             ...(gateFailOn.length > 0 ? { failOn: gateFailOn } : {}),
@@ -417,6 +438,7 @@ async function showSubcommand(cwd: string, name: string | undefined, host: Sched
     `    network: ${a.grants.network}${a.grants.network === "allowlist" ? ` [${a.grants.domains.join(", ")}] port ${a.grants.ports !== undefined && a.grants.ports.length > 0 ? a.grants.ports.join("/") : "443/80 default"}` : ""}; ` +
       `granted tools: ${a.grants.tools.join(", ") || "none"}; repos: ${a.grants.repos.join(", ") || "none"}`,
   );
+  if (a.gate !== undefined) for (const line of gateCardLines(a.gate)) console.log(`    ${cardSafe(line)}`);
   const read = await readTriggerRuns(cwd);
   const runs = read.state === "present" ? read.records.filter((r) => r.trigger === name && r.outcome !== "reserved").slice(-5) : [];
   for (const r of runs) console.log(`    run ${r.at}: ${r.outcome}${r.agentTask?.refusal ? ` (${r.agentTask.refusal})` : ""} — ${r.detail}`);

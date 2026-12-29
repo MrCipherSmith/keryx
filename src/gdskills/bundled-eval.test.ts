@@ -121,8 +121,9 @@ describe("AC7: the bundled skill tree is evaluated, over a real denominator", ()
     // them (flow 489): 72 - 3 + 1 = 70. Plus the OpenSpec reader (flow 514).
     // Plus `ux-guidelines`, the research-backed UX corpus: 71 + 1 = 72.
     // Plus `folio`, the standalone HTML page: 72 + 1 = 73.
+    // Plus `condition-watch`, the check script that wakes a schedule's model: 73 + 1 = 74.
     const files = bundledSkillFiles(path.join(defaultBundledRoot(), "skills"));
-    expect(files.length).toBe(73);
+    expect(files.length).toBe(74);
 
     const evaluation = realTree();
     expect(evaluation.skills).toBe(files.length);

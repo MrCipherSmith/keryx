@@ -46,6 +46,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { readConfigFile } from "../lib/config-dir";
+import { hiddenInCard } from "../lib/card-safe";
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import type { BinaryPin, FilePin } from "./granted-binary";
 // Runtime import of a pure helper; gate.ts imports this module for types only, so there is no cycle at load.
@@ -166,6 +167,37 @@ export interface AgentTaskGate {
   readonly fallbackIntervalMinutes?: number;
   /** Output patterns (regular expressions) that make an exit-0 gate a failure. */
   readonly failOn?: readonly string[];
+  /**
+   * The gate's script itself, shown in full on the confirmation card and signed with the schedule.
+   * `argv` is then only the pinned interpreter: each run writes this text to a file in its own
+   * private scratch directory and hands that file over, so there is no script file to keep or swap.
+   */
+  readonly script?: string;
+  /** Pass only work items no earlier run finished with (`./gate-seen.ts`). */
+  readonly onlyNew?: boolean;
+}
+
+/** What an inline gate script may be written in. */
+export const GATE_SCRIPT_INTERPRETERS = ["sh", "bash", "python3", "node"] as const;
+export type GateScriptInterpreter = (typeof GATE_SCRIPT_INTERPRETERS)[number];
+/** An inline script is read by a person on the card, so it stays short enough to read there. */
+export const GATE_SCRIPT_MAX_CHARS = 8000;
+export const GATE_SCRIPT_MAX_LINES = 150;
+export const GATE_SCRIPT_MAX_LINE_CHARS = 300;
+
+/** Every reason an inline gate script cannot be shown as it is stored; empty means valid. */
+export function gateScriptProblems(value: unknown): string[] {
+  if (typeof value !== "string" || value.trim().length === 0) return ["must be the script's text"];
+  const lines = value.replace(/\n$/, "").split("\n");
+  const problems: string[] = [];
+  if (value.length > GATE_SCRIPT_MAX_CHARS) problems.push(`must be at most ${GATE_SCRIPT_MAX_CHARS} characters`);
+  if (lines.length > GATE_SCRIPT_MAX_LINES) problems.push(`must be at most ${GATE_SCRIPT_MAX_LINES} lines`);
+  lines.forEach((line, i) => {
+    if (line.length > GATE_SCRIPT_MAX_LINE_CHARS) problems.push(`line ${i + 1} is longer than ${GATE_SCRIPT_MAX_LINE_CHARS} characters`);
+    // A tab is drawn as a space, which hides nothing.
+    if (hiddenInCard(line.replace(/\t/g, " "))) problems.push(`line ${i + 1} holds control, escape, bidi or zero-width characters the confirmation card cannot show`);
+  });
+  return problems;
 }
 
 export const DEFAULT_GATE_TIMEOUT_SECONDS = 600;
@@ -620,7 +652,12 @@ export function gateProblems(value: unknown): string[] {
       }
     }
   }
-  const known = new Set(["argv", "pin", "argPins", "timeoutSeconds", "fallbackIntervalMinutes", "failOn"]);
+  if (raw.script !== undefined) {
+    problems.push(...gateScriptProblems(raw.script).map((p) => `action.gate.script: ${p}`));
+    if (Array.isArray(argv) && argv.length !== 1) problems.push("action.gate.argv: with a script, it holds only the interpreter");
+  }
+  if (raw.onlyNew !== undefined && typeof raw.onlyNew !== "boolean") problems.push("action.gate.onlyNew: must be true or false when present");
+  const known = new Set(["argv", "pin", "argPins", "timeoutSeconds", "fallbackIntervalMinutes", "failOn", "script", "onlyNew"]);
   for (const key of Object.keys(raw)) {
     if (!known.has(key)) problems.push(`action.gate.${key}: unknown field`);
   }
@@ -860,6 +897,8 @@ function normalizeGate(gate: AgentTaskGate): AgentTaskGate {
     ...(gate.timeoutSeconds !== undefined ? { timeoutSeconds: gate.timeoutSeconds } : {}),
     ...(gate.fallbackIntervalMinutes !== undefined ? { fallbackIntervalMinutes: gate.fallbackIntervalMinutes } : {}),
     ...(gate.failOn !== undefined ? { failOn: [...gate.failOn] } : {}),
+    ...(gate.script !== undefined ? { script: gate.script } : {}),
+    ...(gate.onlyNew !== undefined ? { onlyNew: gate.onlyNew } : {}),
   };
 }
 

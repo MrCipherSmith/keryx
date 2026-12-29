@@ -249,6 +249,8 @@ export interface GateRunRecord {
   readonly items: number;
   /** `handled: <item>` lines, redacted and bounded. */
   readonly handled?: readonly string[];
+  /** With `onlyNew`: items printed again that an earlier run already finished with, so not passed on. */
+  readonly known?: number;
   /**
    * Set when this run is the gate's FALLBACK full run: when it started. Informational: the
    * once-per-interval rule reads the schedule's own state (`./schedule-state.ts`), written under

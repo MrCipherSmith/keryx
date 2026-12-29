@@ -467,3 +467,89 @@ describe("AC10 on a gated schedule: a no-work run ends a block episode", () => {
     expect((await readDeliveryState(root, "gated")).pending.length).toBe(1);
   });
 });
+
+describe("an inline gate script and onlyNew", () => {
+  async function confirmScript(script: string, extra: Record<string, unknown> = {}): Promise<void> {
+    const pinned = pinGate(["sh"], root);
+    if (!pinned.ok) throw new Error(pinned.problems.join("; "));
+    await addConfirmedSchedule(root, scheduleWithGate({ ...pinned.gate, script, ...extra }));
+  }
+  /** A provider whose stream fails before any text. */
+  function failing(): ProviderPort {
+    return { describe: () => DESCRIPTION, stream: () => { throw new Error("provider down"); } };
+  }
+
+  test("the signed text runs with no script file of its own; editing it in the store refuses the run", async () => {
+    await confirmScript("echo 'build is red'\n");
+    const provider = scripted();
+    await run(provider);
+    expect((await lastRecord()).outcome).toBe("ok");
+    expect(JSON.stringify(provider.requests[0])).toContain("build is red");
+
+    const stored = (await readScheduleStore(root))[0]!;
+    const action = stored["action"] as Record<string, unknown>;
+    const edited = { ...stored, action: { ...action, gate: { ...(action["gate"] as object), script: "echo other\n" } } };
+    await writeFileAtomic(scheduleStorePath(root), JSON.stringify({ schemaVersion: 1, triggers: [edited] }));
+    await run(provider);
+    expect((await lastRecord()).agentTask?.refusal).toBe("grants-changed");
+    expect(provider.requests.length).toBe(1);
+  });
+
+  test("a condition that lasts starts one turn; once it clears and returns, one more", async () => {
+    const state = path.join(aside, "state");
+    writeFileSync(state, "build is red\n");
+    await confirmScript(`cat ${state}\n`, { onlyNew: true });
+    const provider = scripted();
+    await run(provider);
+    await run(provider);
+    expect((await lastRecord()).outcome).toBe("skipped-no-work");
+    expect((await lastRecord()).agentTask?.gate).toMatchObject({ result: "no-work", known: 1 });
+    writeFileSync(state, "");
+    await run(provider);
+    writeFileSync(state, "build is red\n");
+    await run(provider);
+    expect((await records()).map((r) => r.outcome)).toEqual(["ok", "skipped-no-work", "skipped-no-work", "ok"]);
+    expect(provider.requests.length).toBe(2);
+  });
+
+  test("only the new line reaches the next turn", async () => {
+    const state = path.join(aside, "state");
+    writeFileSync(state, "PR #1 failed\n");
+    await confirmScript(`cat ${state}\n`, { onlyNew: true });
+    const provider = scripted();
+    await run(provider);
+    writeFileSync(state, "PR #1 failed\nPR #2 failed\n");
+    await run(provider);
+    const wire = JSON.stringify(provider.requests[1]);
+    expect(wire).toContain("PR #2 failed");
+    expect(wire).not.toContain("PR #1 failed");
+  });
+
+  test("a turn that failed leaves its item to be offered again", async () => {
+    await confirmScript("echo item\n", { onlyNew: true });
+    await run(failing());
+    expect((await lastRecord()).outcome).toBe("failed");
+    const provider = scripted();
+    await run(provider);
+    expect((await lastRecord()).outcome).toBe("ok");
+    expect(provider.requests.length).toBe(1);
+  });
+
+  test("a turn that ended with no message does not finish its item", async () => {
+    await confirmScript("echo item\n", { onlyNew: true });
+    await run(scripted(""));
+    const provider = scripted();
+    await run(provider);
+    expect(provider.requests.length).toBe(1);
+  });
+
+  test("an unreadable state starts nothing", async () => {
+    await confirmScript("echo item\n", { onlyNew: true });
+    const provider = scripted();
+    await run(provider);
+    writeFileSync(scheduleStatePath(root, "gated"), "{ nope");
+    await run(provider);
+    expect((await lastRecord()).outcome).toBe("gate-failed");
+    expect(provider.requests.length).toBe(1);
+  });
+});

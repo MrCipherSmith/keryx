@@ -82,6 +82,7 @@ import {
   type RunReport,
 } from "../trigger/run-report";
 import { enqueueDelivery } from "../scheduler/digest-delivery";
+import { selectNewItems, type GateSeen } from "../trigger/gate-seen";
 import { readScheduleState, stateOrEmpty, writeScheduleState } from "../trigger/schedule-state";
 import { identityOf, sameIdentity, type VerifiedFile } from "../trigger/granted-binary";
 import { confirmedContentProblem, verifyGrantedBinaries } from "../trigger/schedule-verify";
@@ -661,10 +662,12 @@ async function runLocked(
     // --- 4b. the gate (flow 562): every refusal above has had its say ------------
     let gateRecord: GateRunRecord | undefined;
     let gateBlock = "";
+    let gateFinished: GateSeen | undefined;
     if (action.gate !== undefined && gateCheck !== undefined && gateCheck.ok) {
-      const gated = await runScheduleGate(projectRoot, entry, action, action.gate, gateCheck, grantedCwd, env, extraSecrets, runId, now);
+      const gated = await runScheduleGate(projectRoot, entry, action, action.gate, gateCheck, grantedCwd, scratch, env, extraSecrets, runId, now);
       if ("result" in gated) return gated.result;
       gateRecord = gated.record;
+      gateFinished = gated.finished;
       gateBlock = gated.block;
     }
     const taskPrompt = buildAgentTaskPrompt(entry, action, gateBlock);
@@ -731,7 +734,7 @@ async function runLocked(
       const io: AgentIO = {
         write: () => {},
         onSystem: (text) => {
-          if (/\[error\]/.test(text)) providerError ??= text.replace(/\s+/g, " ").trim().slice(0, 400);
+          if (/\[(?:error|blocked)\]/.test(text)) providerError ??= text.replace(/\s+/g, " ").trim().slice(0, 400);
         },
         onUsage: (usage) => {
           if (routing.execution === undefined) meter.onUsage(usage);
@@ -779,7 +782,9 @@ async function runLocked(
                     ? `the turn was cut short (${finishReason})`
                     : undefined;
     const outcome: TriggerRunOutcomeKind = why === undefined ? "ok" : "failed";
+    // Only a turn that ended normally, with a message, finishes its items; any other leaves them to be offered again.
     const finalMessage = lastAssistantText(history);
+    const seenNote = outcome === "ok" && finalMessage.trim().length > 0 && gateFinished !== undefined ? await finishGateItems(projectRoot, entry.name, gateFinished) : "";
     const found = findRunReport(finalMessage);
     const runReport = await settleRunReport(projectRoot, entry, found?.report, (text) => scrubGrantedOutput(text, env, extraSecrets), deps.notify, runId, now);
 
@@ -806,7 +811,7 @@ async function runLocked(
     return {
       outcome,
       detail:
-        `${outcome === "ok" ? "report written" : `run ${outcome}: ${why}`}${reportPath !== undefined ? ` → ${reportPath}` : ""}${reportNote} ` +
+        `${outcome === "ok" ? "report written" : `run ${outcome}: ${why}`}${reportPath !== undefined ? ` → ${reportPath}` : ""}${reportNote}${seenNote} ` +
         `[sandbox: ${sandboxNote}; ${grantedCalls.length} granted call(s); ${denials.length} denial(s)` +
         `${action.grants.network === "allowlist" ? `; ${networkRefusals} network refusal(s)` : ""}; ` +
         `${costSentence(cost, dispatch.ceilingUsd)}]`,
@@ -974,11 +979,12 @@ async function runScheduleGate(
   gate: AgentTaskGate,
   verified: { readonly bin: string; readonly files: readonly VerifiedFile[] },
   cwd: string,
+  scratch: string,
   env: Record<string, string | undefined>,
   secrets: readonly string[],
   runId: string,
   now: () => Date,
-): Promise<{ readonly result: AgentTaskResult } | { readonly record: GateRunRecord; readonly block: string }> {
+): Promise<{ readonly result: AgentTaskResult } | { readonly record: GateRunRecord; readonly block: string; readonly finished?: GateSeen }> {
   const scrub = (text: string): string => clipItem(scrubGrantedOutput(text, env, secrets));
   const noModel = (outcome: TriggerRunOutcomeKind, detail: string, record: GateRunRecord, exitCode: 0 | 1): { result: AgentTaskResult } => ({
     result: {
@@ -994,8 +1000,15 @@ async function runScheduleGate(
   if (changed !== undefined) {
     return { result: refusal(runId, "grants-changed", `refusing to run: the gate's ${changed} changed since it was verified at the start of this run`, action) };
   }
+  const args = gate.argv.slice(1);
+  if (gate.script !== undefined) {
+    // The signed text, written to this run's own 0700 scratch directory, which the sandbox hides.
+    const file = path.join(scratch, "gate-script");
+    await writeFile(file, gate.script, { mode: 0o600, flag: "wx" });
+    args.push(file);
+  }
   const started = Date.now();
-  const raw = await runGateProcess(verified.bin, gate.argv.slice(1), {
+  const raw = await runGateProcess(verified.bin, args, {
     cwd,
     env,
     timeoutMs: (gate.timeoutSeconds ?? DEFAULT_GATE_TIMEOUT_SECONDS) * 1000,
@@ -1008,11 +1021,33 @@ async function runScheduleGate(
   const handledOf = (handled: readonly string[]): { handled?: string[] } =>
     handled.length > 0 ? { handled: handled.slice(0, GATE_MAX_ITEMS).map(scrub) } : {};
 
+  if (verdict.kind === "ok" && gate.onlyNew === true) {
+    const unusable: GateRunRecord = { result: "failed", items: 0, ...base, ...handledOf(verdict.handled) };
+    const read = await readScheduleState(projectRoot, entry.name);
+    if (read.state === "unreadable") {
+      return noModel("gate-failed", `nothing started: the schedule's state could not be read, so new items cannot be told from old ones (${read.reason})`, unusable, 1);
+    }
+    const previous = stateOrEmpty(read);
+    const fresh = selectNewItems(verdict.items, previous.gateSeen, entry.confirmedHash ?? "");
+    try {
+      await writeScheduleState(projectRoot, entry.name, { ...previous, gateSeen: fresh.started });
+    } catch (error) {
+      return noModel("gate-failed", `nothing started: the items could not be recorded, so they would start a turn every time (${scrub(error instanceof Error ? error.message : String(error))})`, unusable, 1);
+    }
+    const known = fresh.known > 0 ? { known: fresh.known } : {};
+    if (fresh.items.length === 0) {
+      return noModel("skipped-no-work", `skipped, nothing new: the gate printed ${fresh.known} item(s) earlier runs already dealt with — no model turn was started`, { ...unusable, result: "no-work", ...known }, 0);
+    }
+    const items = fresh.items.map(scrub);
+    return { record: { ...unusable, result: "ok", items: items.length, ...known }, block: renderGateItems(items), finished: fresh.finished };
+  }
   if (verdict.kind === "ok") {
     const items = verdict.items.map(scrub);
     return { record: { result: "ok", items: items.length, ...base, ...handledOf(verdict.handled) }, block: renderGateItems(items) };
   }
   if (verdict.kind === "no-work") {
+    // Nothing is printed any more: an `onlyNew` gate forgets what it had seen.
+    if (gate.onlyNew === true) await finishGateItems(projectRoot, entry.name, { owner: entry.confirmedHash ?? "", items: {} });
     const record: GateRunRecord = { result: "no-work", items: 0, ...base, ...handledOf(verdict.handled) };
     const handledNote = verdict.handled.length > 0 ? ` (${verdict.handled.length} item(s) already handled)` : "";
     // Nothing to do is not blocked: a block that comes back after this run is a new episode and is
@@ -1058,6 +1093,19 @@ async function runScheduleGate(
       `- ${reason}`,
     ].join("\n"),
   };
+}
+
+/** Store what an `onlyNew` gate has finished with. Returns a note for the run's detail when it could not. */
+async function finishGateItems(projectRoot: string, name: string, gateSeen: GateSeen): Promise<string> {
+  try {
+    const read = await readScheduleState(projectRoot, name);
+    if (read.state === "unreadable") throw new Error(read.reason);
+    if (read.state === "absent" && Object.keys(gateSeen.items).length === 0) return "";
+    await writeScheduleState(projectRoot, name, { ...stateOrEmpty(read), gateSeen });
+    return "";
+  } catch (error) {
+    return ` (the gate's items were NOT recorded as done and will be offered again: ${error instanceof Error ? error.message : String(error)})`;
+  }
 }
 
 function sandboxedRunner(workdir: string, plan: UnattendedSandboxPlan): CommandRunner {
@@ -1121,7 +1169,7 @@ function renderReport(input: {
     ...(input.gate !== undefined
       ? [
           input.gate.result === "ok"
-            ? `- gate: ${input.gate.items} work item(s)${input.gate.handled !== undefined ? `, ${input.gate.handled.length} already handled` : ""}`
+            ? `- gate: ${input.gate.items} work item(s)${input.gate.handled !== undefined ? `, ${input.gate.handled.length} already handled` : ""}${input.gate.known !== undefined ? `, ${input.gate.known} seen before and left out` : ""}`
             : `- gate: failed (${input.gate.failure ?? "?"}) — this is the fallback full run${input.gate.reason !== undefined ? `: ${input.gate.reason}` : ""}`,
         ]
       : []),
