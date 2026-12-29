@@ -426,7 +426,7 @@ export async function applyInstallPlan(input: {
       }
       notices.push(
         `${step.id}: replaced bytes that writer ${step.recordedWriterVersion ?? "unknown"} last accounted for ` +
-          `(--accept-version). The replacement happened and is not undoable.`,
+          `(--accept-version). Edits among them were saved first, and a warning says where.`,
       );
     } else if (step.outcome === "skip") {
       skipped.push(step.id);
@@ -573,7 +573,7 @@ export function formatInstallPlan(
     for (const step of plan.steps.filter((entry) => entry.outcome === "conflict")) {
       lines.push(`  ${formatConflictLine(step, plan.writerVersion)}`);
     }
-    lines.push("  --accept-version   publish this version's content over the divergent bytes (not undoable)");
+    lines.push("  --accept-version   publish this version's content over the divergent bytes; edits are first saved under .metaproject/data/service-backups/");
     lines.push("  --keep-existing    leave the divergent bytes in place and record that this run did not publish them");
   }
 
@@ -631,7 +631,7 @@ export function blockedMessage(report: InstallApplyReport): string {
   for (const notice of report.notices) {
     lines.push(`  ${notice}`);
   }
-  lines.push("  --accept-version   publish this version's content over the divergent bytes (not undoable)");
+  lines.push("  --accept-version   publish this version's content over the divergent bytes; edits are first saved under .metaproject/data/service-backups/");
   lines.push("  --keep-existing    leave the divergent bytes in place and record that this run did not publish them");
   return lines.join("\n");
 }
