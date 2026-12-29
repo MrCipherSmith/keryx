@@ -86,7 +86,7 @@ describe("restart in `taking` (AC13)", () => {
     const fakes = await crashAfterInit(card);
     await recoverIntakeTaking(env.root, aged(fakes));
     // `taken` is final, so a re-press is refused outright
-    expect(await decideIntakeCard(env.root, card.id, "take", { decidedBy: "4242", now: local(10, 42), deps: fakes.deps })).toEqual({ ok: false, message: "уже решено" });
+    expect(await decideIntakeCard(env.root, card.id, "take", { decidedBy: "4242", now: local(10, 42), deps: fakes.deps })).toEqual({ ok: false, message: "already decided" });
     expect(fakes.flows.flows).toHaveLength(1);
   });
 
@@ -164,7 +164,7 @@ describe("restart in `taking` (AC13)", () => {
     const [ra, rb] = await Promise.all([pressA, pressB]);
     expect(ra.ok).toBe(true);
     expect(rb.ok).toBe(true);
-    expect(ra.message).toContain("Взято в работу");
+    expect(ra.message).toContain("Taken");
     expect((await readIntakeCardView(env.root, a.id))?.state).toBe("taken");
     expect((await readIntakeCardView(env.root, b.id))?.state).toBe("taken");
     // once the press is over, its claim is no longer protected: nothing is left to recover either
@@ -195,7 +195,7 @@ describe("restart in `taking` (AC13)", () => {
     release();
     const result = await press;
     expect(result.ok).toBe(false);
-    expect(result.message).toContain("flow 412 создан");
+    expect(result.message).toContain("flow 412 was created");
     expect(result.message).toContain("failed");
     expect(result.statusLine).toBeUndefined();
     expect((await readIntakeCardView(env.root, card.id))?.state).toBe("failed");

@@ -32,7 +32,7 @@ describe("buildIntakeStatus", () => {
     await twoCards(clock, sink);
     const waiting = await buildIntakeStatus(env.root, { now: clock.now, env: env.env, config: testConfig() });
     expect(waiting.waiting).toBe(2);
-    expect(waiting.line).toMatch(/^Intake: 2 ждут \| следующий опрос \d\d:\d\d$/);
+    expect(waiting.line).toMatch(/^Intake: 2 waiting \| next poll \d\d:\d\d$/);
     expect(waiting.nextPollAt).not.toBeNull();
     expect(waiting.quiet).toBe(false);
     expect(waiting.ghAccount).toBe("personal");
@@ -61,7 +61,7 @@ describe("buildIntakeStatus", () => {
 
   test("a disabled intake says so", async () => {
     const status = await buildIntakeStatus(env.root, { now: () => local(12), env: env.env, config: testConfig({ enabled: false }) });
-    expect(status.line).toBe("Intake: выкл");
+    expect(status.line).toBe("Intake: off");
     expect(status.nextPollAt).toBeNull();
   });
 
@@ -77,7 +77,7 @@ describe("pause and resume", () => {
     const clock = new TestClock(local(12));
     const config = testConfig();
     await setIntakePaused(env.root, true);
-    expect((await buildIntakeStatus(env.root, { now: clock.now, env: env.env, config })).line).toBe("Intake: 0 ждут | пауза");
+    expect((await buildIntakeStatus(env.root, { now: clock.now, env: env.env, config })).line).toBe("Intake: 0 waiting | paused");
     const skipped = await runIntakePoll(env.root, depsFor(env, { gh, clock, config }));
     expect(skipped.outcome).toBe("skipped");
     expect(gh.calls).toEqual([]);
@@ -144,24 +144,24 @@ describe("keryx intake", () => {
   test("pause, status --json, resume", async () => {
     await env.teardown();
     env = await setupIntakeEnv({ config: {} });
-    expect(await run(["pause"])).toContain("на паузе");
+    expect(await run(["pause"])).toContain("is paused");
     const paused = JSON.parse(await run(["status", "--json"])) as { paused: boolean; line: string };
     expect(paused.paused).toBe(true);
-    expect(paused.line).toContain("пауза");
-    expect(await run(["resume"])).toContain("возобновлён");
+    expect(paused.line).toContain("paused");
+    expect(await run(["resume"])).toContain("resumed");
     expect((JSON.parse(await run(["status", "--json"])) as { paused: boolean }).paused).toBe(false);
-    expect(await run(["status"])).toContain("аккаунт GitHub по пути проекта: personal");
+    expect(await run(["status"])).toContain("GitHub account for the project path: personal");
   });
 
   test("list and report, with and without --json", async () => {
-    expect(await run(["list"])).toContain("Карточек пока нет");
+    expect(await run(["list"])).toContain("No cards yet");
     expect(JSON.parse(await run(["list", "--json"]))).toEqual([]);
     expect(JSON.parse(await run(["report", "--json"]))).toMatchObject({ schema: 1, totalCards: 0, kinds: [], chains: [] });
-    expect(await run(["report"])).toContain("карточек пока нет");
+    expect(await run(["report"])).toContain("no cards yet");
     const clock = new TestClock(local(12));
     await twoCards(clock, new FakeSink());
     expect((JSON.parse(await run(["list", "--json"])) as unknown[]).length).toBe(2);
-    expect(await run(["report"])).toContain("issue [take/decline/later]: карточек 2");
+    expect(await run(["report"])).toContain("issue [take/decline/later]: cards 2");
   });
 
   test("poll with the intake disabled reads nothing and says why", async () => {
@@ -169,7 +169,7 @@ describe("keryx intake", () => {
     env = await setupIntakeEnv({ config: { enabled: false } });
     const result = JSON.parse(await run(["poll", "--json"])) as { outcome: string; detail: string };
     expect(result.outcome).toBe("skipped");
-    expect(result.detail).toContain("выключен");
+    expect(result.detail).toContain("is off");
     expect(process.exitCode).toBe(0);
   });
 
@@ -178,7 +178,7 @@ describe("keryx intake", () => {
     const out = await run(["poll"]);
     expect(out.trim().split("\n")).toHaveLength(1);
     expect(out).toContain("skipped");
-    expect(out).toContain("intake не настроен");
+    expect(out).toContain("intake is not set up");
     expect(out).toContain(".metaproject/data/intake/config.json");
     expect(out).toContain('"enabled": true');
     const json = JSON.parse(await run(["poll", "--json"])) as { outcome: string; cardIds: string[]; reportPath?: string };
@@ -192,8 +192,8 @@ describe("keryx intake", () => {
 
   test("L2: the status of a project with no config file says it is not configured and how to enable it", async () => {
     const text = await run(["status"]);
-    expect(text).toContain("intake не настроен");
-    expect(text).toContain("включён: нет");
+    expect(text).toContain("intake is not set up");
+    expect(text).toContain("enabled: no");
     const status = JSON.parse(await run(["status", "--json"])) as { configured: boolean; enabled: boolean; disabledReason?: string };
     expect(status).toMatchObject({ configured: false, enabled: false });
     expect(status.disabledReason).toContain("config.json");

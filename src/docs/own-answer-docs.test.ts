@@ -16,7 +16,7 @@ const JOURNAL = read("docs/docs/guides/recommendation-journal.md");
 const REMOTE = read("docs/docs/guides/drive-keryx-remotely.md");
 const CLI = read("docs/docs/cli-reference.md");
 
-const DOCK_ROW = "Свой ответ…";
+const DOCK_ROW = "Other answer…";
 
 function section(text: string, heading: string): string {
   const start = text.indexOf(heading);

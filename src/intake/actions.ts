@@ -74,8 +74,8 @@ export function surfaceOf(decidedBy: string): string {
 }
 
 const WORK_REFUSAL: Readonly<Partial<Record<IntakeAction, string>>> = {
-  take: "«Взять в работу» отключено для рабочих репозиториев",
-  "review-flow": "«Открыть ревью-flow» отключено для рабочих репозиториев",
+  take: '"Take" is off for work repositories',
+  "review-flow": '"Open review flow" is off for work repositories',
 };
 
 /** The stored `takeAllowed` was decided when the card was made; the project and the config may differ now. */
@@ -91,19 +91,19 @@ async function workRefusal(action: IntakeAction, project: string | undefined, ro
 function whyNotOpen(state: IntakeCardState | undefined): string {
   switch (state) {
     case "taking":
-      return "уже выполняется";
+      return "already in progress";
     case "taken":
     case "decided":
-      return "уже решено";
+      return "already decided";
     case "expired":
-      return "истекло";
+      return "expired";
     case "queued":
     case "undelivered":
-      return "карточка ещё не доставлена";
+      return "the card is not delivered yet";
     case undefined:
-      return "карточка не найдена";
+      return "card not found";
     default:
-      return "сейчас решить нельзя";
+      return "it cannot be decided now";
   }
 }
 
@@ -133,14 +133,14 @@ async function decide(root: string, cardId: string, action: IntakeAction, option
   const clock = (): Date => now;
   const deps = options.deps ?? {};
   const view = await readIntakeCardView(root, cardId);
-  if (view === undefined) return refuse("карточка не найдена");
-  if (view.kind === "overflow") return refuse("у этой карточки нет кнопок");
-  if (!INTAKE_ACTIONS_BY_KIND[view.kind].includes(action)) return refuse("такой кнопки у карточки нет");
-  if (action === "take" && !view.takeAllowed) return refuse("«Взять в работу» отключено для рабочих репозиториев");
+  if (view === undefined) return refuse("card not found");
+  if (view.kind === "overflow") return refuse("this card has no buttons");
+  if (!INTAKE_ACTIONS_BY_KIND[view.kind].includes(action)) return refuse("the card has no such button");
+  if (action === "take" && !view.takeAllowed) return refuse('"Take" is off for work repositories');
   if (!INTAKE_OPEN_STATES.includes(view.state)) return refuse(whyNotOpen(view.state));
   if (Date.parse(view.expiresAt) <= now.getTime()) {
     await appendIntakeIfState(root, cardId, INTAKE_OPEN_STATES, { state: "expired", reason: "buttons expired" }, clock);
-    return refuse("истекло");
+    return refuse("expired");
   }
 
   const decided = { choice: action, decidedBy: options.decidedBy, decidedAt: at } as const;
@@ -154,7 +154,7 @@ async function decide(root: string, cardId: string, action: IntakeAction, option
       try {
         project = await (deps.projectFor ?? intakeDefaultPorts().projectFor(root))(view.repo);
       } catch {
-        return refuse("не удалось определить проект репозитория, попробуйте ещё раз");
+        return refuse("could not find the project of this repository, try again");
       }
     }
     const refused = await workRefusal(action, project, root, deps);
@@ -183,22 +183,22 @@ async function decide(root: string, cardId: string, action: IntakeAction, option
   const time = hhmm(now);
   switch (action) {
     case "decline":
-      return { ok: true, message: "Отклонено", statusLine: `🚫 отклонено ${time}` };
+      return { ok: true, message: "Declined", statusLine: `🚫 declined ${time}` };
     case "later":
-      return { ok: true, message: `Отложено до ${hhmm(new Date(remindAt!))}`, statusLine: `⏰ отложено до ${hhmm(new Date(remindAt!))}` };
+      return { ok: true, message: `Deferred until ${hhmm(new Date(remindAt!))}`, statusLine: `⏰ deferred until ${hhmm(new Date(remindAt!))}` };
     case "skip":
-      return { ok: true, message: "Пропущено", statusLine: `⏭ пропущено ${time}` };
+      return { ok: true, message: "Skipped", statusLine: `⏭ skipped ${time}` };
     case "ignore":
-      return { ok: true, message: "Игнорируем", statusLine: `🔕 игнорируем ${time}` };
+      return { ok: true, message: "Ignored", statusLine: `🔕 ignored ${time}` };
     default:
-      return { ok: true, message: "Принято", statusLine: `👍 принято ${time}` };
+      return { ok: true, message: "Acknowledged", statusLine: `👍 acknowledged ${time}` };
   }
 }
 
 async function fail(root: string, view: IntakeCardView, clock: () => Date, reason: string): Promise<IntakeDecideResult> {
   const text = reasonText(reason);
   await appendIntakeIfState(root, view.id, ["taking"], { state: "failed", reason: text }, clock);
-  return refuse(`не вышло: ${text}. Можно нажать ещё раз`);
+  return refuse(`failed: ${text}. You can press again`);
 }
 
 async function runFlow(
@@ -234,12 +234,12 @@ async function runFlow(
     // The ledger is the truth: if it refused the move (a recovery pass or another surface settled the card first), the
     // press must not announce a success the card does not show. `taken` by someone else is the same outcome.
     if (!settled.ok && settled.state !== "taken") {
-      return refuse(`flow ${flow.flowId} создан, но карточка уже в состоянии «${settled.state ?? "неизвестно"}». Нажмите ещё раз: flow будет подхвачен, второй не создастся`);
+      return refuse(`flow ${flow.flowId} was created, but the card is already "${settled.state ?? "unknown"}". Press again: the flow will be adopted, no second one is made`);
     }
     const time = hhmm(now);
     return action === "take"
-      ? { ok: true, message: `Взято в работу: flow ${flow.flowId}`, flowId: flow.flowId, statusLine: `✅ взято ${time}, flow ${flow.flowId}` }
-      : { ok: true, message: `Ревью-flow ${flow.flowId} создан`, flowId: flow.flowId, statusLine: `🔍 ревью-flow ${time}, flow ${flow.flowId}` };
+      ? { ok: true, message: `Taken: flow ${flow.flowId}`, flowId: flow.flowId, statusLine: `✅ taken ${time}, flow ${flow.flowId}` }
+      : { ok: true, message: `Review flow ${flow.flowId} created`, flowId: flow.flowId, statusLine: `🔍 review flow ${time}, flow ${flow.flowId}` };
   } catch (error) {
     return fail(root, view, clock, error instanceof Error ? error.message : String(error));
   }
@@ -255,9 +255,9 @@ async function runCiTriage(root: string, view: IntakeCardView, options: IntakeDe
     const settled = await appendIntakeIfState(root, view.id, ["taking"], { state: "decided", choice: "ci-triage", decidedBy: options.decidedBy, decidedAt: now.toISOString() }, clock);
     const detail = redactSensitiveText(result.output).slice(0, CI_TRIAGE_DETAIL_CHARS).trim();
     if (!settled.ok && settled.state !== "decided") {
-      return { ok: false, message: `Разбор готов, но карточка уже в состоянии «${settled.state ?? "неизвестно"}»`, detail };
+      return { ok: false, message: `Triage is ready, but the card is already "${settled.state ?? "unknown"}"`, detail };
     }
-    return { ok: true, message: "Разбор готов", statusLine: `🔎 разобран ${hhmm(now)}`, detail };
+    return { ok: true, message: "Triage is ready", statusLine: `🔎 triaged ${hhmm(now)}`, detail };
   } catch (error) {
     return fail(root, view, clock, error instanceof Error ? error.message : String(error));
   }

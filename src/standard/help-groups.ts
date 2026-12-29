@@ -547,7 +547,7 @@ export const HELP_GROUPS: readonly HelpEntry[] = [
     name: "decisions",
     group: "Automation",
     summary:
-      "Recommendation journal: record each agent question with options and its recommendation, the human's choice, and report how often they agree (a third are asked blind). A question also takes your own text: the last row \"Свой ответ…\" in the shell, the \"✍ Other answer\" button in Telegram, and Tab after an option adds a typed reason.",
+      "Recommendation journal: record each agent question with options and its recommendation, the human's choice, and report how often they agree (a third are asked blind). A question also takes your own text: the last row \"Other answer…\" in the shell, the \"✍ Other answer\" button in Telegram, and Tab after an option adds a typed reason.",
   },
   {
     kind: "cli",

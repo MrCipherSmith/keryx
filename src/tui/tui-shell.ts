@@ -5759,7 +5759,7 @@ export async function launchTuiAgentShell(opts: {
       notice: (text) => io.onSystem?.(text),
     });
     liveApprovals = approvals;
-    // Flow 403 (AC19): `Intake: N ждут | следующий опрос ЧЧ:ММ | пауза | выкл`; a click opens `/intake`.
+    // Flow 403 (AC19): `Intake: N waiting | next poll HH:MM | paused | off`; a click opens `/intake`.
     const intake = mountIntakeSidebar({
       otui,
       chrome,

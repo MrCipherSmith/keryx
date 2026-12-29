@@ -104,9 +104,9 @@ export const INTAKE_ENABLE_HINT = 'create .metaproject/data/intake/config.json w
 
 /** Why intake cannot run in this project, or undefined when it is on and has repositories. */
 export function intakeDisabledReason(file: IntakeConfigFile): string | undefined {
-  if (!file.present) return `intake не настроен в этом проекте: ${INTAKE_ENABLE_HINT}`;
-  if (!file.config.enabled) return 'intake выключен ("enabled": false в config.json)';
-  if (file.config.repos.length === 0) return 'в config.json не указан "repos": добавьте репозитории owner/name';
+  if (!file.present) return `intake is not set up in this project: ${INTAKE_ENABLE_HINT}`;
+  if (!file.config.enabled) return 'intake is off ("enabled": false in config.json)';
+  if (file.config.repos.length === 0) return 'config.json has no "repos": add repositories as owner/name';
   return undefined;
 }
 

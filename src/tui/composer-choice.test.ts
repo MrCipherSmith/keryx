@@ -421,12 +421,12 @@ async function openOwnInput(h: Awaited<ReturnType<typeof mountChrome>>): Promise
   await h.flush();
 }
 
-otuiTest("AC1: the last row is 'Свой ответ…', Enter on it opens a text input, Enter sends the typed text", async () => {
+otuiTest("AC1: the last row is 'Other answer…', Enter on it opens a text input, Enter sends the typed text", async () => {
   const otui = requireOtui();
   const h = await mountChrome(otui);
   const pending = showComposerChoiceDetailed(otui.core, h.renderer, h.chrome.dock, ownRequest());
   await h.flush();
-  expect(h.captureCharFrame()).toContain("Свой ответ…");
+  expect(h.captureCharFrame()).toContain("Other answer…");
   await openOwnInput(h);
   expect(h.captureCharFrame()).toContain("Your own answer");
   await h.mockInput.typeText("do it the third way");
@@ -453,7 +453,7 @@ otuiTest("AC1: Esc in the text input goes back to the options; a second Esc canc
   await h.flush();
   expect(settled).toBeUndefined();
   const frame = h.captureCharFrame();
-  expect(frame).toContain("Свой ответ…");
+  expect(frame).toContain("Other answer…");
   expect(frame).toContain("Tab = pick + reason");
   expect(frame).not.toContain("Your own answer —");
   h.mockInput.pressEscape();
@@ -503,7 +503,7 @@ otuiTest("a menu without ownAnswer has no own row and no Tab key (approvals and 
   const h = await mountChrome(otui);
   const pending = showComposerChoice(otui.core, h.renderer, h.chrome.dock, { title: "Allow?", cancelId: "deny", options: OWN_OPTIONS });
   await h.flush();
-  expect(h.captureCharFrame()).not.toContain("Свой ответ");
+  expect(h.captureCharFrame()).not.toContain("Other answer");
   h.mockInput.pressTab();
   await h.flush();
   expect(h.captureCharFrame()).not.toContain("Reason for");
@@ -616,9 +616,9 @@ otuiTest("hand-back: clicking own answer keeps typing in the answer field", asyn
   const pending = showComposerChoiceDetailed(otui.core, h.renderer, h.chrome.dock, ownRequest());
   await h.flush();
   const lines = h.captureCharFrame().split("\n");
-  const row = lines.findIndex((line) => line.includes("Свой ответ"));
+  const row = lines.findIndex((line) => line.includes("Other answer"));
   expect(row).toBeGreaterThanOrEqual(0);
-  await h.mockMouse.click((lines[row] ?? "").indexOf("Свой ответ"), row);
+  await h.mockMouse.click((lines[row] ?? "").indexOf("Other answer"), row);
   await h.flush();
   await h.mockInput.typeText("mouse answer");
   h.mockInput.pressEnter();
@@ -1122,7 +1122,7 @@ for (const kind of ["own", "reason"] as const) {
       if (kind === "own") {
         h.mockInput.pressArrow("down");
         await h.flush();
-        expect(h.captureCharFrame()).toContain("Свой ответ");
+        expect(h.captureCharFrame()).toContain("Other answer");
         h.mockInput.pressEnter();
       } else h.mockInput.pressTab();
       await h.flush();

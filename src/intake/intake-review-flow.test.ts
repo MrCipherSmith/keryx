@@ -1,4 +1,4 @@
-// AC9 (flow 403): «Открыть ревью-flow» on a review request creates a flow `Review <repo>#<n>` with the pull request
+// AC9 (flow 403): "Open review flow" on a review request creates a flow `Review <repo>#<n>` with the pull request
 // link in its description. Nothing is written to GitHub.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -35,7 +35,7 @@ describe("review-flow (AC9)", () => {
   test("the status line of the edited card names the review flow", async () => {
     const card = await seedCard(env.root, { kind: "review" });
     const result = await decideIntakeCard(env.root, card.id, "review-flow", { decidedBy: "1", now: local(11, 5), deps: makeFakes().deps });
-    expect(result.statusLine).toBe("🔍 ревью-flow 11:05, flow 412");
+    expect(result.statusLine).toBe("🔍 review flow 11:05, flow 412");
   });
 
   test("with no clone of the repository nothing is created and the card may be pressed again", async () => {

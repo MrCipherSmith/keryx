@@ -91,7 +91,7 @@ export interface ComposerChoiceRequest {
   acceptDelayMs?: number;
   /**
    * Flow 401: offer the operator a way to answer in their own words. Adds a last row
-   * ("Свой ответ…") that opens a text input (Enter sends, Esc goes back to the list), and makes Tab on a
+   * ("Other answer…") that opens a text input (Enter sends, Esc goes back to the list), and makes Tab on a
    * highlighted option open the same input with that option fixed, so what is typed is the reason for
    * the pick. Only the detailed form ({@link showComposerChoiceDetailed}) can return either result; a
    * menu without this field (an approval, a mode picker, a slash-command picker) has neither row nor key.
@@ -543,9 +543,9 @@ function presentComposerChoice(
     if (ownEnabled) {
       options.push({
         id: OWN_ROW_ID,
-        label: request.ownAnswer?.label ?? "Свой ответ…",
+        label: request.ownAnswer?.label ?? "Other answer…",
         description: "Type your own answer instead of choosing an option",
-        displayLabel: request.ownAnswer?.label ?? "Свой ответ…",
+        displayLabel: request.ownAnswer?.label ?? "Other answer…",
       });
     }
     /** The text step: the own answer (no fixed option) or the reason for the option that was fixed. */

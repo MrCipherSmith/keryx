@@ -160,7 +160,7 @@ longer, as the next section says.
 ## Your own answer and a typed reason
 
 A question with options always has a way out of the options. In the keryx shell
-the dock's **last row is `Свой ответ…`** (own answer): Enter opens a text input,
+the dock's **last row is `Other answer…`**: Enter opens a text input,
 Enter sends it, Esc goes back to the list. An empty or whitespace-only text is
 refused and the input stays open. The text goes to the agent as **your own answer**,
 not as one of the options, and the transcript shows it after the question.

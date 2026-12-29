@@ -1,4 +1,4 @@
-// AC10 (flow 403): «Разобрать» runs the advisory ci-triage under a limit. The truncated, redacted result goes to the
+// AC10 (flow 403): "Triage" runs the advisory ci-triage under a limit. The truncated, redacted result goes to the
 // topic; nothing is created and nothing is written to GitHub.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -23,7 +23,7 @@ describe("ci-triage (AC10)", () => {
     const card = await seedCard(env.root, { kind: "ci", ref: "9001" });
     const fakes = makeFakes();
     const result = await decideIntakeCard(env.root, card.id, "ci-triage", { decidedBy: "4242", now: local(10, 20), deps: fakes.deps });
-    expect(result).toMatchObject({ ok: true, message: "Разбор готов" });
+    expect(result).toMatchObject({ ok: true, message: "Triage is ready" });
     expect(fakes.ci.calls).toHaveLength(1);
     expect(fakes.ci.calls[0]!.project).toBe(PROJECT);
     expect(fakes.ci.calls[0]!.input).toMatchObject({ repo: card.content.repo, runId: "9001" });
@@ -54,10 +54,10 @@ describe("ci-triage (AC10)", () => {
     await handler(pressFor(card, "ci-triage"));
     expect(hub.sends).toHaveLength(1);
     const text = hub.sends[0]!.text;
-    expect(text.startsWith("Разбор CI")).toBe(true);
+    expect(text.startsWith("CI triage")).toBe(true);
     expect(text.match(/```/g)).toHaveLength(2);
     expect(hub.sends[0]!.keyboard).toBeUndefined();
-    expect(hub.edits[0]!.text).toContain("🔎 разобран 10:20");
+    expect(hub.edits[0]!.text).toContain("🔎 triaged 10:20");
   });
 
   test("a failed or empty triage fails the card, leaves it pressable, and sends nothing", async () => {
@@ -67,7 +67,7 @@ describe("ci-triage (AC10)", () => {
     const hub = new FakePressHub();
     const handler = createIntakePressHandler({ hub, roots: () => [env.root], now: () => local(10, 42), actionDeps: fakes.deps });
     const reply = await handler(pressFor(card, "ci-triage"));
-    expect(reply?.text).toContain("не вышло");
+    expect(reply?.text).toContain("failed");
     expect(hub.sends).toEqual([]);
     expect(await readIntakeCardView(env.root, card.id)).toMatchObject({ state: "failed", reason: "ci-triage timed out" });
     fakes.ci.result = { ok: true, output: "retry worked" };

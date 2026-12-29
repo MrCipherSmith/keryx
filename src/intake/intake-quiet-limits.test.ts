@@ -1,4 +1,4 @@
-// AC15 (flow 403): quiet hours 22:00-08:00 local, at most 6 cards an hour, the rest folded into one "ещё N событий"
+// AC15 (flow 403): quiet hours 22:00-08:00 local, at most 6 cards an hour, the rest folded into one "N more events"
 // card, and no event lost.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -95,7 +95,7 @@ describe("six cards an hour, then one overflow card (AC15)", () => {
     const overflow = sink.cards.filter((c) => c.kind === "overflow");
     expect(regular).toHaveLength(6);
     expect(overflow).toHaveLength(1);
-    expect(overflow[0]!.title).toBe("ещё 4 событий");
+    expect(overflow[0]!.title).toBe("4 more events");
     expect(overflow[0]!.collapsedIds).toHaveLength(4);
     expect(overflow[0]!.actions).toEqual([]);
 
@@ -127,7 +127,7 @@ describe("six cards an hour, then one overflow card (AC15)", () => {
     const overflow = Object.values(cards).filter((c) => c.kind === "overflow");
     expect(overflow).toHaveLength(1);
     expect(overflow[0]!.collapsedIds).toHaveLength(5);
-    expect(overflow[0]!.title).toBe("ещё 5 событий");
+    expect(overflow[0]!.title).toBe("5 more events");
     const folded = await readIntakeLedgerCards(env.root);
     expect(folded.filter((c) => c.kind === "issue").every((c) => c.state === "sent" || c.state === "collapsed")).toBe(true);
     expect(folded.filter((c) => c.kind === "issue")).toHaveLength(11);
@@ -174,6 +174,6 @@ describe("six cards an hour, then one overflow card (AC15)", () => {
     gh.set("issue", issues(1, 5));
     await runIntakePoll(env.root, deps);
     expect(sink.cards.filter((c) => c.kind !== "overflow")).toHaveLength(2);
-    expect(sink.cards.find((c) => c.kind === "overflow")!.title).toBe("ещё 3 событий");
+    expect(sink.cards.find((c) => c.kind === "overflow")!.title).toBe("3 more events");
   });
 });

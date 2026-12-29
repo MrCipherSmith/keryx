@@ -50,7 +50,7 @@ describe("the usefulness report (AC20)", () => {
   test("an empty ledger is an empty report", async () => {
     const report = await buildIntakeReport(env.root, () => new Date("2026-10-05T12:00:00Z"));
     expect(report).toEqual({ schema: 1, generatedAt: "2026-10-05T12:00:00.000Z", totalCards: 0, kinds: [], chains: [] });
-    expect(formatIntakeReport(report)).toContain("карточек пока нет");
+    expect(formatIntakeReport(report)).toContain("no cards yet");
   });
 
   test("per kind: cards, decisions, the median time to answer and the share that matched the suggestion", async () => {
@@ -72,7 +72,7 @@ describe("the usefulness report (AC20)", () => {
     expect(review.medianAnswerMs).toBe(30_000);
     expect(review.matchedSuggestion).toBeNull();
     const text = formatIntakeReport(report);
-    expect(text).toContain("issue [take/decline/later]: карточек 3; решения: take 2, decline 1; медиана ответа 2 мин; совпало с подсказкой 67% (из 3)");
+    expect(text).toContain("issue [take/decline/later]: cards 3; decisions: take 2, decline 1; median answer 2 min; matched the suggestion 67% (of 3)");
     expect(text).toContain("review [review-flow/skip]");
   });
 
@@ -102,7 +102,7 @@ describe("the usefulness report (AC20)", () => {
       ["99", null],
     ]);
     expect(formatIntakeReport(report)).toContain("flow 7 → https://github.com/MrCipherSmith/keryx/pull/901");
-    expect(formatIntakeReport(report)).toContain("flow 8 → PR ещё нет");
+    expect(formatIntakeReport(report)).toContain("flow 8 → no PR yet");
   });
 
   test("no title, body or assessment is in the report, its text, or the ledger", async () => {

@@ -37,7 +37,7 @@ describe("take that fails (AC7)", () => {
     fakes.flows.failWith = "flow init failed: gh: not logged in";
     const first = await decideIntakeCard(env.root, card.id, "take", { decidedBy: "1", now: local(10, 42), deps: fakes.deps });
     expect(first.ok).toBe(false);
-    expect(first.message).toContain("Можно нажать ещё раз");
+    expect(first.message).toContain("You can press again");
     expect(fakes.flows.flows).toEqual([]);
     expect(await readIntakeCardView(env.root, card.id)).toMatchObject({ state: "failed", reason: "flow init failed: gh: not logged in" });
 
@@ -66,7 +66,7 @@ describe("take that fails (AC7)", () => {
     const hub = new FakePressHub();
     const handler = createIntakePressHandler({ hub, roots: () => [env.root], now: () => local(10, 42), actionDeps: fakes.deps });
     const reply = await handler(pressFor(card, "take"));
-    expect(reply?.text).toContain("не вышло");
+    expect(reply?.text).toContain("failed");
     expect(hub.edits).toEqual([]);
   });
 });

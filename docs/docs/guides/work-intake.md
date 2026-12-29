@@ -19,11 +19,11 @@ For each repository you list, one poll reads:
 
 | Event | What counts | Card title |
 |---|---|---|
-| Issue | A ticket assigned to you | New task (Новая задача) |
-| Review | A pull request that asks you for a review | Review requested (Просят ревью) |
-| CI | A failed run on a branch of one of **your own** open pull requests | CI failed (Упал CI) |
-| Comment | A comment somebody else wrote on one of your own pull requests | New comment (Новый комментарий) |
-| Board | A change in the flow board index of the project (`.metaproject/data/product/`) | Board change (Изменение на доске) |
+| Issue | A ticket assigned to you | New task |
+| Review | A pull request that asks you for a review | Review requested |
+| CI | A failed run on a branch of one of **your own** open pull requests | CI failed |
+| Comment | A comment somebody else wrote on one of your own pull requests | New comment |
+| Board | A change in the flow board index of the project (`.metaproject/data/product/`) | Board change |
 
 A failed CI run on somebody else's branch is not an event. A comment you wrote yourself is not
 an event.
@@ -75,27 +75,27 @@ project's configured provider.
 ## The cards and their buttons
 
 Every card shows the kind, the repository and number, the title, a link, an **assessment**
-("Оценка") of at most 400 characters, and sometimes a **suggestion** ("Совет") naming one of
+of at most 400 characters, and sometimes a **suggestion** naming one of
 the card's own buttons. When the model is unavailable or over budget, the assessment says
-"недоступна" (unavailable) and the card is still sent.
+"unavailable" and the card is still sent.
 
-| Card | Button (as in Telegram) | What it does |
+| Card | Button | What it does |
 |---|---|---|
-| New task | **Взять в работу** (Take) | Creates a flow from the ticket link with `keryx flow init --issue`, and writes an `intake:` line in the flow journal naming where it was taken (`telegram`, `tui` or `cli`, never a user id), the card id and the source. The flow stays in `initializing`: nothing freezes its acceptance criteria. |
-| New task | **Отклонить** (Decline) | Records the decision. Nothing happens on GitHub. |
-| New task | **Позже** (Later) | Reminds you once, after `laterHours` (4 h by default). A reminder that would fall in quiet hours moves to the end of them. |
-| Review requested | **Открыть ревью-flow** (Open a review flow) | Creates a review flow titled "Review owner/repo#N" with the pull request link in its description. |
-| Review requested | **Пропустить** (Skip) | Records the decision. |
-| CI failed | **Разобрать** (Triage) | Runs a read-only triage of the failed run (120 s limit, 64 KB of log) and posts the redacted result, up to 3000 characters, in the topic. The triage sends a redacted excerpt to the model, so it needs `OPENROUTER_API_KEY` in the environment of serve or a key saved in the keryx shell config; it is the only secret the triage child receives, and the flow-creating child receives none. |
-| CI failed | **Игнорировать** (Ignore) | Records the decision. |
-| New comment, Board change | **Понятно** (Understood) | Acknowledges the card. |
+| New task | **Take** | Creates a flow from the ticket link with `keryx flow init --issue`, and writes an `intake:` line in the flow journal naming where it was taken (`telegram`, `tui` or `cli`, never a user id), the card id and the source. The flow stays in `initializing`: nothing freezes its acceptance criteria. |
+| New task | **Decline** | Records the decision. Nothing happens on GitHub. |
+| New task | **Later** | Reminds you once, after `laterHours` (4 h by default). A reminder that would fall in quiet hours moves to the end of them. |
+| Review requested | **Open review flow** | Creates a review flow titled "Review owner/repo#N" with the pull request link in its description. |
+| Review requested | **Skip** | Records the decision. |
+| CI failed | **Triage** | Runs a read-only triage of the failed run (120 s limit, 64 KB of log) and posts the redacted result, up to 3000 characters, in the topic. The triage sends a redacted excerpt to the model, so it needs `OPENROUTER_API_KEY` in the environment of serve or a key saved in the keryx shell config; it is the only secret the triage child receives, and the flow-creating child receives none. |
+| CI failed | **Ignore** | Records the decision. |
+| New comment, Board change | **Understood** | Acknowledges the card. |
 
 When you press a button the card is edited in place: its buttons are replaced by a status line
 such as the time and the flow id, and a short toast confirms. A decision made in the TUI edits the
 card in Telegram too, and a press on a card that is already settled (decided, expired) rewrites
 its status line, so a card never keeps live buttons that do nothing. If an action takes longer
 than a couple of seconds (creating a flow, a CI triage) the button is answered at once with
-"Принято, выполняю…" and the result follows as a card edit or a message in the topic; an action
+"Accepted, working on it…" and the result follows as a card edit or a message in the topic; an action
 that hangs is cut off after three minutes.
 
 - **Two presses run the action once.** The move out of the open state is one atomic step, so a
@@ -111,8 +111,8 @@ that hangs is cut off after three minutes.
   that arrives after the three-minute cut-off is still posted in the topic.
 - **Stopping serve stops the child.** `flow init` and the CI triage run in their own process
   group; Ctrl-C or a stop of serve or the TUI ends that group too.
-- **Buttons live 24 hours.** After `buttonTtlHours` a press is refused with "истекло"
-  (expired), and the card expires. A card that was delayed in the queue gets its full lifetime
+- **Buttons live 24 hours.** After `buttonTtlHours` a press is refused with "expired",
+  and the card expires. A card that was delayed in the queue gets its full lifetime
   from the moment it is actually sent.
 - **A press from anywhere else is ignored.** The press must come from the Intake topic and from
   an allowed user, and the message must be the card's own. A mismatch is dropped and logged with
@@ -138,9 +138,9 @@ that hangs is cut off after three minutes.
 - **Quiet hours** (22:00 to 08:00 by default, in the local time of the machine where serve
   runs). Polling continues, but no card is sent; queued cards wait and go out afterwards.
 - **At most 6 cards an hour** (`cardsPerHour`). When more are waiting, the rest are collapsed into a
-  single **overflow card** ("Ещё N событий", N more events; its count is edited when more events
+  single **overflow card** ("N more events"; its count is edited when more events
   collapse into it, and no second overflow card is sent while the first one is waiting), which has no buttons and points to
-  `keryx intake status` and the TUI. Collapsed events stay open: they are in the **Ждут**
+  `keryx intake status` and the TUI. Collapsed events stay open: they are in the **Waiting**
   tab of the TUI modal and can be decided there.
 
 ### Delivery and reporting
@@ -165,8 +165,7 @@ The GitHub account is chosen by the project path, the same rule as the `gh` wrap
 When the project's account is the work account, the **Take button is not shown** on issue
 cards, and a press that arrives anyway is refused. The check is made again at press time, against
 the project the repository really maps to, so it also holds for a card sent before the setting
-changed. The same goes for **Открыть ревью-flow** ("Взять в работу" отключено для рабочих
-репозиториев). You still see the cards, and Decline and Later still work. To allow Take there,
+changed. The same goes for **Open review flow**. You still see the cards, and Decline and Later still work. To allow Take there,
 set `allowTakeInWork` to `true` in the config.
 
 `keryx intake status` shows the account the path selects.
@@ -223,10 +222,10 @@ the chain **card, flow, pull request** (the pull request link comes from the flo
 
 ## In `keryx shell`
 
-- The **sidebar** has an Intake line, shown only in a project that has an intake config: `Intake: выкл` (off), `Intake: N ждут | пауза` (N waiting,
-  paused) or `Intake: N ждут | следующий опрос HH:MM` (next poll at). Clicking it opens the modal.
-- **`/intake`** opens the modal with four tabs: **Ждут** (waiting), **Решённые** (decided),
-  **Отложенные** (deferred) and **События** (events). Keys: up and down choose a card, left and
+- The **sidebar** has an Intake line, shown only in a project that has an intake config: `Intake: off`, `Intake: N waiting | paused`
+  or `Intake: N waiting | next poll HH:MM`. Clicking it opens the modal.
+- **`/intake`** opens the modal with four tabs: **Waiting**, **Decided**,
+  **Deferred** and **Events**. Keys: up and down choose a card, left and
   right switch tabs, `t` takes, `d` declines, `l` defers, `p` pauses or resumes, `esc` closes. The
   modal refreshes every 5 seconds. A decision made here goes through the same door as a button
   in Telegram and is recorded as made by `tui`.

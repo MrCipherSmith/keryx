@@ -1,4 +1,4 @@
-// AC6 (flow 403): «Взять в работу» creates a flow from the ticket through `keryx flow init --issue`, in the project
+// AC6 (flow 403): "Take" creates a flow from the ticket through `keryx flow init --issue`, in the project
 // that holds a clone of the repository. The flow stays in `initializing`, its criteria are not frozen, nothing is
 // written to GitHub, and the journal says who took it, when, from which card and on whose suggestion.
 
@@ -24,7 +24,7 @@ describe("take (AC6)", () => {
     const card = await seedCard(env.root, { suggestion: "take", assessment: "Small bug." });
     const fakes = makeFakes();
     const result = await decideIntakeCard(env.root, card.id, "take", { decidedBy: String(OWNER), now: local(10, 42), deps: fakes.deps });
-    expect(result).toMatchObject({ ok: true, flowId: "412", message: "Взято в работу: flow 412" });
+    expect(result).toMatchObject({ ok: true, flowId: "412", message: "Taken: flow 412" });
     expect(fakes.flows.initCalls).toHaveLength(1);
     const call = fakes.flows.initCalls[0]!;
     expect(call.project).toBe(PROJECT);
@@ -91,10 +91,10 @@ describe("take (AC6)", () => {
     const hub = new FakePressHub();
     const handler = createIntakePressHandler({ hub, roots: () => [env.root], actionDeps: fakes.deps, now: () => local(10, 42) });
     const reply = await handler(pressFor(card, "take"));
-    expect(reply).toEqual({ text: "Взято в работу: flow 412", edited: true });
+    expect(reply).toEqual({ text: "Taken: flow 412", edited: true });
     expect(hub.edits).toHaveLength(1);
     expect(hub.edits[0]).toMatchObject({ messageId: card.messageId });
-    expect(hub.edits[0]!.text).toContain("✅ взято 10:42, flow 412");
+    expect(hub.edits[0]!.text).toContain("✅ taken 10:42, flow 412");
     expect(hub.edits[0]!.keyboard).toBeUndefined();
   });
 });

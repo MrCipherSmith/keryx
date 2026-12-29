@@ -106,30 +106,30 @@ describe("the card text (AC4)", () => {
     const hostile = "**bold** [click](https://evil.example) <b>x</b> `code` # heading | cell";
     const card = await seedCard(env.root, { title: hostile, assessment: hostile, suggestion: "take" });
     const text = renderIntakeCard((await readIntakeCardView(env.root, card.id))!);
-    const titleLine = text.split("\n").find((l) => l.startsWith("Название:"))!;
+    const titleLine = text.split("\n").find((l) => l.startsWith("Title:"))!;
     expect(titleLine).not.toMatch(/[*_~`[\]<>|\\]/);
     expect(text).not.toContain("<b>");
     expect(text).not.toContain("](https://evil.example)");
-    expect(text).toContain("Совет: Взять в работу");
-    expect(text).toContain(`[открыть](${card.content.url})`);
+    expect(text).toContain("Suggestion: Take");
+    expect(text).toContain(`[open](${card.content.url})`);
   });
 
   test("a link that is not plain https is not added", async () => {
     const card = await seedCard(env.root, { url: "javascript:alert(1)" });
-    expect(renderIntakeCard((await readIntakeCardView(env.root, card.id))!)).not.toContain("Ссылка");
+    expect(renderIntakeCard((await readIntakeCardView(env.root, card.id))!)).not.toContain("Link");
   });
 
   test("a card with no assessment says so and has no suggestion line", async () => {
     const card = await seedCard(env.root);
     const text = renderIntakeCard((await readIntakeCardView(env.root, card.id))!);
-    expect(text).toContain("Оценка: недоступна");
-    expect(text).not.toContain("Совет");
+    expect(text).toContain("Assessment: unavailable");
+    expect(text).not.toContain("Suggestion");
   });
 
   test("an overlong assessment is cut in the card too", async () => {
     const card = await seedCard(env.root, { assessment: "a".repeat(2000) });
-    const line = renderIntakeCard((await readIntakeCardView(env.root, card.id))!).split("\n").find((l) => l.startsWith("Оценка:"))!;
-    expect(line.length).toBeLessThanOrEqual("Оценка: ".length + 400);
+    const line = renderIntakeCard((await readIntakeCardView(env.root, card.id))!).split("\n").find((l) => l.startsWith("Assessment:"))!;
+    expect(line.length).toBeLessThanOrEqual("Assessment: ".length + 400);
   });
 
   test("plainText flattens whitespace and control characters", () => {
@@ -160,8 +160,8 @@ describe("the card text (AC4)", () => {
     const hub = new FakePressHub();
     const card = await seedCard(env.root, { assessment: "Small." });
     const view = (await readIntakeCardView(env.root, card.id))!;
-    expect(await createIntakeCardSink(hub).editCard!(view, "👍 принято 10:42")).toEqual({ ok: true });
-    expect(hub.edits[0]!.text).toContain("👍 принято 10:42");
+    expect(await createIntakeCardSink(hub).editCard!(view, "👍 acknowledged 10:42")).toEqual({ ok: true });
+    expect(hub.edits[0]!.text).toContain("👍 acknowledged 10:42");
     expect(hub.edits[0]!.keyboard).toBeUndefined();
     expect(await createIntakeCardSink(hub).editCard!(view)).toEqual({ ok: true });
     expect(hub.edits[1]!.keyboard).toHaveLength(1);
