@@ -26,7 +26,7 @@ The floor is not arbitrary. Bun 1.2.22 through 1.3.13 can close a terminal's
 [#30565](https://github.com/oven-sh/bun/issues/30565)). In `keryx shell` this
 shows up as a frozen screen: the spinner and timer keep running, but no key,
 Esc or Ctrl+C gets through. It typically happens when subagents start. keryx
-0.2.123+ detects the closed input and reopens the terminal, but only a current
+detects the closed input and reopens the terminal, but only a current
 Bun removes the cause. `keryx shell --debug` records the event as
 `stdin.dead.end` followed by `stdin.reopened`.
 
@@ -114,8 +114,7 @@ The re-exec preserves every OTHER `bun` flag the bypassing invocation was
 launched with — `--inspect`, `--smol`, `--preload`, and so on — adding
 `--no-env-file --config=/dev/null` to that list rather than replacing it. So
 `bun --inspect src/cli.ts shell` still opens the inspector in the re-exec'd
-child; it does not silently lose `--inspect` the way an earlier version of
-this guard did.
+child.
 
 If a `.env*` file the guard would otherwise scan is larger than 16 MiB, or
 exists but cannot be read (permission denied, an I/O error, …), the guard
@@ -273,42 +272,7 @@ bun run check            # quality gate: tsc --noEmit && bun test
 
 `bun run typecheck` (`tsc --noEmit`) is available on its own, and `bun run keryx` is a shortcut for `bun ./src/cli.ts`.
 
-#### Running the suite concurrently (several worktrees at once)
-
-The suite is safe to run concurrently — several agent sessions routinely run
-`bun test` at the same time from different worktrees. That only holds because
-**every test fixture root is unique per run**. A fixture rooted at a fixed path
-is not private to one run: `tmpdir()/keryx-foo` resolves to the same directory
-for every checkout on the machine, and `<repo>/.tmp-foo` for every process in
-one worktree. One run's `rm -rf` then deletes another run's fixture mid-test.
-
-So when you add a test that needs a directory on disk, build its root with
-`uniqueTestRoot(parent, prefix)` from `src/lib/test-tmp.ts` — never
-`path.join(tmpdir(), "fixed-name")`. The same applies to any other externally
-visible identity a test claims: ports (`listen(0)`), and artifact run ids, which
-are only safe because they live under a root that is already unique.
-
-Collisions are silent and look like unrelated bugs, so they are worth
-recognising: an `ENOENT` for a file the test just wrote, an
-`immutable … run already exists` error from another run's leftover artifact, or
-`ENOENT: no such file or directory, posix_spawn 'git'` — which reports the
-*binary* but actually means the spawn's **cwd** was deleted underneath it.
-
-To verify concurrency safety after a change, run the stress harness:
-
-```bash
-bun scripts/stress/concurrent-suite-stress.ts --runs 6 --repeat 2
-```
-
-It runs N full suites at once and reports per-run tallies plus failing test
-names; transcripts of failing runs are kept in `.tmp-stress-logs/`. It exits
-non-zero if any run failed.
-
-One known residual, unrelated to shared state: the live-loopback TLS tests in
-`src/harness/process/sandbox/proxy-tls.test.ts` do real TLS handshakes and
-shell out to `openssl`, so they are load-sensitive and can time out on a
-saturated machine (observed once in 48 concurrent runs). They use ephemeral
-ports and an `mkdtemp` CA workspace, so this is machine load, not a collision.
+See [CONTRIBUTING.md](https://github.com/MrCipherSmith/keryx/blob/main/CONTRIBUTING.md) for the full development workflow.
 
 ## First-run walkthrough
 
@@ -438,7 +402,7 @@ keryx shell
 - **Inside a running session**, `/connect` opens one Providers dialog with two
   tabs, Connected and Add provider (switch with `1`/`2`, Tab or the mouse). The
   Connected tab switches between providers you already configured (no key/URL
-  prompts). Since flow 304, each row in that list also carries two buttons, drawn and reachable the same way the queue
+  prompts). Each row in that list also carries two buttons, drawn and reachable the same way the queue
   dock's Force/Edit/Delete are: `[Test]` runs the same live model-list probe
   `keryx providers test` does and shows the result on the row; `[Disconnect]`
   asks for confirmation, then removes that provider's saved credential the
@@ -578,8 +542,10 @@ The MCP server module exposes the `.metaproject/` workspace to editors and agent
 ```bash
 keryx integrate cursor    # write .cursor/mcp.json
 keryx integrate claude    # write .mcp.json (Claude Code)
+keryx integrate opencode  # write opencode.json
+keryx integrate vscode    # write .vscode/mcp.json (not part of `all`)
 keryx integrate generic   # print a config snippet to paste anywhere
-keryx integrate all       # cursor + claude (the default)
+keryx integrate all       # cursor + claude + opencode (the default)
 ```
 
 `integrate` writes a project-local MCP client config, sets `modules.mcp.enabled=true` in `.metaproject/metaproject.json`, and prints a snippet for `generic`. Pass `--dry-run` to preview the change without writing anything, and use `keryx integrate --remove <...>` to remove just the managed keryx entry.

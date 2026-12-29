@@ -125,7 +125,7 @@ A digest cannot change anything on GitHub.
 
 A run that goes over its time or memory limit is stopped and reported, in the report and in the topic. Money is not a limit.
 
-- **Dollars.** There is none: cost is reported, never a gate (owner decision 2026-11-18). The
+- **Dollars.** There is none: cost is reported, never a gate. The
   optional model summary is priced from `--rates` and its cost is shown in the report ("cost
   unknown" when the provider sends no token usage); `--ceiling` is informational and never stops
   or refuses a run. The `gh` calls cost nothing, so a digest with no changes, or with no model,

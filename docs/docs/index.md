@@ -1,82 +1,155 @@
-# keryx — Documentation Index
+# keryx
 
-Developer documentation for the **keryx** CLI.
+keryx gives AI coding agents and people one shared, versioned description of a repository: how the code is connected, why it looks this way, which rules apply, what was tried before, and what state the work is in. It also has an agent of its own that uses all of this, in the terminal and in a macOS app.
 
-These pages describe what the current `main` implementation actually does.
-Product intent and future design work live separately, under
-`docs/requirements/` in the repository; where the two disagree, this section is
-the one that describes shipped behaviour.
+## Start here
 
-## Contents
+1. [How keryx fits together](./concepts.md): the parts, and which ones you need.
+2. [Install and first run](./onboarding.md): from nothing to a working project.
+3. Choose your way below.
 
-- [onboarding.md](./onboarding.md) — Install, first-run walkthrough, the typical build loop, and TTY/CI behavior.
-- [complete-setup-and-agent-workflows.md](./complete-setup-and-agent-workflows.md) — Complete global installation, project configuration, commands, operational scripts, and agent prompts.
-- [agent-installation-playbook.md](./agent-installation-playbook.md) — Agent-executable Gherkin setup, repair, validation, and handoff scenarios.
-- [architecture.md](./architecture.md) — System overview, layered architecture, invariants, cross-module data flows, integrations.
-- [harness.md](./harness.md) — The agent runtime: doors, providers, sessions and forking, policy, containment, evidence and the completion gate, record/replay.
-- [desktop-app.md](./desktop-app.md) — Keryx for macOS (preview): install the `.dmg` or build it, choose which keryx it runs, sessions, approvals, permission modes, the Flows board, shortcuts and troubleshooting.
-- [desktop-telegram-module.md](./desktop-telegram-module.md) — Desktop Telegram setup, bot credentials, and session sharing internals.
-- [shell-preservation.md](./shell-preservation.md) — What `keryx shell` preserves on a handled exit: checkpoint, immutable snapshot, and how local preservation differs from workspace delivery.
-- [shell-recovery.md](./shell-recovery.md) — How the interactive shell and Keryx Desktop wait and retry a temporary model-provider failure within the original turn.
-- [integrations.md](./integrations.md) — The harness adapter registry: `keryx integrations install|doctor|uninstall|matrix`, install-state and drift, the generated capability matrix, and per-harness notes (Gemini CLI, Kiro, GitHub Copilot agent, Zed).
-- [hooks.md](./hooks.md) — The `keryx shell` lifecycle hook runtime: the ten events, config files, composition with the policy engine, built-ins, the `keryx hooks` CLI, and the W3/W8 extension points.
-- [modules.md](./modules.md) — Per-module reference: purpose, CLI surface, key files, mechanics, and data paths.
-- [jev-in-review.md](./jev-in-review.md) — What we measured putting Jev in the review domain: where it helps, where it does not, and what is still unmeasured.
-- [learning.md](./learning.md) — The self-learning loop: observe, extract, review/accept, apply, promote, graduate, prune — what is observed, what is never stored, the confidence model, and consent guarantees.
-- [cli-reference.md](./cli-reference.md) — Every command, subcommand, flag, and exit code.
-- [commands-by-task.md](./commands-by-task.md) — Every command grouped by task, generated from the same table `keryx help` and the TUI's `/help` modal use.
-- [workspace-and-lifecycle.md](./workspace-and-lifecycle.md) — The `.metaproject/` contract, manifest, agent entrypoints, and `init`/`update` lifecycle.
-- [team-hub.md](./team-hub.md) — Team Hub: how it works — what the Hub stores and never runs, topology, keys and roles, machines and pairing, remote sessions and approvals, session sync, phone access, operations, the security model and a command map, with diagrams ([на русском](./team-hub.ru.md)).
-- [team-hub-deployment.md](./team-hub-deployment.md) — Self-hosting the Team Hub: the three install modes and what each secures, `install.sh`, `hubctl` upgrade, backup, restore and rollback, key issuance, and what is not offered.
-- [limitations.md](./limitations.md) — Known gaps, platform support, optional AI features, and what to use instead.
+If something does not work, run `keryx doctor` and look at [Troubleshooting](./troubleshooting.md). [Limitations](./limitations.md) says what keryx does not do yet.
 
-## Releases
+## Keryx Desktop
 
-- [Changelog](https://github.com/MrCipherSmith/keryx/blob/main/CHANGELOG.md) — what has landed in each release, with a standing known-gaps list.
-- [Releases](https://github.com/MrCipherSmith/keryx/releases) — tagged versions, each published to npm with provenance.
+The macOS app: sessions, approvals, changes, pull request reviews, flows, a built-in browser and folios.
 
-## Guides — organised by what you are trying to do
+- [Overview](desktop/index.md) and [how to install it](desktop/install.md)
+- [Work in a session](desktop/sessions.md), [approvals and questions](desktop/approvals.md), [side panel and changes](desktop/side-panel.md)
+- [Test your app in the built-in browser](desktop/browser.md)
+- [Pull requests](desktop/pull-requests.md) and [reviews](desktop/reviews.md)
+- [Flows and issues](desktop/flows-and-issues.md)
+- [Assistant and Telegram](desktop/assistant-and-telegram.md), [voice](desktop/voice.md)
+- [Settings](desktop/settings.md) and [troubleshooting](desktop/troubleshooting.md)
+- [Develop the app](desktop/develop.md)
 
+In detail:
+
+- [Use the assistant chat](guides/assistant-chat.md) across all your projects
+- [Use Desktop from Telegram](guides/desktop-telegram.md)
+- [Work on a GitHub issue](guides/desktop-issues.md)
+- [Explore project knowledge](guides/desktop-metaproject.md)
+- [Make and share a page with folios](guides/desktop-folios.md)
+- [Telegram module internals](./desktop-telegram-module.md)
+
+## Metaproject
+
+The `.metaproject/` folder: what is in it, how rules and skills work, and how to add your own.
+
+- [Overview](metaproject/index.md)
+- [Rules](metaproject/rules.md) and [skills](metaproject/skills.md): where they live and when an agent reads them
+- [Write your own rules, skills and agents](metaproject/extend.md)
+- [Everyday commands](metaproject/tools.md): graph, wiki, memory, health, tests, security
+- [Update keryx and keep your changes](metaproject/updates.md)
+
+In detail:
+
+- [Workspace and lifecycle](./workspace-and-lifecycle.md)
 - [Give an agent context about my repository](guides/give-an-agent-context.md)
 - [Make agents follow my project's own rules](guides/apply-project-rules.md)
-- [Build and review interfaces with research-backed UX guidelines](guides/build-and-review-ui.md)
-- [What every agent is told: the agent conduct block and the commit-msg hook](guides/agent-conduct.md)
+- [What every agent is told: the conduct block](guides/agent-conduct.md)
 - [Give a subagent a name instead of a paragraph](guides/agent-catalog.md)
-- [Use Shared Agent Context (workspaces, FWK, proposals)](guides/shared-agent-context.md)
-- [Choose an approval mode: ask, trust, auto](guides/permission-modes.md)
-- [Diagnose shell startup](guides/shell-startup.md)
-- [Run an agent against a repository without giving it my machine](guides/contain-an-agent.md)
-- [Drive a foreign ACP agent (Gemini CLI) under keryx's policy](guides/acp-client.md)
-- [Let an external agent write, then review and land its diff](guides/external-agent-write.md)
-- [Run Keryx in the Herdr app: status, the "+" menu, delegation through hc](guides/herdr.md)
-- [Agent web search](guides/web-search.md)
-- [Use local SearXNG for agent web search](guides/use-local-searxng.md)
-- [Drive keryx from a bot or another product](guides/drive-keryx-remotely.md)
-- [Use Keryx Desktop from Telegram](guides/desktop-telegram.md)
-- [Use the assistant chat in Desktop](guides/assistant-chat.md)
-- [Answer a remote approval from a bot or another product](guides/answer-remote-approvals.md)
-- [Understand how the Team Hub fits together](team-hub.md)
-- [Run Keryx sessions on your machines from Team Hub (beta)](guides/team-hub-remote-sessions.md)
-- [Session sync to the Team Hub](guides/team-hub-session-sync.md)
-- [Run a flow's tasks in lanes, one pull request per task](guides/flow-task-lanes.md)
-- [Review a branch and keep a durable record](guides/review-with-a-record.md)
-- [Review every pull request with a bot, and measure it](guides/review-as-a-pr-bot.md)
-- [Run a review unattended, on a schedule or a trigger](guides/autonomous-review.md)
-- [Let an arbiter answer the orchestrator's questions](guides/review-arbiter.md)
-- [Jev in the delivery loop](guides/jev-in-the-delivery-loop.md)
-- [Get a GitHub and board digest on a schedule](guides/scheduled-digest.md)
-- [Work on a GitHub issue in Desktop](guides/desktop-issues.md)
-- [Explore project knowledge in Desktop](guides/desktop-metaproject.md)
-- [Make and share a page with folios](guides/desktop-folios.md)
-- [Take work in from GitHub as cards in Telegram](guides/work-intake.md)
-- [`/goal` — deterministic starts, optional autonomous continuation](guides/goal.md)
-- [Slate for external agents](guides/slate.md)
+- [Build and review interfaces with UX guidelines](guides/build-and-review-ui.md)
 - [Keep the wiki current](guides/keep-the-wiki-current.md)
-- [Run keryx in CI](guides/run-in-ci.md)
-- [Undo a turn with /rewind](guides/rewind.md)
-- [Keep a record of what an agent recommended and what you chose](guides/recommendation-journal.md)
-- [Move skills, rules, agents, and memory between projects and machines](guides/portability.md)
-- [Write a rubric (judge) eval scenario](guides/write-a-rubric-scenario.md)
+- [The self-learning loop](./learning.md)
+- [Move skills, rules, agents and memory between projects](guides/portability.md)
+- [Shared Agent Context](guides/shared-agent-context.md) (experimental)
+- [Module reference](./modules.md)
 
-**Start here:** new to the project? Begin with [onboarding.md](./onboarding.md),
-then pick the guide that matches your task.
+## Shell
+
+`keryx shell`, the agent in your terminal.
+
+- [Overview](shell/index.md) and [your first session](shell/first-session.md)
+- [Screen and keys](shell/interface.md) and [slash commands](shell/commands.md)
+- [Approvals and modes](shell/approvals-and-modes.md)
+- [Sessions](shell/sessions.md): resume, fork, compact
+- [Models and routing](shell/models-and-routing.md) and [settings](shell/settings.md)
+- [One-shot runs](shell/automation.md) without a screen
+- [Shell troubleshooting](shell/troubleshooting.md)
+
+In detail:
+
+- [Choose an approval mode: ask, trust, auto](guides/permission-modes.md)
+- [Undo a turn with `/rewind`](guides/rewind.md)
+- [Keep going with `/goal`](guides/goal.md)
+- [Slate for external agents](guides/slate.md)
+- [Record what an agent recommended and what you chose](guides/recommendation-journal.md)
+- [Web search](guides/web-search.md), also [with your own SearXNG](guides/use-local-searxng.md)
+- [Run an agent without giving it your machine](guides/contain-an-agent.md)
+- [Drive a foreign ACP agent under keryx's policy](guides/acp-client.md)
+- [Let an external agent write, then review its diff](guides/external-agent-write.md)
+- [Run Keryx in the Herdr app](guides/herdr.md)
+- [Diagnose shell startup](guides/shell-startup.md)
+- [When the model provider fails](./shell-recovery.md) and [what is saved on exit](./shell-preservation.md)
+- [Lifecycle hooks](./hooks.md)
+- [The agent harness](./harness.md), the runtime behind the shell and Desktop
+
+## CLI
+
+- [Overview](cli/index.md) and [everyday tasks](cli/everyday-tasks.md)
+- [Configuration](cli/configuration.md): files, variables, what wins
+- [Use keryx in scripts](cli/scripting.md): JSON output and exit codes
+- [Several shells and projects](cli/several-shells.md) at once
+- [Commands by task](./commands-by-task.md), the same list as `keryx help`
+- [CLI reference](./cli-reference.md): every command, flag and exit code
+
+## Team Hub
+
+A server you host that shares context, sessions and results between machines and people.
+
+- [Overview](hub/index.md) ([на русском](./team-hub.ru.md))
+- [Install it](hub/install.md) and [operate it](hub/operations.md)
+- [The web application](hub/web-app.md)
+- [Connect a project](hub/project-context.md) and [connect a machine](hub/machines.md)
+- [Publish a folio](hub/folios.md)
+- [Remote sessions](hub/remote-sessions.md) (beta)
+- [Session sync](hub/session-sync.md) and its [reference](hub/session-sync-reference.md)
+- [Access and security](hub/access-and-security.md)
+- [Upgrade notes and releasing](./team-hub-deployment.md)
+
+## Guides
+
+**Manage work**
+
+- [Run a piece of work as a flow](guides/run-a-flow.md)
+- [Run a flow's tasks in lanes, one pull request each](guides/flow-task-lanes.md)
+- [Work in several checkouts](guides/work-in-several-checkouts.md)
+
+**Review**
+
+- [Review a change](guides/review-a-change.md)
+- [Review reference: rounds, limits, gates](guides/review-with-a-record.md)
+- [Review every pull request with a bot](guides/review-as-a-pr-bot.md)
+- [Review with nobody at the keyboard](guides/autonomous-review.md)
+- [Let an arbiter answer policy questions](guides/review-arbiter.md)
+- [Jev in the delivery loop](guides/jev-in-the-delivery-loop.md) and [what we measured](./jev-in-review.md)
+
+**Automate and connect**
+
+- [Automate work with schedules and triggers](guides/automate-work.md)
+- [Get a GitHub and board digest on a schedule](guides/scheduled-digest.md)
+- [Take work in from GitHub as cards in Telegram](guides/work-intake.md)
+- [Run keryx in CI](guides/run-in-ci.md)
+- [Give the agent tools from MCP servers](guides/use-mcp-servers.md)
+- [Connect other coding agents](./integrations.md)
+- [Drive keryx from a bot or another product](guides/drive-keryx-remotely.md)
+- [Answer a remote approval](guides/answer-remote-approvals.md)
+
+**Privacy**
+
+- [Keep private work in-house](guides/keep-work-in-house.md)
+
+**Set up in detail**
+
+- [Complete setup guide](./complete-setup-and-agent-workflows.md)
+- [Playbook for an agent that installs keryx](./agent-installation-playbook.md)
+
+## About keryx itself
+
+- [Architecture](./architecture.md)
+- [Write a rubric eval scenario](guides/write-a-rubric-scenario.md) for keryx's own stack packs
+- [Changelog](https://github.com/MrCipherSmith/keryx/blob/main/CHANGELOG.md) and [releases](https://github.com/MrCipherSmith/keryx/releases)
+- [Contributing](https://github.com/MrCipherSmith/keryx/blob/main/CONTRIBUTING.md)
+
+These pages describe what the current version does. Plans and design documents are in the repository under `docs/requirements/`.

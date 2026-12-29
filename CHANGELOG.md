@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Documentation: the site is now in sections (Desktop, Metaproject, Shell, CLI, Team Hub, Guides). The README is a short introduction, and its details moved to the pages. New pages explain how the parts fit together, how to run a flow, review a change, work in several checkouts, automate work, use MCP servers, keep private work in-house, and what to do when something fails. Keryx Desktop has a section of 14 pages, and Desktop, the shell and the Team Hub have current screenshots. Facts from old versions were removed.
+
 ## [1.0.5] - 2026-12-29
 
 CLI 1.0.5 with Keryx Desktop 0.6.5. The agent tests a page in Keryx Desktop's built-in browser by itself: it starts the app, clicks through the page in one call, checks the result and can record a video. You see each step, can stop the test, and can save a passed one as a Playwright test. A folio can be published to the Team Hub, for yourself, for people signed in there, or for anyone with the link.
