@@ -85,6 +85,10 @@ mock.module("../platform/panels", () => ({
   browserSelectPick: async (id: number, index: number | null) => void calls.push(["pick", id, index]),
   browserShowDownload: async (path: string, sessionId?: string | null) =>
     void calls.push(sessionId ? ["reveal", path, sessionId] : ["reveal", path]),
+  browserRunStop: async (run: number) => void calls.push(["stop", run]),
+  browserResize: async (id: number, size: [number, number] | null, sessionId?: string | null) => void calls.push(["size", id, size, sessionId]),
+  browserRecording: async () => new ArrayBuffer(0),
+  browserShowRecording: async () => {},
   browserPickerSet: async (id: number, value: string | null) => void calls.push(["picked", id, value]),
   userChromeStatus: async () => ({ connected: false, version: null, tabs: 0 }),
   userChromeConnect: async () => (calls.push(["chrome-connect"]), chromeConnect()),
@@ -406,6 +410,60 @@ test("pending dialogs and download progress stay with the owning browser scope",
     await side.showSession(a);
     expect(host.querySelector('[role="dialog"]')).toBeNull();
     expect(host.textContent).not.toContain("report-a.pdf");
+  } finally {
+    await side.cleanup();
+  }
+});
+
+test("the agent's test shows its step and a Stop in the bar's place, on its own tab only", async () => {
+  const side = await mountBrowserSidePanel();
+  const sessionId = "tested";
+  browserTabs.set(sessionId, [browserTab(51, "Tested"), { ...browserTab(52, "Other"), active: false }]);
+  const step = { kind: "runStep", id: 51, run: 7, step: 1, of: 3, title: "click button \"Save\"", sessionId };
+  try {
+    await side.showSession(sessionId);
+    // Begun while the browser is not on screen.
+    await act(async () => browserEvent(step));
+    await side.setGroup("browser");
+    const strip = () => host.querySelector('[aria-label="Browser test"]');
+    expect(strip()?.textContent).toContain("Step 1 of 3");
+    expect(host.querySelector("form.browser-bar")).toBeNull();
+    await act(async () => browserEvent({ ...step, step: 2, title: "expect: text \"Saved\"" }));
+    expect(strip()?.textContent).toContain("Step 2 of 3expect: text \"Saved\"");
+    await act(() => button("Stop")?.click());
+    expect(calls).toContainEqual(["stop", 7]);
+    expect(button("Stopping…")?.disabled).toBe(true);
+    await act(() => [...host.querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === "Other")?.click());
+    expect(strip()).toBeNull();
+    await act(async () => browserEvent({ kind: "runEnded", id: 51, run: 7, sessionId }));
+    await act(() => [...host.querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === "Tested")?.click());
+    expect(strip()).toBeNull();
+    expect(host.querySelector("form.browser-bar")).not.toBeNull();
+  } finally {
+    await side.cleanup();
+  }
+});
+
+test("the page size menu gives the tab a size and the panel's again, on Chromium only", async () => {
+  const side = await mountBrowserSidePanel();
+  const sessionId = "sized";
+  const t = browserTab(61, "Sized");
+  browserTabs.set(sessionId, [t]);
+  const item = (text: string) => [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find((i) => i.textContent?.includes(text));
+  try {
+    await side.showSession(sessionId);
+    await side.setGroup("browser");
+    await act(async () => browserEvent({ kind: "engine", engine: "webkit" }));
+    expect(host.querySelector('[aria-label^="Page size"]')).toBeNull();
+    await act(async () => browserEvent({ kind: "engine", engine: "chromium" }));
+    await act(() => button("Page size: the panel's")?.click());
+    await act(() => item("Phone")?.click());
+    expect(calls).toContainEqual(["size", 61, [390, 844], sessionId]);
+    await act(async () => browserEvent({ kind: "tab", tab: { ...t, size: [390, 844] }, sessionId }));
+    await act(() => button("Page size: 390 × 844")?.click());
+    expect(item("Phone")?.getAttribute("aria-checked")).toBe("true");
+    await act(() => item("Fit the panel")?.click());
+    expect(calls).toContainEqual(["size", 61, null, sessionId]);
   } finally {
     await side.cleanup();
   }

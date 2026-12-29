@@ -9,4 +9,14 @@
 .run-card-body { display: grid; gap: var(--sp-1); padding: 0 var(--sp-2) var(--sp-2); min-width: 0; }
 .run-card-body > .btn { justify-self: start; }
 .run-card-output { margin: 0 var(--sp-1); }
-.run-card-actions { display: flex; gap: var(--sp-1); padding: 0 var(--sp-2) var(--sp-2); }
+.run-card-actions { display: flex; gap: var(--sp-1); padding: 0 var(--sp-2) var(--sp-2); flex-wrap: wrap; }
+
+/* A browser test of the agent's: how it went, its video and the screenshot of its failure. */
+.browser-run-card[data-outcome="passed"] { border-left-color: var(--ok); }
+.browser-run-card[data-outcome="failed"] { border-left-color: var(--danger); }
+.browser-run-card[data-outcome="stopped"] { border-left-color: var(--warn); }
+.browser-run-card .run-card-head { padding-bottom: var(--sp-2); }
+.browser-run-card .run-card-head strong { color: var(--fg); }
+.browser-run-why { padding-top: 0; overflow-wrap: anywhere; }
+.browser-run-media { padding: 0 var(--sp-2) var(--sp-2); }
+.browser-run-media video { display: block; max-width: 100%; max-height: 420px; border: 1px solid var(--border); border-radius: var(--r-sm); }

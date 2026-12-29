@@ -7,7 +7,7 @@
 //! or point CHROME_BIN at another Chrome/Chromium binary.
 
 use keryx_desktop_lib::chromium::agent::Locator;
-use keryx_desktop_lib::chromium::{cancel, consent};
+use keryx_desktop_lib::chromium::{cancel, consent, secret};
 use keryx_desktop_lib::chromium::record::{Recorder, Saved};
 use keryx_desktop_lib::chromium::launch::{find_chrome, Chromium};
 use keryx_desktop_lib::chromium::page::{Browser, Page, Shot};
@@ -43,6 +43,12 @@ fn serve() -> u16 {
                     "/frame" => ("200 OK", FRAME.to_string()),
                     "/second" => ("200 OK", "<!doctype html><title>Second</title><h1>Second page</h1><button>Only here</button>".to_string()),
                     "/login" => ("200 OK", "<!doctype html><title>Login</title><input aria-label='User' autofocus oninput='document.title = value'><button onclick='document.title = 1'>Go on</button> outside words <input type='file'>".to_string()),
+                    // The page is there, a script it needs never comes.
+                    "/hangs" => ("200 OK", "<!doctype html>Hangs<script async src='/never'></script>".to_string()),
+                    "/never" => {
+                        std::thread::sleep(Duration::from_secs(20));
+                        ("200 OK", String::new())
+                    }
                     "/noisy" => ("200 OK", "<!doctype html><script>fetch('/their-missing'); setInterval(() => console.error('their secret'), 5)</script>Noisy".to_string()),
                     "/broken" => ("500 Internal Server Error", "<!doctype html><script>console.error('our mistake')</script>Broken".to_string()),
                     "/red" => ("200 OK", "<!doctype html><body style='background:red'>Red".to_string()),
@@ -65,6 +71,7 @@ fn serve() -> u16 {
 }
 
 struct Test {
+    cdp: std::sync::Arc<keryx_desktop_lib::chromium::cdp::Cdp>,
     page: Arc<Page>,
     base: String,
     shots: RefCell<usize>,
@@ -75,6 +82,8 @@ struct Test {
     agrees: RefCell<bool>,
     /// How long the user takes to agree.
     thinks: RefCell<Duration>,
+    /// The panel shows the page.
+    shown: RefCell<bool>,
     _browser: Chromium,
     _profile: tempfile::TempDir,
 }
@@ -89,11 +98,11 @@ fn open() -> Test {
     let (browser, cdp) = Chromium::launch_with_args(&chrome, profile.path(), true, &["--host-resolver-rules=MAP *.example 127.0.0.1"], Duration::from_secs(20)).expect("launch");
     // As the engine does.
     cdp.call(None, "Target.setDiscoverTargets", json!({ "discover": true })).unwrap();
-    let page = Browser::new(cdp).open_page().expect("open page");
+    let page = Browser::new(cdp.clone()).open_page().expect("open page");
     page.call("Emulation.setDeviceMetricsOverride", json!({ "width": 900, "height": 600, "deviceScaleFactor": 1, "mobile": false })).unwrap();
     let base = format!("http://127.0.0.1:{}/", serve());
     page.navigate(&base).expect("navigate");
-    Test { page, base, shots: RefCell::default(), site: RefCell::default(), agrees: RefCell::default(), thinks: RefCell::default(), asked: RefCell::default(), _browser: browser, _profile: profile }
+    Test { cdp, page, base, shots: RefCell::default(), site: RefCell::default(), agrees: RefCell::default(), thinks: RefCell::default(), shown: RefCell::default(), asked: RefCell::default(), _browser: browser, _profile: profile }
 }
 
 impl Host for Test {
@@ -117,7 +126,12 @@ impl Host for Test {
     }
     fn resize(&self, page: &Page, size: Option<(u32, u32)>) -> Result<(), String> {
         let (w, h) = size.unwrap_or((900, 600));
-        page.call("Emulation.setDeviceMetricsOverride", json!({ "width": w, "height": h, "deviceScaleFactor": 1, "mobile": false })).map(|_| ())
+        page.call("Emulation.setDeviceMetricsOverride", json!({ "width": w, "height": h, "deviceScaleFactor": 1, "mobile": false }))?;
+        // As the engine does.
+        if *self.shown.borrow() { page.cast(1800.0, 1200.0) } else { Ok(()) }
+    }
+    fn secret(&self, name: &str) -> Result<String, String> {
+        secret::value(&[("KERYX_TEST_PASSWORD".to_string(), "s3cret".to_string())].into(), name)
     }
     fn files(&self, names: &[String], addresses: &[String]) -> Result<Vec<String>, String> {
         if let Some(site) = addresses.iter().find_map(|a| consent::origin_key(a)) {
@@ -397,7 +411,7 @@ fn a_run_does_many_steps_in_one_call() {
     let r = t.run(json!([{ "action": "click", "target": button("Break") }, { "action": "expect", "no_failed_requests": true }])).unwrap_err();
     assert!(r.contains("1 failed requests, the first: GET 404"), "{r}");
     let r = t.run(json!([{ "action": "click", "target": button("Plain") }, { "action": "fill", "target": { "label": "Email" } }])).unwrap_err();
-    assert!(r.contains("step 2: fill needs target and text; nothing was done") && !t.log().ends_with("[plain true]"), "{r}");
+    assert!(r.contains("step 2: fill needs target and either text or text_env; nothing was done") && !t.log().ends_with("[plain true]"), "{r}");
 }
 
 /// A page that moves to an outside site while a step waits for its element: nothing is pressed, typed
@@ -481,6 +495,39 @@ fn keys_do_not_reach_a_password_or_a_closed_frame() {
     t.eval("document.querySelector('iframe').focus()");
     let e = t.step(json!({ "action": "press", "key": "x" })).unwrap_err();
     assert!(e.contains("frame of an outside site"), "{e}");
+}
+
+/// A password comes from the environment, by name, and goes to a password field of a local page only.
+#[test]
+#[ignore = "needs Chrome"]
+fn a_password_goes_from_the_environment_to_a_local_password_field_only() {
+    let t = open();
+    let fill = |target: Value| json!({ "action": "fill", "target": target, "text_env": "KERYX_TEST_PASSWORD" });
+    let form = "document.body.innerHTML = '<form onsubmit=\"sent.value = pass.value; return false\"><input id=user aria-label=User><input id=pass type=password aria-label=Pass><button>Go</button></form><output id=sent></output>'";
+    t.eval(form);
+    let mut step = fill(json!({ "label": "Pass" }));
+    step["submit"] = json!(true);
+    let said = t.run(json!([step])).unwrap();
+    assert!(said.contains("fill label \"Pass\" with $KERYX_TEST_PASSWORD") && said.contains(&format!("began at {}", t.base)), "{said}");
+    assert_eq!(t.eval("pass.value + '/' + sent.value"), "s3cret/s3cret");
+    // No other field, no other variable, and not together with a text.
+    assert!(t.step(fill(json!({ "label": "User" }))).unwrap_err().contains("is not a password field"));
+    assert!(t.step(json!({ "action": "fill", "target": { "label": "Pass" }, "text_env": "HOME" })).unwrap_err().contains("KERYX_TEST_"));
+    assert!(t.step(json!({ "action": "fill", "target": { "label": "Pass" }, "text_env": "KERYX_TEST_PASSWORD", "text": "x" })).unwrap_err().contains("either"));
+    // A field that hands the keyboard on when it gets it.
+    t.eval(&format!("{form}; pass.onfocus = () => user.focus()"));
+    assert!(t.step(fill(json!({ "label": "Pass" }))).is_err());
+    assert_eq!(t.eval("user.value + pass.value"), "");
+    // A frame of the page has the field; one of another machine does not get it, though the user let the agent use it.
+    t.eval("document.body.innerHTML = '<iframe srcdoc=\"<input type=password aria-label=Pin>\"></iframe>'");
+    t.step(fill(json!({ "label": "Pin" }))).unwrap();
+    assert_eq!(t.eval("document.querySelector('iframe').contentDocument.querySelector('input').value"), "s3cret");
+    // An outside page, though agreed to.
+    t.page.navigate(&t.outside("")).unwrap();
+    *t.site.borrow_mut() = consent::origin_key(&t.page.url());
+    t.eval(form);
+    assert!(t.step(fill(json!({ "label": "Pass" }))).unwrap_err().contains("the user's own machine"));
+    assert_eq!(t.eval("pass.value"), "");
 }
 
 /// What ffprobe says of a video: codec, size, and when each picture is shown.
@@ -634,6 +681,29 @@ fn a_run_may_begin_by_leaving_an_outside_page() {
     assert_eq!(*t.asked.borrow(), 0);
 }
 
+/// The user's Stop ends the step that waits, and the page still loading does not hold it up.
+#[test]
+#[ignore = "needs Chrome"]
+fn the_user_stops_a_run() {
+    let t = open();
+    let plain = json!({ "action": "click", "target": { "role": "button", "name": "Plain" } });
+    let waits = json!({ "action": "expect", "text": "never here", "timeout_ms": 9000 });
+    let loads = json!({ "action": "navigate", "url": format!("{}hangs", t.base) });
+    for first in [waits, loads] {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let pressed = stop.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            pressed.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        let (shots, at) = (*t.shots.borrow(), Instant::now());
+        let e = cancel::stoppable(1, stop, || t.run(json!([first, plain]))).unwrap_err();
+        assert!(e.starts_with("STOPPED by the user at step 1 of 2") && e.contains("1 STOPPED") && at.elapsed() < Duration::from_secs(4), "{:?} {e}", at.elapsed());
+        assert_eq!(*t.shots.borrow(), shots);
+        assert!(cancel::check().is_ok());
+    }
+}
+
 /// The run's limit is for its own work.
 #[test]
 #[ignore = "needs Chrome"]
@@ -674,4 +744,89 @@ fn a_call_given_up_does_nothing_more() {
         assert!(cancel::during(call, || t.run(json!([step]))).unwrap_err().contains("given up"));
     }
     assert_eq!(t.page.mark().documents, documents);
+}
+
+/// The panel's own pictures of the page keep up with it after a recording: the last one shows the
+/// page at the size it has then.
+#[test]
+#[ignore = "needs Chrome"]
+fn the_panel_shows_the_page_as_it_is_after_a_recording() {
+    let t = open();
+    let cdp = t.cdp.clone();
+    let events = cdp.subscribe();
+    let session = t.page.session.clone();
+    let last = std::sync::Arc::new(std::sync::Mutex::new((0.0, 0.0, 0)));
+    let (seen, acks) = (last.clone(), cdp.clone());
+    std::thread::spawn(move || {
+        while let Ok(ev) = events.recv() {
+            if ev.method == "Page.screencastFrame" && ev.session.as_deref() == Some(session.as_str()) {
+                let m = &ev.params["metadata"];
+                let mut s = seen.lock().unwrap();
+                *s = (m["deviceWidth"].as_f64().unwrap(), m["deviceHeight"].as_f64().unwrap(), s.2 + 1);
+                drop(s);
+                let _ = acks.call(Some(&session), "Page.screencastFrameAck", json!({ "sessionId": ev.params["sessionId"] }));
+            }
+        }
+    });
+    t.page.call("Page.bringToFront", json!({})).unwrap();
+    t.page.cast(1800.0, 1200.0).unwrap();
+    *t.shown.borrow_mut() = true;
+    let dir = tempfile::tempdir().unwrap();
+    let mut wrong = Vec::new();
+    for (round, record) in [false, true, false, true].into_iter().enumerate() {
+        let recorder = record.then(|| Recorder::start(&t.page, None, &[(390, 700)]).unwrap());
+        t.run(json!([
+            { "action": "resize", "width": 390, "height": 700 },
+            { "action": "expect", "text": "Later" },
+            { "action": "resize", "width": 700, "height": 500 },
+            { "action": "expect", "text": "Later" },
+        ])).unwrap();
+        if let Some(r) = recorder {
+            r.finish(&dir.path().join("run.mp4")).unwrap();
+        }
+        t.resize(&t.page, None).unwrap();
+        std::thread::sleep(Duration::from_secs(1));
+        let s = *last.lock().unwrap();
+        if (s.0, s.1) != (900.0, 600.0) {
+            wrong.push((round, record, s));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// Two sessions have a tab each, and the panel shows one at a time. The agent of the other goes on
+/// with its own: that page still draws, moves and answers. (Chrome on macOS stopped it.)
+#[test]
+#[ignore = "needs Chrome"]
+fn a_tab_the_panel_does_not_show_is_tested_as_well() {
+    let mut t = open();
+    let other = Browser::new(t.cdp.clone()).open_page().unwrap();
+    other.call("Emulation.setDeviceMetricsOverride", json!({ "width": 900, "height": 600, "deviceScaleFactor": 1, "mobile": false })).unwrap();
+    other.navigate(&t.base).unwrap();
+    let show = |page: &Page, before: Option<&Page>| {
+        if let Some(b) = before {
+            b.call("Page.stopScreencast", json!({})).unwrap();
+        }
+        page.call("Page.bringToFront", json!({})).unwrap();
+        page.cast(1800.0, 1200.0).unwrap();
+    };
+    let first = t.page.clone();
+    show(&first, None);
+    show(&other, Some(&first));
+    show(&first, Some(&other));
+    // The one that is not shown.
+    t.page = other;
+    let base = t.base.clone();
+    for round in 0..3 {
+        std::thread::sleep(Duration::from_secs(1));
+        assert_eq!(t.eval("document.visibilityState"), json!("visible"), "round {round}");
+        let began = Instant::now();
+        t.run(json!([
+            { "action": "navigate", "url": format!("{base}second") },
+            { "action": "click", "target": { "role": "button", "name": "Only here" } },
+            { "action": "navigate", "url": base },
+            { "action": "expect", "text": "Later" },
+        ])).unwrap();
+        assert!(began.elapsed() < Duration::from_secs(5), "round {round}: {:?}", began.elapsed());
+    }
 }

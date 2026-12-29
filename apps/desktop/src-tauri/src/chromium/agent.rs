@@ -174,7 +174,8 @@ fn refusal(v: &Value, target: &Locator) -> String {
         "moving" => format!("{what} keeps moving"),
         "offscreen" => format!("{what} cannot be scrolled into view"),
         "covered" => format!("{what} is covered by {}", text("by")),
-        "password" => "The agent does not type into password fields".into(),
+        "password" => NO_PASSWORDS.into(),
+        "not-password" => format!("{what} is not a password field; text_env is only for one"),
         "select" => format!("{target} is a select: choose an option with browser_select"),
         "not-text" => format!("{what} does not take text"),
         "readonly" => format!("{what} is read-only"),
@@ -220,6 +221,17 @@ fn clickable(snapshot: &Value) -> HashSet<i64> {
         found.extend(starts.chain(ints(doc.pointer("/nodes/isClickable/index"))).filter_map(|n| backend.get(usize::try_from(n).ok()?)).copied());
     }
     found
+}
+
+const NO_PASSWORDS: &str = "The agent does not type into password fields. On a local page, text_env fills one from an environment variable the user set (KERYX_TEST_…)";
+
+/// What is about to be typed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Typing {
+    /// A key that types nothing.
+    Nothing,
+    Text,
+    Password,
 }
 
 impl Page {
@@ -672,7 +684,16 @@ impl Page {
     /// Replace the text of a field with `text`, as typed input; `submit` presses Enter. Returns what
     /// the field holds when that is something else (it formats, shortens or refuses what is typed).
     pub fn type_text(&self, target: impl Into<Locator>, text: &str, submit: bool, wait: Duration) -> Result<Option<String>, String> {
-        let locator = target.into();
+        self.type_into(target.into(), text, false, submit, wait)
+    }
+
+    /// The same with a password (`secret`): into a password field of a local page and nothing else,
+    /// and never read back.
+    pub fn type_password(&self, target: impl Into<Locator>, value: &str, submit: bool, wait: Duration) -> Result<(), String> {
+        self.type_into(target.into(), value, true, submit, wait).map(|_| ())
+    }
+
+    fn type_into(&self, locator: Locator, text: &str, secret: bool, submit: bool, wait: Duration) -> Result<Option<String>, String> {
         let now = self.with_element(&locator, Instant::now() + wait, |node| {
             // Typing goes to the frame that has the keyboard, which only a press gives a frame
             // reliably. In the page itself the field is focused without one.
@@ -684,7 +705,7 @@ impl Page {
                     self.mouse("mouseReleased", at, 1, false).map_err(Problem::Stop)?;
                 }
             }
-            let v = self.on_node(node, "prepareText", &[json!(text)]).map_err(Problem::Again)?;
+            let v = self.on_node(node, "prepareText", &[json!(if secret { "" } else { text }), json!(secret)]).map_err(Problem::Again)?;
             match state(&v) {
                 "set" => return Ok(None),
                 "ok" => {}
@@ -696,8 +717,11 @@ impl Page {
                 self.press_key("Backspace").map_err(Problem::Stop)?;
             } else {
                 // The page may have moved the keyboard on when the field got it.
-                self.check_keyboard(true).map_err(Problem::Stop)?;
+                self.check_keyboard(if secret { Typing::Password } else { Typing::Text }).map_err(Problem::Stop)?;
                 self.call("Input.insertText", json!({ "text": text })).map_err(Problem::Stop)?;
+            }
+            if secret {
+                return Ok(None);
             }
             let now = self.on_node(node, "readText", &[]).unwrap_or(Value::Null);
             Ok(now.as_str().map(String::from))
@@ -750,7 +774,7 @@ impl Page {
     /// Press a key or a chord (`keys::parse`) on whatever has the keyboard.
     pub fn press_key(&self, chord: &str) -> Result<(), String> {
         let key = keys::parse(chord)?;
-        self.check_keyboard(key.types())?;
+        self.check_keyboard(if key.types() { Typing::Text } else { Typing::Nothing })?;
         for event in key.events() {
             self.call("Input.dispatchKeyEvent", event)?;
         }
@@ -758,23 +782,31 @@ impl Page {
     }
 
     /// Whether a key may go to what has the keyboard now: not to a page or a frame the user has not
-    /// let the agent use, and no text to a password field.
-    fn check_keyboard(&self, text: bool) -> Result<(), String> {
+    /// let the agent use, no text to a password field, and a password to nothing but one on a local page.
+    fn check_keyboard(&self, typing: Typing) -> Result<(), String> {
         self.on_site()?;
+        if typing == Typing::Password {
+            super::secret::check_page(&self.url())?;
+        }
         let mut frame = Frame { id: self.target_id.clone(), session: self.session.clone(), url: String::new(), owner: None };
         let mut known: Option<(Vec<Frame>, Vec<Frame>)> = None;
         loop {
             let world = self.frame_world(&frame)?;
             let focused = self.action(&frame, world, "focused", Vec::new(), false)?;
-            let Some(object) = focused.get("objectId") else { return Ok(()) };
+            let Some(object) = focused.get("objectId") else {
+                return if typing == Typing::Password { Err("Nothing on the page has the keyboard; nothing was typed".into()) } else { Ok(()) };
+            };
             // Pierced: a closed shadow root shows a script its host only.
             let node = self.call_on(&frame.session, "DOM.describeNode", json!({ "objectId": object, "depth": -1, "pierce": true }))?;
             let node = node.get("node").cloned().unwrap_or(Value::Null);
-            if text && may_be_password(&node) {
-                return Err("The agent does not type into password fields".into());
+            if typing == Typing::Text && may_be_password(&node) {
+                return Err(NO_PASSWORDS.into());
             }
             if !matches!(node.get("localName").and_then(Value::as_str), Some("iframe" | "frame")) {
-                return Ok(());
+                return match typing {
+                    Typing::Password if !may_be_password(&node) => Err("The page moved the keyboard out of the password field; nothing was typed".into()),
+                    _ => Ok(()),
+                };
             }
             let owner = NodeRef { frame: frame.id.clone(), backend: node.get("backendNodeId").and_then(Value::as_i64).unwrap_or(0) };
             if known.is_none() {
@@ -782,6 +814,10 @@ impl Page {
             }
             let open = known.as_ref().and_then(|(open, _)| open.iter().find(|f| f.owner.as_ref() == Some(&owner)));
             frame = open.cloned().ok_or("The keyboard is in a frame of an outside site; browser_snapshot with frames asks the user to allow it")?;
+            // One without an address of its own belongs to its parent.
+            if typing == Typing::Password && frame.url.starts_with("http") {
+                super::secret::check_page(&frame.url)?;
+            }
         }
     }
 

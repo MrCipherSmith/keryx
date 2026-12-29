@@ -120,10 +120,11 @@
   const setValue = (el, value) => Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set.call(el, value);
 
   /** Focus a field with its text selected, ready for typed input; date and similar fields are set at once. */
-  const prepareText = (node, text) => {
+  const prepareText = (node, text, secret) => {
     const el = elementOf(node);
     if (!el || !el.isConnected) return { state: "gone" };
-    if (el.type === "password") return { state: "password" };
+    const password = el instanceof HTMLInputElement && el.type === "password";
+    if (password !== !!secret) return secret ? { state: "not-password", what: describe(el) } : { state: "password" };
     if (el instanceof HTMLSelectElement) return { state: "select" };
     const input = el instanceof HTMLInputElement;
     if (input && TEXTLESS.includes(el.type) && !PICKED.includes(el.type)) return { state: "not-text", what: describe(el) };

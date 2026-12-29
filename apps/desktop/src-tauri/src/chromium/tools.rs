@@ -13,11 +13,15 @@ use super::external;
 use super::page::{Page, Shot};
 use super::record::{Recorder, Saved};
 use super::scenario::{self, Action, Host, Step};
-use crate::browser;
+use super::secret;
+use crate::bridge::AppState;
+use crate::browser::{self, BrowserEvent};
 use crate::panels::PanelRoots;
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager};
 
 /// What the user is asked about an outside site's frame; the question goes on "a page on <site>".
@@ -105,7 +109,9 @@ fn tab_line(app: &AppHandle, window: &str, place: Place, session_id: &Option<Str
 
 /// Run one `browser_*` tool for project view `window` in the panel's browser.
 pub fn call(app: &AppHandle, window: &str, session_id: &Option<String>, name: &str, params: &Value) -> Result<String, String> {
-    run(app, window, name, params, Place::Panel, session_id)
+    let env = app.state::<AppState>().user_environment();
+    let hidden = |text: String| secret::hide(&env, text);
+    run(app, window, name, params, Place::Panel, session_id).map(hidden).map_err(hidden)
 }
 
 /// Run one `chrome_*` tool for project view `window`: the `browser_*` tool of the same name, in the
@@ -145,6 +151,24 @@ fn save_video(app: &AppHandle, window: &str, id: u64, recorder: Recorder) -> Res
     let saved = recorder.finish(&path)?;
     keep_newest(&dir, RECORDINGS);
     Ok((path, saved))
+}
+
+/// The recording of a run that `path` names, in the project at `root`; no other file.
+pub fn recording(root: &Path, path: &str) -> Result<PathBuf, String> {
+    let gone = |_| "The video is not there any more; the newest 30 are kept.".to_string();
+    let real = Path::new(path).canonicalize().map_err(gone)?;
+    let dir = root.join(ARTEFACTS).join("recordings").canonicalize().map_err(gone)?;
+    let name = real.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if real.parent() != Some(&dir) || !name.starts_with("run-") || !name.ends_with(".mp4") || !real.is_file() {
+        return Err("This is not a video of a browser test of this project".into());
+    }
+    Ok(real)
+}
+
+/// `answer` with `more` (lines, each after a line break) right after its first line, the outcome.
+fn after_outcome(answer: &str, more: &str) -> String {
+    let (outcome, rest) = answer.split_at(answer.find('\n').unwrap_or(answer.len()));
+    format!("{outcome}{more}{rest}")
 }
 
 /// Remove all but the newest `keep` recordings of runs; a file under any other name is not ours.
@@ -196,12 +220,14 @@ struct Target<'a> {
     id: u64,
     /// The outside site the user last agreed to (`consent::origin_key`).
     agreed: Mutex<Option<String>>,
+    /// The number of the run the panel shows, if it is one.
+    run: Option<u64>,
 }
 
 impl<'a> Target<'a> {
     /// Tab `id` on the outside site the user has just agreed to, if it is on one.
     fn on(app: &'a AppHandle, window: &'a str, session_id: &'a Option<String>, place: Place, id: u64, agreed: Option<String>) -> Target<'a> {
-        Target { app, window, session_id, place, id, agreed: Mutex::new(agreed) }
+        Target { app, window, session_id, place, id, agreed: Mutex::new(agreed), run: None }
     }
 
     fn chrome(&self) -> bool {
@@ -213,7 +239,78 @@ impl<'a> Target<'a> {
     }
 }
 
+/// The runs under way that the user can stop (`browser_run_stop`), by their number.
+#[derive(Default)]
+pub struct Runs {
+    next: AtomicU64,
+    live: Mutex<HashMap<u64, (String, Arc<AtomicBool>)>>,
+    /// The tabs something is being done on.
+    busy: Mutex<HashSet<u64>>,
+}
+
+/// One tab, for one action or run at a time: the site a page is held to is the page's, so the end of
+/// one would lift the guard of another. The user's Repeat can meet the agent's own work.
+struct Acting<'a>(&'a Runs, u64);
+
+impl Runs {
+    fn act_on(&self, tab: u64) -> Result<Acting<'_>, String> {
+        match self.busy.lock().unwrap().insert(tab) {
+            true => Ok(Acting(self, tab)),
+            false => Err("Something else is being done on this tab: a browser test or another action. Nothing was done; try again when it has ended.".into()),
+        }
+    }
+}
+
+impl Drop for Acting<'_> {
+    fn drop(&mut self) {
+        self.0.busy.lock().unwrap().remove(&self.1);
+    }
+}
+
+impl Runs {
+    /// Stop run `run` of project view `window`; one that is over already is nothing to stop.
+    pub fn stop(&self, window: &str, run: u64) {
+        if let Some((_, stop)) = self.live.lock().unwrap().get(&run).filter(|(w, _)| w == window) {
+            stop.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+/// A run the panel shows from its first step until this is dropped.
+struct Shown<'a> {
+    app: &'a AppHandle,
+    window: &'a str,
+    session_id: &'a Option<String>,
+    tab: u64,
+    run: u64,
+    stop: Arc<AtomicBool>,
+}
+
+impl<'a> Shown<'a> {
+    fn begin(app: &'a AppHandle, window: &'a str, session_id: &'a Option<String>, tab: u64) -> Shown<'a> {
+        let runs = app.state::<Runs>();
+        let run = runs.next.fetch_add(1, Ordering::SeqCst) + 1;
+        let stop = Arc::new(AtomicBool::new(false));
+        runs.live.lock().unwrap().insert(run, (window.to_string(), stop.clone()));
+        Shown { app, window, session_id, tab, run, stop }
+    }
+}
+
+impl Drop for Shown<'_> {
+    fn drop(&mut self) {
+        self.app.state::<Runs>().live.lock().unwrap().remove(&self.run);
+        browser::emit_event(self.app, self.window, self.session_id, BrowserEvent::RunEnded { id: self.tab, run: self.run });
+    }
+}
+
 impl Host for Target<'_> {
+    fn step(&self, at: usize, of: usize, title: &str) {
+        if let Some(run) = self.run {
+            let event = BrowserEvent::RunStep { id: self.id, run, step: at, of, title: title.into() };
+            browser::emit_event(self.app, self.window, self.session_id, event);
+        }
+    }
+
     fn allow(&self, page: &Page) -> Result<(), String> {
         if self.may_read(page) {
             return Ok(());
@@ -267,9 +364,70 @@ impl Host for Target<'_> {
         upload_files(&root, names, addresses)
     }
 
+    fn secret(&self, name: &str) -> Result<String, String> {
+        if self.chrome() {
+            return Err("Passwords are filled in only in the browser panel, not in the user's own Chrome".into());
+        }
+        secret::value(&self.app.state::<AppState>().user_environment(), name)
+    }
+
     fn screenshot(&self, page: &Page, shot: &Shot) -> Result<String, String> {
         save_shot(self.app, self.window, self.place, self.id, page, shot, "png").map(|(path, _)| path.display().to_string())
     }
+}
+
+/// Where the project keeps its Playwright tests: what its config says, `e2e` otherwise.
+fn tests_dir(root: &Path) -> String {
+    let config = ["ts", "js", "mts", "mjs", "cts", "cjs"].iter().find_map(|ext| std::fs::read_to_string(root.join(format!("playwright.config.{ext}"))).ok());
+    let named = config.as_deref().and_then(|text| {
+        let rest = text.lines().find_map(|l| l.trim_start().strip_prefix("testDir"))?.trim_start().strip_prefix(':')?.trim_start();
+        let quote = rest.chars().next().filter(|c| "\"'`".contains(*c))?;
+        rest[1..].split(quote).next().map(|d| d.trim_start_matches("./").trim_end_matches('/').to_string())
+    });
+    named.unwrap_or_else(|| "e2e".into())
+}
+
+/// A test saved in the project.
+#[derive(serde::Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedTest {
+    /// In the project.
+    pub path: String,
+    /// The project has Playwright's test runner.
+    pub playwright: bool,
+}
+
+/// Write `code` as a new Playwright test of the project, called after `name`.
+pub fn save_test(root: &Path, name: &str, code: &str) -> Result<SavedTest, String> {
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let words: Vec<_> = name.to_ascii_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect();
+    let mut stem: String = words.join("-").chars().take(50).collect();
+    stem.truncate(stem.trim_end_matches('-').len());
+    if stem.is_empty() {
+        stem = "browser-test".into();
+    }
+    let folder = tests_dir(&root);
+    let dir = root.join(&folder);
+    // Seen before anything is made: neither `..` nor a link leads out of the project.
+    let there = dir.ancestors().find(|d| d.exists()).and_then(|d| d.canonicalize().ok());
+    if Path::new(&folder).components().any(|c| !matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir)) || !there.is_some_and(|d| d.starts_with(&root)) {
+        return Err(format!("The folder of the project's tests, {folder}, is outside the project"));
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {folder}: {e}"))?;
+    for n in 1..1000 {
+        let file = if n == 1 { format!("{stem}.spec.ts") } else { format!("{stem}-{n}.spec.ts") };
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join(&file)) {
+            Ok(mut f) => {
+                std::io::Write::write_all(&mut f, code.as_bytes()).map_err(|e| format!("Could not write {file}: {e}"))?;
+                let playwright = std::fs::read_to_string(root.join("package.json")).is_ok_and(|p| p.contains("\"@playwright/test\""));
+                let path = Path::new(&folder).join(file).display().to_string();
+                return Ok(SavedTest { path, playwright });
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("Could not write {file}: {e}")),
+        }
+    }
+    Err("There are too many tests of this name".into())
 }
 
 /// The step a single-action tool's arguments mean, and the words the user is asked with; `None` for a
@@ -286,7 +444,7 @@ fn single_step(name: &str, params: &Value) -> Result<Option<(&'static str, Step)
         "browser_hover" => ("hover", Step { target: Some(reference("ref")?), ..Step::new(Action::Hover) }),
         "browser_type" => (
             "type into",
-            Step { target: Some(reference("ref")?), text: Some(string("text").ok_or("text is required")?), submit: arg_bool(params, "submit"), ..Step::new(Action::Fill) },
+            Step { target: Some(reference("ref")?), text: string("text"), text_env: string("text_env"), submit: arg_bool(params, "submit"), ..Step::new(Action::Fill) },
         ),
         "browser_select" => ("choose an option on", Step { target: Some(reference("ref")?), options: strings("options"), ..Step::new(Action::Select) }),
         "browser_press_key" => ("press keys on", Step { target: arg_str(params, "ref").map(Into::into), key: Some(string("key").ok_or("key is required")?), ..Step::new(Action::Press) }),
@@ -356,9 +514,11 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
         let opened = if opened.is_empty() { String::new() } else { format!("\n{}", opened.join("\n")) };
         format!("{text}{opened}\nnow {}", line(id))
     };
+    let runs = app.state::<Runs>();
     if let Some((verb, step)) = single_step(name, params)? {
         let before = tabs();
         let (id, page) = act(verb)?;
+        let _acting = runs.act_on(id)?;
         let target = Target::on(app, window, session_id, place, id, agreed.take());
         return scenario::single(&page, &target, &step).map(|text| with_tabs(text, id, &before));
     }
@@ -381,7 +541,11 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
             // A run that opens a page first asks for that one, not for the page the tab shows now.
             let verb = (steps[0].action != Action::Navigate).then_some("run a test on");
             let (id, page) = with_geometry(verb, true)?;
-            let target = Target::on(app, window, session_id, place, id, agreed.take());
+            let _acting = runs.act_on(id)?;
+            let mut target = Target::on(app, window, session_id, place, id, agreed.take());
+            // The panel shows its own browser's runs only.
+            let shown = (!chrome).then(|| Shown::begin(app, window, session_id, id));
+            target.run = shown.as_ref().map(|s| s.run);
             let size = if chrome { None } else { engine::size_of(app, window, id) };
             let recorder = arg_bool(params, "record").then(|| {
                 if chrome {
@@ -390,7 +554,12 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
                 let sizes: Vec<_> = steps.iter().filter_map(|s| s.width.zip(s.height)).collect();
                 Recorder::start(&page, target.site(), &sizes)
             });
-            let result = scenario::run(&page, &target, &steps, scenario::RUN_LIMIT);
+            let run = || scenario::run(&page, &target, &steps, scenario::RUN_LIMIT);
+            let result = match &shown {
+                Some(s) => super::cancel::stoppable(s.run, s.stop.clone(), run),
+                None => run(),
+            };
+            drop(shown);
             // The run is what was asked for: without its video it is still told as it went.
             // Nobody asks for the video of a run that was given up.
             let recorder = recorder.filter(|_| super::cancel::check().is_ok());
@@ -407,8 +576,8 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
                 let _ = target.resize(&page, size);
             }
             match result {
-                Ok(text) => Ok(with_tabs(text + &video, id, &before)),
-                Err(text) => Err(with_tabs(text + &video, id, &before)),
+                Ok(text) => Ok(with_tabs(after_outcome(&text, &video), id, &before)),
+                Err(text) => Err(with_tabs(after_outcome(&text, &video), id, &before)),
             }
         }
         "browser_tab" => {
@@ -438,6 +607,7 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
             };
             let before = tabs();
             let (id, page) = act("move in the history of")?;
+            let _acting = runs.act_on(id)?;
             let target = Target::on(app, window, session_id, place, id, agreed.take());
             scenario::single(&page, &target, &step).map(|text| with_tabs(text, id, &before))
         }
@@ -574,6 +744,68 @@ mod tests {
         let mut left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         left.sort();
         assert_eq!(left, ["demo.mp4", "run-1-tab-mine.mp4", "run-10-tab-1.mp4", "run-11-tab-2.mp4"]);
+    }
+
+    #[test]
+    fn a_tab_is_acted_on_by_one_at_a_time() {
+        let runs = Runs::default();
+        let first = runs.act_on(1).unwrap();
+        assert!(runs.act_on(1).is_err_and(|e| e.contains("Nothing was done")));
+        assert!(runs.act_on(2).is_ok());
+        drop(first);
+        assert!(runs.act_on(1).is_ok());
+    }
+
+    #[test]
+    fn a_saved_test_is_a_new_file_of_the_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        let save = |name: &str| save_test(&root, name, "code");
+        assert_eq!(save("Sign in: «OK» / Saved!").unwrap(), SavedTest { path: "e2e/sign-in-ok-saved.spec.ts".into(), playwright: false });
+        assert_eq!(save("sign in ok saved").unwrap().path, "e2e/sign-in-ok-saved-2.spec.ts");
+        assert_eq!(save("../../Вход").unwrap().path, "e2e/browser-test.spec.ts");
+        assert_eq!(std::fs::read_to_string(root.join("e2e/browser-test.spec.ts")).unwrap(), "code");
+
+        std::fs::write(root.join("package.json"), r#"{"devDependencies":{"@playwright/test":"1"}}"#).unwrap();
+        std::fs::write(root.join("playwright.config.ts"), "export default defineConfig({\n  testDir: './tests/ui/',\n})").unwrap();
+        assert_eq!(save("a").unwrap(), SavedTest { path: "tests/ui/a.spec.ts".into(), playwright: true });
+        std::fs::write(root.join("playwright.config.ts"), "{\n testDir: \"../out\" }").unwrap();
+        assert!(save("a").unwrap_err().contains("outside"));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.path(), root.join("link")).unwrap();
+            std::fs::write(root.join("playwright.config.ts"), "{\n testDir: \"link/new\" }").unwrap();
+            assert!(save("a").unwrap_err().contains("outside"));
+            assert!(!dir.path().join("new").exists());
+        }
+    }
+
+    #[test]
+    fn a_video_is_told_right_after_the_outcome() {
+        assert_eq!(after_outcome("PASSED: 1 steps in 2 ms\n1 ok", "\nvideo"), "PASSED: 1 steps in 2 ms\nvideo\n1 ok");
+        assert_eq!(after_outcome("The page cannot be read", "\nvideo"), "The page cannot be read\nvideo");
+        assert_eq!(after_outcome("a\nb", ""), "a\nb");
+    }
+
+    #[test]
+    fn only_a_recording_of_the_project_is_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        let recordings = artefact_dir(&root, "recordings").unwrap();
+        for file in [recordings.join("run-a-tab-1.mp4"), recordings.join("mine.mp4"), root.join("run-b-tab-1.mp4"), dir.path().join("run-c-tab-1.mp4")] {
+            std::fs::write(file, "x").unwrap();
+        }
+        let shown = |path: PathBuf| recording(&root, path.to_str().unwrap());
+        assert!(shown(recordings.join("run-a-tab-1.mp4")).is_ok());
+        for bad in [recordings.join("mine.mp4"), root.join("run-b-tab-1.mp4"), recordings.join("../../../../run-c-tab-1.mp4"), recordings.join("run-z-tab-1.mp4")] {
+            assert!(shown(bad.clone()).is_err(), "{}", bad.display());
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.path().join("run-c-tab-1.mp4"), recordings.join("run-d-tab-1.mp4")).unwrap();
+            assert!(shown(recordings.join("run-d-tab-1.mp4")).is_err());
+        }
     }
 
     #[test]

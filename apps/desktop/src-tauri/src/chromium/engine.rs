@@ -293,6 +293,8 @@ struct ViewState {
     frames: Option<Channel<Frame>>,
     /// The session the screencast runs on.
     casting: Option<String>,
+    /// The page it shows has another size since it began (`Page::cast`).
+    cast_outdated: bool,
     latest: Option<Latest>,
     frame_seq: u64,
     /// When the user last acted on the page from the panel (`InputEvent::is_intent`).
@@ -381,7 +383,7 @@ pub struct Engines {
 }
 
 fn tab_info(t: &Tab, active: Option<u64>) -> BrowserTabInfo {
-    BrowserTabInfo { id: t.id, url: t.url.clone(), title: t.title.clone(), loading: t.loading, active: active == Some(t.id) }
+    BrowserTabInfo { id: t.id, url: t.url.clone(), title: t.title.clone(), loading: t.loading, active: active == Some(t.id), size: t.size }
 }
 
 fn app_chrome_dirs(app: &AppHandle) -> Vec<PathBuf> {
@@ -1039,6 +1041,7 @@ pub(crate) fn resize(app: &AppHandle, label: &str, session_id: &Option<String>, 
         tab.size = size;
     }
     update_tab_viewport(&v, id);
+    refresh_screencast(&v);
     let (page, panel) = {
         let s = v.state.lock().unwrap();
         (s.tabs.iter().find(|t| t.id == id).map(|t| t.page.clone()), s.viewport)
@@ -1047,6 +1050,7 @@ pub(crate) fn resize(app: &AppHandle, label: &str, session_id: &Option<String>, 
     if let (None, None, Some(page)) = (size, panel, page) {
         page.call("Emulation.clearDeviceMetricsOverride", json!({}))?;
     }
+    emit_tab(app, &v, id);
     Ok(())
 }
 
@@ -1079,6 +1083,8 @@ fn update_tab_viewport(v: &View, id: u64) {
     // blocks it). Do not cache the failed size so the next refresh can retry.
     if result.is_ok() {
         *applied = Some((w, h, scale));
+        let mut s = v.state.lock().unwrap();
+        s.cast_outdated |= s.casting.as_deref() == Some(page.session.as_str());
     }
 }
 
@@ -1107,22 +1113,26 @@ fn refresh_screencast_locked(v: &View) {
         update_tab_viewport(v, id);
     }
     let want_session = want.as_ref().map(|p| p.session.clone());
-    if want_session == current {
+    let outdated = {
+        let mut s = v.state.lock().unwrap();
+        s.casting = want_session.clone();
+        std::mem::take(&mut s.cast_outdated)
+    };
+    let same = want_session == current;
+    if same && !outdated {
         return;
     }
-    if let Some(old) = &current {
-        let _ = v.browser.cdp.call_within(Some(old), "Page.stopScreencast", json!({}), Duration::from_secs(5));
+    if let Some(old) = current.filter(|_| !same) {
+        let _ = v.browser.cdp.call_within(Some(&old), "Page.stopScreencast", json!({}), Duration::from_secs(5));
     }
-    v.state.lock().unwrap().casting = want_session.clone();
     if let Some(page) = want {
         let (w, h, scale) = viewport.unwrap_or((1280.0, 800.0, 2.0));
         // Chrome does not produce frames for a background tab just because
         // the panel requested its screencast.
-        let _ = page.call("Page.bringToFront", json!({}));
-        if page.call(
-            "Page.startScreencast",
-            json!({ "format": "jpeg", "quality": 80, "maxWidth": (w * scale).round() as i64, "maxHeight": (h * scale).round() as i64, "everyNthFrame": 1 }),
-        ).is_err() {
+        if !same {
+            let _ = page.call("Page.bringToFront", json!({}));
+        }
+        if page.cast(w * scale, h * scale).is_err() {
             v.state.lock().unwrap().casting = None;
         }
     }
@@ -1374,7 +1384,11 @@ pub(crate) fn show_download(app: &AppHandle, label: &str, session_id: &Option<St
     if !v.state.lock().unwrap().saved.iter().any(|(p, scope)| p == &path && scope == session_id) {
         return Err("This is not a file the browser panel downloaded".into());
     }
-    let status = std::process::Command::new("/usr/bin/open").arg("-R").arg(&path).status().map_err(|e| format!("Could not show the file: {e}"))?;
+    show_in_finder(&path)
+}
+
+pub(crate) fn show_in_finder(path: &Path) -> Result<(), String> {
+    let status = std::process::Command::new("/usr/bin/open").arg("-R").arg(path).status().map_err(|e| format!("Could not show the file: {e}"))?;
     if status.success() {
         Ok(())
     } else {

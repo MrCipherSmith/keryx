@@ -90,6 +90,9 @@
 .panel-tabs { display: flex; align-items: center; gap: 2px; padding: 4px var(--sp-2); border-bottom: 1px solid var(--border); overflow-x: auto; flex: none; }
 .panel-tab { display: inline-flex; align-items: center; gap: 2px; max-width: 180px; padding-right: 2px; border-radius: var(--r-md); color: var(--fg-muted); }
 .panel-tab.is-active { background: var(--bg-selected); color: var(--fg); }
+/* In sight however long the tabs are; the row scrolls under it. */
+.browser-self-check { margin-left: auto; flex: none; position: sticky; right: 0; box-shadow: 0 0 0 4px var(--bg-canvas), 6px 0 0 4px var(--bg-canvas); }
+.browser-self-check.is-on { background: var(--bg-selected); color: var(--fg); }
 .panel-tab.is-exited .panel-tab-btn { opacity: 0.6; }
 .panel-tab-btn { display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 24px; padding: 0 6px; border: 0; background: none; color: inherit; font-size: var(--fs-sm); cursor: default; }
 .panel-empty { flex: 1; display: flex; align-items: center; justify-content: center; gap: var(--sp-2); padding: var(--sp-4); color: var(--fg-muted); font-size: var(--fs-sm); text-align: center; }
@@ -133,12 +136,16 @@
 .code-run:hover, .tool-run:hover { border-color: var(--accent); }
 .tool-label .tool-run { margin-left: 8px; text-transform: none; letter-spacing: 0; vertical-align: 1px; }
 
-.browser-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.browser-panel { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .browser-bar { display: flex; align-items: center; gap: 2px; padding: 4px var(--sp-2); border-bottom: 1px solid var(--border); flex: none; }
 .browser-address {
   flex: 1; min-width: 0; height: 24px; margin-left: 4px; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--r-md);
   font: var(--fs-sm) var(--font); color: var(--fg); background: var(--bg-surface); outline: none;
 }
+/* The agent's test: its steps in the address bar's place, at the bar's height, so that the page under it keeps its size. */
+.browser-run { gap: 6px; font-size: var(--fs-sm); }
+.browser-run-step { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
+.browser-run-title { flex: 1; min-width: 0; color: var(--fg-muted); }
 .browser-address:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
 .browser-error { display: flex; align-items: center; gap: 6px; padding: 6px var(--sp-2); font-size: var(--fs-sm); color: var(--danger); border-bottom: 1px solid var(--border); flex: none; }
 /* A line under the address bar: Chrome's sign-in on offer, an import done, Chrome failing to start. */
@@ -172,6 +179,8 @@
 /* The host's question before the agent acts on an outside site. */
 .consent-site { font: 600 var(--fs-sm) var(--mono); word-break: break-all; }
 .consent-note { color: var(--fg-muted); font-size: var(--fs-sm); }
+.consent-stop { margin-right: auto; }
+.consent-command { margin: 0 0 var(--sp-3); max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-sm); }
 .code-head .code-run { margin-left: auto; margin-right: 6px; }
 
 /* Importing cookies from Chrome (CookieImportDialog). */

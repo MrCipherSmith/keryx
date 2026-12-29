@@ -1,6 +1,7 @@
 import { Button, IconButton } from "../components/Button";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
+import { Menu } from "../components/Menu";
 import { Banner } from "../components/Status";
 import { onOverlayChange, overlayOpen, Spinner } from "../components/ui";
 import { copyText } from "../lib/format";
@@ -21,6 +22,8 @@ import {
   browserPick,
   browserPickCancel,
   browserPickerSet,
+  browserResize,
+  browserRunStop,
   browserSelect,
   browserSelectPick,
   browserShowDownload,
@@ -39,10 +42,12 @@ import {
   type SignInHint,
   type UserChromeStatus,
 } from "../platform/panels";
+import { browserProject, browserSetSelfCheck } from "../platform/browserTests";
 import { ChromeView } from "./ChromeView";
 import { CookieImportDialog } from "./CookieImportDialog";
 import { PageDialog } from "./PageDialog";
 import { addPick } from "./elementPicks";
+import { visibleProse } from "../session/toolInput";
 import type { BrowserActivity } from "./browserActivity";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -109,6 +114,14 @@ export function contextMenuItems(at: { link: string | null; selection: boolean; 
   );
   return items;
 }
+
+/** The page sizes the panel offers; `null` is the panel's own. */
+export const PAGE_SIZES: readonly { id: string; label: string; size: [number, number] | null }[] = [
+  { id: "panel", label: "Fit the panel", size: null },
+  { id: "phone", label: "Phone", size: [390, 844] },
+  { id: "tablet", label: "Tablet", size: [820, 1180] },
+  { id: "desktop", label: "Desktop", size: [1440, 900] },
+];
 
 /** Sites whose sign-in offer the user turned down, for the rest of the app run. */
 const declinedSites = new Set<string>();
@@ -261,7 +274,7 @@ function SessionBrowserPanel({ cwd, visible, remoteHost, sessionId, pickSessionI
       try {
         const unlisten = await onBrowserEvent((e) => {
           if (!live || (e.kind !== "engine" && e.sessionId !== sessionId)) return;
-          if (e.kind === "dialog" || e.kind === "dialogClosed" || e.kind === "download") return;
+          if (e.kind === "dialog" || e.kind === "dialogClosed" || e.kind === "download" || e.kind === "runStep" || e.kind === "runEnded") return;
           if (loading) pending.push(e);
           else handle(e);
         });
@@ -538,6 +551,36 @@ function SessionBrowserPanel({ cwd, visible, remoteHost, sessionId, pickSessionI
     return () => window.removeEventListener("keydown", onKey, true);
   }, [visible, togglePick]);
 
+  // The agent's test on the shown tab: its steps take the address bar's place, so the page keeps its size.
+  const run = activity.runs.find((r) => r.id === active) ?? null;
+  const [stopping, setStopping] = useState<number | null>(null);
+  const testing = run !== null;
+  useEffect(() => {
+    // The bar goes without a blur event, and a draft in it would outlive the test.
+    if (testing) setEditing(false);
+  }, [testing]);
+  const stopRun = (id: number) => {
+    setStopping(id);
+    void browserRunStop(id).catch((e) => {
+      setStopping(null);
+      setError(errText(e));
+    });
+  };
+
+  const [selfCheck, setSelfCheck] = useState<boolean | null>(null);
+  useEffect(() => {
+    // An SSH project has no folder here to keep the choice for: no button then.
+    if (engine === "chromium") browserProject().then((p) => setSelfCheck(p.selfCheck), () => setSelfCheck(null));
+  }, [engine]);
+  const toggleSelfCheck = () => void browserSetSelfCheck(!selfCheck).then((p) => setSelfCheck(p.selfCheck), (e) => setError(errText(e)));
+
+  const [sizeMenu, setSizeMenu] = useState<HTMLElement | null>(null);
+  const size = activeTab?.size ?? null;
+  const sizeText = size ? `${size[0]} × ${size[1]}` : "the panel's";
+  const setSize = (next: [number, number] | null) => {
+    if (activeTab) void browserResize(activeTab.id, next, sessionId).catch((e) => setError(errText(e)));
+  };
+
   const close = (id: number) => {
     void browserClose(id, sessionId).catch(() => {});
     const rest = tabs.filter((t) => t.id !== id);
@@ -551,7 +594,7 @@ function SessionBrowserPanel({ cwd, visible, remoteHost, sessionId, pickSessionI
         {tabs.map((t) => (
           <div key={t.id} className={`panel-tab${t.id === active ? " is-active" : ""}`}>
             <button role="tab" aria-selected={t.id === active} className="panel-tab-btn" onClick={() => select(t.id)} title={t.url}>
-              <Icon name="globe" size={12} />
+              {activity.runs.some((r) => r.id === t.id) ? <Spinner size={12} /> : <Icon name="globe" size={12} />}
               <span className="truncate">{tabLabel(t)}</span>
             </button>
             <IconButton size="sm" onClick={() => close(t.id)} label={`Close ${tabLabel(t)}`} title="Close tab">
@@ -562,7 +605,27 @@ function SessionBrowserPanel({ cwd, visible, remoteHost, sessionId, pickSessionI
         <IconButton size="sm" disabled={restore !== "ready"} onClick={newTab} label="New browser tab" title="New tab">
           <Icon name="plus" size={13} />
         </IconButton>
+        {selfCheck !== null ? (
+          <Button
+            type="button" size="sm" className={`browser-self-check${selfCheck ? " is-on" : ""}`} aria-pressed={selfCheck} onClick={toggleSelfCheck}
+            title={selfCheck
+              ? "On for this project: after a turn that changed the UI, the agent tests the page here. Click to turn it off."
+              : "Off for this project. Turned on, the agent tests the page here after every turn that changed the UI."}
+          >
+            <Icon name={selfCheck ? "circleCheck" : "circle"} size={12} /> Check UI changes
+          </Button>
+        ) : null}
       </div>
+      {run ? (
+        <div className="browser-bar browser-run" role="group" aria-label="Browser test">
+          <Spinner size={13} />
+          <span className="browser-run-step">Step {run.step} of {run.of}</span>
+          <span className="truncate browser-run-title" title={visibleProse(run.title)}>{visibleProse(run.title)}</span>
+          <Button type="button" size="sm" disabled={stopping === run.run} onClick={() => stopRun(run.run)} title="Stop the agent's test">
+            <Icon name="stop" size={12} /> {stopping === run.run ? "Stopping…" : "Stop"}
+          </Button>
+        </div>
+      ) : (
       <form
         className="browser-bar"
         onSubmit={(e) => {
@@ -615,6 +678,21 @@ function SessionBrowserPanel({ cwd, visible, remoteHost, sessionId, pickSessionI
             }
           }}
         />
+        {engine === "chromium" ? (
+          <IconButton
+            type="button"
+            size="sm"
+            className={size ? "is-on" : undefined}
+            disabled={!activeTab}
+            onClick={(e) => setSizeMenu(e.currentTarget)}
+            aria-haspopup="menu"
+            aria-expanded={sizeMenu !== null}
+            label={`Page size: ${sizeText}`}
+            title={`Page size: ${sizeText}`}
+          >
+            <Icon name="screen" size={13} />
+          </IconButton>
+        ) : null}
         <IconButton
           type="button"
           size="sm" className={picking !== null ? "is-on" : undefined}
@@ -660,6 +738,22 @@ function SessionBrowserPanel({ cwd, visible, remoteHost, sessionId, pickSessionI
           {chromeBusy ? <Spinner /> : <Icon name="user" size={13} />}
         </IconButton>
       </form>
+      )}
+      {sizeMenu ? (
+        <Menu
+          anchor={sizeMenu}
+          label="Page size"
+          width={220}
+          onClose={() => setSizeMenu(null)}
+          items={PAGE_SIZES.map((s) => ({
+            id: s.id,
+            label: s.label,
+            hint: s.size ? `${s.size[0]} × ${s.size[1]}` : undefined,
+            checked: s.size?.[0] === size?.[0] && s.size?.[1] === size?.[1],
+            onSelect: () => setSize(s.size),
+          }))}
+        />
+      ) : null}
       {cookiesOpen ? <CookieImportDialog cwd={cwd} engine={engine} onClose={() => setCookiesOpen(false)} /> : null}
       {pageDialog ? (
         <PageDialog key={`${pageDialog.id}:${pageDialog.message}`} request={pageDialog} site={hostOf(dialogSite)} onAnswer={answerDialog} />

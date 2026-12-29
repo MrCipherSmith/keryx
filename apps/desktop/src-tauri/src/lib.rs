@@ -3,6 +3,7 @@ pub mod bridge;
 pub mod browser;
 pub mod child;
 pub mod chromium;
+pub mod dev_server;
 pub mod framing;
 pub mod flows;
 pub mod files;
@@ -73,6 +74,8 @@ pub fn run() {
         .manage(browser::Browsers::default())
         .manage(chromium::engine::Engines::default())
         .manage(chromium::consent::Consents::default())
+        .manage(chromium::tools::Runs::default())
+        .manage(dev_server::DevServers::default())
         .manage(chromium::external::UserChrome::default())
         .manage(panel_mcp::PanelMcp::default())
         .manage(voice::Voice::default())
@@ -279,6 +282,14 @@ pub fn run() {
             chromium::external::user_chrome_connect,
             chromium::external::user_chrome_disconnect,
             chromium::external::user_chrome_open_settings,
+            browser::browser_run_stop,
+            browser::browser_run_again,
+            browser::browser_save_test,
+            dev_server::browser_project,
+            dev_server::browser_set_self_check,
+            browser::browser_resize,
+            browser::browser_recording,
+            browser::browser_show_recording,
             browser::browser_frames,
             browser::browser_frame,
             browser::browser_input,

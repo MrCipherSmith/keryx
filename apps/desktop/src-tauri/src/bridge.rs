@@ -91,6 +91,13 @@ impl AppState {
         self.login_env.get_or_init(shellenv::resolve_environment)
     }
 
+    /// The environment of what the user starts from the app: the login shell's, or this process's own
+    /// while none was captured.
+    pub fn user_environment(&self) -> HashMap<String, String> {
+        let env = self.environment();
+        if env.is_empty() { std::env::vars().collect() } else { env.clone() }
+    }
+
     /// The per-window lock that serialises `acp_start` for one label; `None`
     /// once the window is destroyed.
     fn start_lock(&self, label: &str) -> Option<Arc<Mutex<()>>> {
