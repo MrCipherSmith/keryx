@@ -133,6 +133,7 @@ const REQUEST_FIELDS_TYPED: Readonly<Record<SameRequest extends true ? keyof Tas
   tools: (v) => strings(v),
   repos: (v) => strings(v),
   gate: (v) => isRecord(v),
+  session: (v) => isRecord(v) && (v["allow"] === undefined || strings(v["allow"])),
   work: (v) => isRecord(v) && strings(v["sources"]) && (v["allow"] === undefined || strings(v["allow"])),
 };
 const REQUEST_FIELDS: Readonly<Record<string, (value: unknown) => boolean>> = REQUEST_FIELDS_TYPED;
@@ -208,7 +209,7 @@ function line(value: string): string {
 /** The first line of what the agent wrote: the summary of a run whose agent gave no structured one. */
 async function reportOpening(root: string, record: TriggerRunRecord): Promise<string | undefined> {
   const reportPath = record.agentTask?.reportPath;
-  if (record.outcome !== "ok" || reportPath === undefined) return undefined;
+  if ((record.outcome !== "ok" && record.outcome !== "blocked") || reportPath === undefined) return undefined;
   const read = await readScheduleReport(root, record.trigger, reportPath);
   const body = read.ok ? read.text.split(/^## Report[ \t]*$/m, 2)[1] : undefined;
   return body?.split("\n").map((text) => text.replace(/^[\s#>*-]+|[*_`]+/g, "").trim()).find((text) => /[\p{L}\p{N}]/u.test(text));
@@ -228,6 +229,7 @@ async function runRow(root: string, record: TriggerRunRecord): Promise<DesktopSc
     ...(task?.gate?.fallbackAt !== undefined ? { checkFailed: line(task.gate.reason ?? "the check failed") } : {}),
     ...(task?.fallback !== undefined ? { fallback: { model: line(`${task.fallback.provider}/${task.fallback.model}`), reason: line(task.fallback.reason) } } : {}),
     ...(record.cost.recorded ? { usd: record.cost.usd } : {}),
+    ...(task?.sessionId !== undefined ? { sessionId: cardSafe(task.sessionId) } : {}),
     ...(task?.reportPath !== undefined ? { reportPath: cardSafe(task.reportPath) } : {}),
   };
 }

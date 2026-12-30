@@ -224,6 +224,32 @@ test("a finished one-time task has no timer to pause, and asks for a new time", 
   expect(actions()).toEqual([]);
 });
 
+test("a new task runs in a project session; what it may send is ticked one by one, and the sandbox shows its own access", async () => {
+  await open();
+  await press("New task");
+  await type("Name", "stats");
+  await type("What to do", "Update the folio.");
+  const box = (label: string) => [...host.querySelectorAll<HTMLLabelElement>("label.field-check")].find((entry) => entry.textContent?.includes(label))?.querySelector("input");
+  expect(box("Push to branches")?.checked).toBe(false);
+  expect(box("Post comments")?.checked).toBe(false);
+  expect(host.textContent).not.toContain("Network for commands");
+  await React.act(async () => box("Post comments")!.click());
+  await press("Save");
+  const drafts = () => asked.filter((r) => r.action === "draft").map((r) => (r as { request: object }).request);
+  expect(drafts()[0]).toMatchObject({ session: { allow: ["post-comments"] }, maxSeconds: 1800 });
+  expect("permissionMode" in drafts()[0]!).toBe(false);
+  await press("Cancel");
+  const place = [...host.querySelectorAll("select")].find((entry) => [...entry.options].some((option) => option.value === "sandbox"))!;
+  await React.act(async () => {
+    place.value = "sandbox";
+    place.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(host.textContent).toContain("Network for commands");
+  await press("Save");
+  expect(drafts()[1]).toMatchObject({ permissionMode: "ask", network: "off", maxSeconds: 600 });
+  expect("session" in drafts()[1]!).toBe(false);
+});
+
 test("a second model is chosen and taken away", async () => {
   await open();
   await press("New task");

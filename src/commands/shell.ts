@@ -73,6 +73,7 @@ import { createMetaprojectAdapter } from "../harness/tool/metaproject-adapter";
 import type { MetaprojectPort } from "../harness/tool/metaproject-port";
 import { buildApprovalContext } from "./agent-approval-context";
 import { buildInteractiveAgentTools, interactiveAgentToolNames } from "./interactive-agent-tools";
+import { bindScheduledSession, scheduledRefusal, scheduledSessionFromEnv, type ScheduledSession } from "./scheduled-session";
 import { createFileEventSink, observeExternalReview, observeReviewProvider, type ShellEvent, type ShellEventSink } from "./shell-events";
 import { guardReviewRequests, requestBudgetFile } from "../review/request-budget";
 import { approvalCauseLine, causeOfMeta } from "./approval-cause";
@@ -1865,6 +1866,8 @@ export async function runAgentRepl(
   lines: AsyncIterable<string>,
   rich: {
     printPrompt: () => void;
+    /** Set when a schedule started this session: nobody answers, and it is held to the schedule's permissions. */
+    scheduled?: ScheduledSession;
     /** The real interactive macOS terminal for one-call approval prompts. */
     decisionTerminal?: readline.Interface;
     safeBoundary: (() => void) | undefined;
@@ -2398,6 +2401,7 @@ export async function runAgentRepl(
   let permissionMode: PermissionMode =
     initialPermissionMode ?? getProjectPermissionMode(sessionCwd) ?? DEFAULT_PERMISSION_MODE;
   agentIo.permissionMode = () => permissionMode;
+  if (rich.scheduled !== undefined) bindScheduledSession(agentIo, rich.scheduled, (name, reason) => events?.emit({ type: "denied", name, reason }));
   bindReviewAgentIo?.(agentIo);
   agentIo.trustedMcpTools = new Map<string, string>();
   // The live catalog's current definition fingerprint, read fresh on every
@@ -2926,6 +2930,7 @@ export async function runAgentRepl(
         ...(slateSession !== undefined ? { slateSession } : {}),
       },
     });
+    if (rich.scheduled !== undefined && live !== undefined) events?.emit({ type: "session", id: live.summary.id });
     events?.emit({ type: "turn_start", prompt: typedLine, provider: deps.providerId, model: deps.modelId });
     deps.resetSubagentBudget?.();
     startSpinner();
@@ -5159,6 +5164,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
 
     if (agentMode) {
       // Agent mode: give the model read-only hands + metaproject orientation.
+      const scheduled = oneShotPrompt === undefined ? undefined : scheduledSessionFromEnv(process.env);
       exportCallerSession(provider, model);
       const events =
         flags.eventsFile === undefined
@@ -5347,9 +5353,10 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         // `reasoningSessionOverride` so a value stays consistent if anything
         // else in this scope ever reads it, plus persists to `ShellConfig`.
         ...resolveReasoningEffortFields({
-          sessionOverride: reasoningSessionOverride,
+          sessionOverride: scheduled?.effort ?? reasoningSessionOverride,
           globalEffort: loadShellConfig(runtime.cacheDir).reasoningEffort,
         }),
+        ...(scheduled !== undefined ? { hardDeny: (tool: string, input: Record<string, unknown>) => scheduledRefusal(tool, input, scheduled) } : {}),
         idSeq: () => randomUUID(),
         askUser: journaledAskUser(agentCwd),
         mcpRuntime: () => mcpRuntime,
@@ -5425,7 +5432,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         let endReason = "normal";
         let answered = true;
         try {
-          const replLimits = { onTurnSettled: (ok: boolean) => { answered = ok; }, allowTools: flags.allowTools, ...(flags.retryLimitSeconds === undefined ? {} : { recovery: { maxTotalMs: flags.retryLimitSeconds * 1_000 } }) };
+          const replLimits = { onTurnSettled: (ok: boolean) => { answered = ok; }, allowTools: flags.allowTools, ...(scheduled === undefined ? {} : { scheduled }), ...(flags.retryLimitSeconds === undefined ? {} : { recovery: { maxTotalMs: flags.retryLimitSeconds * 1_000 } }) };
           await runAgentRepl(replLines, { printPrompt, ...(decisionTerminal ? { decisionTerminal } : {}), safeBoundary: io.onSafeBoundary, signal: readlineAbort.signal, interactive: replInteractive, ...replLimits, ...(readlineInitialPrompt !== undefined ? { initialPrompt: readlineInitialPrompt } : {}) }, agentDeps, metaprojectPort, session, flags.permissionModeFlag, slateSessionBox, events, runtime.cacheDir, orient, (agentIo) => { readlineReviewIo = agentIo; });
           // A script that runs `--print` learns from the exit code that the model gave no answer.
           if (oneShotPrompt !== undefined && !answered) process.exitCode = 1;

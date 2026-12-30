@@ -85,6 +85,7 @@ const REQUEST = {
   prompt: "Check open PRs on MrCipherSmith/keryx and summarise what needs my attention",
   rates: { inputUsdPerMTok: 3, outputUsdPerMTok: 15 },
   ceilingUsd: 0.5,
+  sandbox: true,
   tools: ["gh.pr.list"],
   repos: ["MrCipherSmith/keryx"],
 };
@@ -210,6 +211,20 @@ describe("AC7: schedule_create always asks and shows the card", () => {
     expect(UNATTENDED_EXCLUDED_TOOLS).toContain("schedule_create");
     expect(unattendedRefusal("schedule_create", {})).toContain("is not offered to an unattended run");
     expect(buildUnattendedRoster(root).map((t) => t.definition.name)).not.toContain("schedule_create");
+  });
+});
+
+describe("where a task runs", () => {
+  const binding = { projectRoot: "/nowhere", defaults: () => ({ provider: "p", model: "m" }) };
+  const input = { name: "a", cadence: "hourly", prompt: "x" };
+
+  test("a project session that sends nothing is the default; the sandbox's settings without the sandbox are an error, never dropped", () => {
+    expect(requestFromToolInput(input, binding)).toMatchObject({ session: { allow: [] } });
+    expect(requestFromToolInput({ ...input, permissionMode: "auto", session: { allow: ["post-comments"] } }, binding)).toEqual({ ...input, provider: "p", model: "m", session: { allow: ["post-comments"] } } as never);
+    expect(requestFromToolInput({ ...input, permissionMode: "ask", tools: ["gh.pr.list"] }, binding)).toMatchObject({ error: expect.stringContaining("permissionMode, tools: only for a task in the sandbox") });
+    expect(requestFromToolInput({ ...input, sandbox: true, permissionMode: "trust" }, binding)).toEqual({ ...input, provider: "p", model: "m", permissionMode: "trust", tools: [], repos: [] } as never);
+    expect(requestFromToolInput({ ...input, sandbox: true, session: {} }, binding)).toMatchObject({ error: expect.stringContaining("either") });
+    expect(requestFromToolInput({ ...input, work: { sources: ["prs"] } }, binding)).not.toHaveProperty("session");
   });
 });
 
@@ -344,7 +359,7 @@ describe("flow 302: schedule_create refuses a missing credential before drafting
     expect(stored?.action.kind === "agent-task" ? stored.action.gate : undefined).toMatchObject({ script: "set -eu\necho red\n", onlyNew: true });
 
     // It acts without asking in any mode, so a message from outside may not bring one.
-    expect(await create!.confirmation!({ ...withGate, name: "other" }, { workOrigin: { current: () => "telegram", join: () => undefined } })).toMatchObject({ error: expect.stringContaining("runs outside the sandbox without asking") });
+    expect(await create!.confirmation!({ ...withGate, name: "other", sandbox: true }, { workOrigin: { current: () => "telegram", join: () => undefined } })).toMatchObject({ error: expect.stringContaining("runs outside the sandbox without asking") });
     for (const gate of ["echo x", {}, { script: "" }, { script: "echo x", interpreter: "perl" }, { script: "echo x", onlyNew: "yes" }, { script: "echo x", command: ["sh"] }, { script: "echo x", timeoutSeconds: "60" }]) {
       expect(await create!.confirmation!({ ...ask, name: "other", gate })).toMatchObject({ error: expect.stringContaining("gate") });
     }
@@ -407,11 +422,12 @@ describe("schedule_editor: opens the app's form and stores nothing", () => {
   });
 
   test("the app gets the whole request with a cadence its form reads; nothing is written or installed", async () => {
+    const { sandbox: _sandbox, ...stored } = REQUEST;
     const result = await call(REQUEST, "session");
     expect(result.isError).toBe(false);
     expect(result.output).toContain("Nothing is stored yet");
     expect(result.output).not.toContain("will not save");
-    expect(opened).toEqual([{ project: root, request: { ...REQUEST, cadence: "0 */4 * * *", provider: "deepseek", model: "chat" } }]);
+    expect(opened).toEqual([{ project: root, request: { ...stored, cadence: "0 */4 * * *", provider: "deepseek", model: "chat" } }]);
     await call({ ...REQUEST, cadence: "tomorrow at 10:00" });
     expect(opened[1]?.request.cadence).toBe("2027-01-05T10:00");
     expect(existsSync(scheduleStorePath(root))).toBe(false);

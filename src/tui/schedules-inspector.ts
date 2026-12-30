@@ -23,6 +23,7 @@
 import type { AgentTaskAction } from "../trigger/config";
 import { describeCost, describeFire, NETWORK_ON_WARNING, scheduleModeNote } from "../trigger/describe";
 import { grantedToolSpec } from "../trigger/granted-tools";
+import { sessionCardLines, sessionPermissionLines } from "../trigger/session-config";
 import { isScheduleInstalled, lingerStatus, planInstall, type ScheduleHost } from "../trigger/install";
 import { expectedReportRelPath, type TriggerRunRecord } from "../trigger/record";
 import { nextFireRuns, onceIsDue } from "../trigger/once";
@@ -145,7 +146,7 @@ export function overviewLines(item: TriggerEntryView, now: Date, install: Instal
       `runner     ${task.dispatch.provider}/${task.dispatch.model}`,
       ...(task.dispatch.effort !== undefined ? [`effort     ${task.dispatch.effort}`] : []),
       ...(task.dispatch.fallback !== undefined ? [`fallback   ${task.dispatch.fallback.provider}/${task.dispatch.fallback.model} (when the runner does not answer or its key is refused)`] : []),
-      `mode       ${task.dispatch.permissionMode} (${scheduleModeNote(task.dispatch.permissionMode)})`,
+      task.session !== undefined ? "mode       auto, in a new session of this project" : `mode       ${task.dispatch.permissionMode} (${scheduleModeNote(task.dispatch.permissionMode)})`,
       `cost       reported in every run, never a limit; ${task.dispatch.ceilingUsd === undefined ? "no ceiling" : `ceiling $${task.dispatch.ceilingUsd} is informational`}; max ${task.dispatch.maxSeconds}s per run`,
       "",
       "prompt",
@@ -159,6 +160,7 @@ export function overviewLines(item: TriggerEntryView, now: Date, install: Instal
 export function grantsLines(item: TriggerEntryView): string[] {
   const task = agentTask(item);
   if (task === undefined) return ["This schedule is not an agent task; it has no grants."];
+  if (task.session !== undefined) return [...sessionCardLines(), "", ...sessionPermissionLines(task.session.allow)].map(cardSafe);
   const g = task.grants;
   const lines = [
     `network   ${

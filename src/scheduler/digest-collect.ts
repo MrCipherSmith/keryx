@@ -183,7 +183,7 @@ export async function collectFromGithub(input: CollectInput): Promise<CollectRes
         failedSources.add(source);
         continue;
       }
-      const result = await input.runGh({ bin: input.bin, argv: built.argv, env: input.env, cwd: input.cwd, signal: limits.signal, secrets: [] });
+      const result = await input.runGh({ bin: input.bin, argv: built.argv, env: input.env, cwd: input.cwd, signal: limits.signal, secrets: input.env["GH_TOKEN"] !== undefined ? [input.env["GH_TOKEN"]] : [] });
       calls.push({ tool: spec.tool, argv: [input.bin, ...built.argv], exitCode: result.exitCode, ok: result.ok });
       raw.push({ source, tool: spec.tool, argv: built.argv, ok: result.ok, text: result.ok ? result.stdout.slice(0, RAW_REPORT_CHARS) : result.detail });
       if (limits.checkpoint()) {

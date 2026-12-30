@@ -40,6 +40,12 @@ export interface DesktopTaskRequest {
     readonly fallbackIntervalMinutes?: number;
     readonly failOn?: readonly string[];
   };
+  /**
+   * Runs in a new session of the project, in auto mode, with the project's own settings and tools. `allow`: what it may
+   * send to GitHub without asking. The sandbox's settings (`permissionMode`, `network`, `domains`, `ports`, `tools`,
+   * `repos`) are left out then. Absent: the read-only sandbox.
+   */
+  readonly session?: { readonly allow?: readonly ("push-branches" | "post-comments")[] };
   /** A schedule that works on code. `allow`: what it may send to GitHub without asking. `prompt` is then optional notes. */
   readonly work?: {
     readonly sources: readonly ("prs" | "issues" | "reviews")[];
@@ -65,6 +71,8 @@ export interface DesktopScheduleRun {
   readonly fallback?: { readonly model: string; readonly reason: string };
   /** Absent when the cost is not known. */
   readonly usd?: number;
+  /** The project session the run worked in. */
+  readonly sessionId?: string;
   /** Project-relative path of the report file, when the run wrote one. */
   readonly reportPath?: string;
 }

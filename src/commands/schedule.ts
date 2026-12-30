@@ -48,7 +48,8 @@ import { isReasoningEffortLevel, REASONING_EFFORT_LEVELS } from "../lib/reasonin
 import { cardSafe } from "../lib/card-safe";
 import { describeOnce, localTime, ONCE_HINT, ONCE_LATE_LIMIT_DAYS } from "../trigger/once";
 import { GRANTED_TOOL_CATALOGUE } from "../trigger/granted-tools";
-import { workCardLines, workPermissionLines, type WorkPermission, type WorkSource } from "../trigger/work-config";
+import { WORK_PERMISSIONS, workCardLines, workPermissionLines, type WorkPermission, type WorkSource } from "../trigger/work-config";
+import { sessionCardLines, sessionPermissionLines, type SessionPermission } from "../trigger/session-config";
 import { digestStatus, digestStatusLines } from "../scheduler/digest-status";
 import { digestEntries } from "../scheduler/digest-ticker";
 
@@ -128,8 +129,8 @@ const USAGE = `keryx schedule — scheduled agent tasks that run in the backgrou
 Usage:
   keryx schedule add --name <name> --every "<cadence>" (--prompt "<task>" | --prompt-file <file>) \\
       --provider <p> --model <m> [--effort <level>] [--fallback-model <m> [--fallback-provider <p>]] \\
-      [--mode ask|trust|auto] [--rates <in>,<out>] [--ceiling <usd>] \\
-      [--max-seconds 600] [--network off|full|allowlist] \\
+      [--allow push-branches,post-comments] [--rates <in>,<out>] [--ceiling <usd>] [--max-seconds 1800] \\
+      [--sandbox] [--mode ask|trust|auto] [--network off|full|allowlist] \\
       [--domain example.com]... [--port 443]... [--tool <id>]... [--repo owner/name]... [--backend systemd|launchd|cron] \\
       [--gate <program> [--gate-arg <arg>]... [--gate-timeout <seconds>] [--gate-fallback-minutes N] [--gate-fail-on <regex>]... [--gate-only-new]] \\
       [--gate-script <file> [--gate-interpreter sh|bash|python3|node]] [--yes]
@@ -142,7 +143,7 @@ Usage:
   keryx schedule add --work prs,issues,reviews --name <name> --every "<cadence>" \\
       --provider <p> --model <m> [--effort <level>] [--allow push-fixes,publish-reviews] [--repo owner/name] \\
       [--issue-label <label>] [--max-items 3] [--mode trust|auto] [--prompt "<notes>"] [--max-seconds 1800] [--yes]
-  keryx schedule edit <name> [any flag of "add" except --name] [--no-allow] [--no-issue-label] [--no-gate] [--no-tools] [--no-effort] [--no-fallback] [--no-rates] [--no-ceiling] [--yes]
+  keryx schedule edit <name> [any flag of "add" except --name] [--session|--sandbox] [--no-allow] [--no-issue-label] [--no-gate] [--no-tools] [--no-effort] [--no-fallback] [--no-rates] [--no-ceiling] [--yes]
   keryx schedule list
   keryx schedule show <name>
   keryx schedule pause <name>
@@ -167,7 +168,21 @@ model drops the old --rates and --effort, and a fallback that is now the same mo
 --effort sets how much the model reasons, one of the levels this model accepts; without it the
 model uses its own default.
 
-Permission mode (--mode, default ask): what the unattended run may do. Nobody is there to answer a
+Where it runs. By default a task runs in a new session of the project, in auto mode, with everything
+your own sessions have there: settings, rules, skills, hooks, MCP servers, folios, subagents, the
+network and the GitHub account selected for the project. It can change the project's files. Nobody is
+there to answer, so whatever auto mode would still ask about is denied. The session stays in the
+project: open it to read what happened or to go on. It sends nothing to GitHub unless --allow names it:
+  push-branches   push to branches other than the default one, open and edit pull requests
+  post-comments   post comments, and reviews as comments
+No permission merges, pushes to the default branch, approves, releases or publishes. keryx reads the
+commands to enforce this; a script or an MCP server that sends by itself is not seen.
+--sandbox runs the task in a read-only copy of these abilities instead: no changes to the project, and
+only the network and tools you grant. --mode, --network, --domain, --port, --tool and --repo belong to
+the sandbox and choose it. A schedule created before project sessions existed stays in the sandbox;
+"edit <name> --session" moves it, and "edit <name> --sandbox" moves it back.
+
+Permission mode in the sandbox (--mode, default ask): what the unattended run may do. Nobody is there to answer a
 prompt, so "ask" means every command that would need approval is DENIED (read-only calls and granted
 tools still run); "trust" runs non-destructive commands in the sandbox; "auto" runs every command in
 the sandbox except those that touch credentials or hit another hard floor.
@@ -474,12 +489,41 @@ function settingsFromArgs(args: readonly string[], prompt?: string, ownProvider?
   };
 }
 
+const SANDBOX_FLAGS = ["--mode", "--network", "--domain", "--port", "--tool", "--repo"];
+
+/** Takes `--allow` out of `settings.work`, where it is read, when it cannot be meant for work on code. */
+function allowOf(settings: ScheduleChanges): { readonly allow?: readonly SessionPermission[]; readonly rest: ScheduleChanges } {
+  const { work, ...others } = settings;
+  if (work == null) return { rest: settings };
+  const { allow, ...otherWork } = work;
+  if (allow?.some((entry) => (WORK_PERMISSIONS as readonly string[]).includes(entry))) throw new Error(`${WORK_PERMISSIONS.join(" and ")} belong to a schedule that works on code (add --work prs,issues,reviews), and this schedule is not one`);
+  return {
+    ...(allow !== undefined ? { allow: allow as unknown as readonly SessionPermission[] } : {}),
+    rest: Object.keys(otherWork).length > 0 ? { ...others, work: otherWork as NonNullable<ScheduleRequest["work"]> } : others,
+  };
+}
+
+/** Which place to run in `args` choose, if any. */
+function placeFromArgs(args: readonly string[]): "session" | "sandbox" | undefined {
+  if (args.includes("--session") && args.includes("--sandbox")) throw new Error("give either --session or --sandbox");
+  const grants = SANDBOX_FLAGS.filter((name) => names(args, name));
+  if (args.includes("--session") && grants.length > 0) throw new Error(`${grants.join(", ")} belong to the sandbox: a task in a project session has the project's own tools, network and GitHub account`);
+  return args.includes("--session") ? "session" : args.includes("--sandbox") || grants.length > 0 ? "sandbox" : undefined;
+}
+
+const ALLOW_NEEDS_SESSION = "--allow belongs to a task in a project session or to one that works on code; a task in the sandbox sends nothing";
+
 /** Parse `keryx schedule add` flags into a request. Missing required flags are reported together. */
 export function requestFromArgs(args: readonly string[], prompt?: string): ScheduleRequest {
-  const settings = settingsFromArgs(args, prompt);
   const isDigest = args.includes("--digest");
   const isReview = args.includes("--review-pr");
   const isWork = names(args, "--work");
+  const ordinary = !isDigest && !isReview && !isWork;
+  const given = settingsFromArgs(args, prompt);
+  const { allow, rest: settings } = ordinary ? allowOf(given) : { allow: undefined, rest: given };
+  if (!ordinary && (args.includes("--session") || args.includes("--sandbox"))) throw new Error("--session and --sandbox belong to an ordinary task, not to --digest, --review-pr or --work");
+  const session = ordinary && placeFromArgs(args) !== "sandbox";
+  if (ordinary && !session && allow !== undefined) throw new Error(ALLOW_NEEDS_SESSION);
   const missing = [
     ...(flag(args, "--name") === undefined ? ["--name"] : []),
     ...(settings.prompt === undefined && !isDigest && !isReview && !isWork ? ["--prompt (or --prompt-file)"] : []),
@@ -490,11 +534,11 @@ export function requestFromArgs(args: readonly string[], prompt?: string): Sched
   if (missing.length > 0) throw new Error(`missing ${missing.join(", ")} — see \`keryx schedule --help\``);
   if (settings.digest !== undefined && !isDigest) throw new Error("--topic and --memory-mb belong to a digest: add --digest");
   if (settings.review !== undefined && !isReview) throw new Error("--budget-minutes, --budget-tokens and --stall-minutes belong to a review: add --review-pr <url>");
-  if (settings.work !== undefined && !isWork) throw new Error("--issue-label, --max-items and --allow belong to a schedule that works on code: add --work prs,issues,reviews");
+  if (settings.work !== undefined && !isWork) throw new Error("--issue-label and --max-items belong to a schedule that works on code: add --work prs,issues,reviews");
   if (settings.gate != null && settings.gate.command === undefined && settings.gate.script === undefined) {
     throw new Error("--gate-arg, --gate-timeout, --gate-fallback-minutes, --gate-fail-on and --gate-only-new belong to a gate: add --gate <program> or --gate-script <file>");
   }
-  return { prompt: "", tools: [], repos: [], ...settings, name: flag(args, "--name")! } as ScheduleRequest;
+  return { prompt: "", ...(session ? { session: { allow: allow ?? [] } } : { tools: [], repos: [] }), ...settings, name: flag(args, "--name")! } as ScheduleRequest;
 }
 
 /** What `--no-<setting>` clears on an edit. */
@@ -512,13 +556,31 @@ export function storedScheduleRequest(projectRoot: string, name: string): Schedu
   return scheduleRequestOf(findSchedule(projectRoot, name));
 }
 
+/** What an edit's flags change about where an ordinary task runs and what it may send. */
+function sessionChange(current: ScheduleRequest, args: readonly string[], allow: readonly SessionPermission[] | undefined): ScheduleChanges {
+  const place = placeFromArgs(args);
+  if (current.session !== undefined && place === "sandbox" && !args.includes("--sandbox")) {
+    throw new Error("this task runs in a project session, which has the project's own tools, network and GitHub account. Add --sandbox to move it to the read-only sandbox");
+  }
+  const session = place === "session" || (place === undefined && current.session !== undefined);
+  if (!session) {
+    if (allow !== undefined) throw new Error(`${ALLOW_NEEDS_SESSION}. Add --session to move this task to a project session`);
+    return current.session !== undefined ? { session: null } : {};
+  }
+  return current.session === undefined || allow !== undefined ? { session: { allow: allow ?? current.session?.allow ?? [] } } : {};
+}
+
 /** `keryx schedule edit <name>` flags laid over the stored schedule. */
 export function editedRequest(current: ScheduleRequest, args: readonly string[], prompt?: string): ScheduleRequest {
-  const settings = settingsFromArgs(args, prompt, current.provider);
+  const ordinary = current.digest === undefined && current.review === undefined && current.work === undefined;
+  const given = settingsFromArgs(args, prompt, current.provider);
+  const { allow, rest } = ordinary ? allowOf(given) : { allow: undefined, rest: given };
+  const settings: ScheduleChanges = ordinary ? { ...rest, ...sessionChange(current, args, allow) } : rest;
+  if (!ordinary && (args.includes("--session") || args.includes("--sandbox"))) throw new Error("--session and --sandbox belong to an ordinary task, and this schedule is a digest, a review or work on code");
   if (args.includes("--name")) throw new Error("a schedule cannot be renamed — its timer and run history go by the name");
   if (settings.digest !== undefined && current.digest === undefined) throw new Error("--digest, --topic and --memory-mb belong to a digest, and this schedule is not one");
   if (settings.review !== undefined && current.review === undefined) throw new Error("--review-pr and its budgets belong to a review, and this schedule is not one");
-  if (settings.work !== undefined && current.work === undefined) throw new Error("--work, --issue-label, --max-items and --allow belong to a schedule that works on code, and this schedule is not one");
+  if (settings.work !== undefined && current.work === undefined) throw new Error("--work, --issue-label and --max-items belong to a schedule that works on code, and this schedule is not one");
   if (settings.gate !== undefined && current.gate === undefined && settings.gate?.command === undefined && settings.gate?.script === undefined) {
     throw new Error("this schedule has no gate: add --gate <program> or --gate-script <file>");
   }
@@ -609,7 +671,8 @@ async function showSubcommand(cwd: string, name: string | undefined, host: Sched
     console.log(more.length === 0 ? `    prompt: ${cardSafe(first!)}` : ["    prompt:", ...[first!, ...more].map((line) => `      ${cardSafe(line)}`)].join("\n"));
   }
   console.log(`    runner: ${a.dispatch.provider}/${a.dispatch.model}${a.dispatch.effort !== undefined ? `, reasoning effort ${a.dispatch.effort}` : ""}${a.dispatch.fallback !== undefined ? ` (fallback ${a.dispatch.fallback.provider}/${a.dispatch.fallback.model})` : ""}, permission mode ${a.dispatch.permissionMode}, ${a.dispatch.ceilingUsd === undefined ? "no ceiling" : `ceiling $${a.dispatch.ceilingUsd} (informational)`}, max ${a.dispatch.maxSeconds}s`);
-  console.log(
+  if (a.session !== undefined) for (const line of [...sessionCardLines(), ...sessionPermissionLines(a.session.allow)]) console.log(`    ${cardSafe(line)}`);
+  else console.log(
     `    network: ${a.grants.network}${a.grants.network === "allowlist" ? ` [${a.grants.domains.join(", ")}] port ${a.grants.ports !== undefined && a.grants.ports.length > 0 ? a.grants.ports.join("/") : "443/80 default"}` : ""}; ` +
       `granted tools: ${a.grants.tools.join(", ") || "none"}; repos: ${a.grants.repos.join(", ") || "none"}`,
   );

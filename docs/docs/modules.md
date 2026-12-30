@@ -834,7 +834,7 @@ worktree on branch `trigger/<flow>-<task>` (committed, never pushed) —
 network off, home hidden, allow-listed env) and refuses to start without it,
 `"ask"` is read-only, and `"auto"` is rejected outright; `agent-task` (only
 ever created by `schedule add`/`/schedule`) is a free-form scheduled agent
-turn with a report on disk. Unattended means every call that would ask is
+turn with a report on disk: in a session of the project (`commands/trigger-session.ts`, `commands/scheduled-session.ts`), or in the sandbox. In the sandbox unattended means every call that would ask is
 denied and recorded, the saved shell allowlist and project permission mode are
 ignored, there are no web/MCP/subagent/ask_user tools, and a text floor
 (defence in depth, not the boundary — see [limitations](limitations.md))

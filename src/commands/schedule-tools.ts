@@ -28,6 +28,7 @@ import { GATE_SCRIPT_INTERPRETERS, type GateScriptInterpreter } from "../trigger
 import { REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "../lib/reasoning-effort";
 import { cardSafe } from "../lib/card-safe";
 import { WORK_MAX_ITEMS, WORK_PERMISSIONS, WORK_SOURCES } from "../trigger/work-config";
+import { SESSION_PERMISSIONS } from "../trigger/session-config";
 import type { ScheduleHost } from "../trigger/install";
 import { parseCadence } from "../trigger/cron";
 import { describeOnce, parseOnce } from "../trigger/once";
@@ -40,6 +41,7 @@ import {
   findSchedule,
   listSchedules,
   nestedAgentScheduleRefusal,
+  scheduleMode,
   scheduleRequestOf,
   withScheduleChanges,
   type DraftContext,
@@ -133,6 +135,32 @@ function workFromToolInput(value: unknown): { readonly work?: NonNullable<Schedu
   return { work: raw as unknown as NonNullable<ScheduleRequest["work"]> };
 }
 
+/**
+ * Where an ordinary task runs, from the model's `session` and `sandbox`. The sandbox's settings without the sandbox are
+ * an error: dropped, the operator would get a task that may do more than the one they described.
+ */
+function placeFromToolInput(input: Record<string, unknown>, stored: ScheduleRequest | undefined): { readonly change: ScheduleChanges } | { readonly error: string } {
+  const { session, sandbox } = input;
+  const own = stored?.digest !== undefined || stored?.review !== undefined || stored?.work !== undefined || (stored === undefined && input["work"] != null);
+  if (own) return session == null && sandbox !== true ? { change: {} } : { error: "session and sandbox belong to an ordinary task, not to a digest, a review or work on code" };
+  if (sandbox !== undefined && typeof sandbox !== "boolean") return { error: "sandbox: must be true or false" };
+  if (session != null && (typeof session !== "object" || Array.isArray(session))) return { error: "session: must be an object" };
+  const raw = (session ?? {}) as Record<string, unknown>;
+  const unknown = Object.keys(raw).filter((k) => k !== "allow");
+  if (unknown.length > 0) return { error: `session: unknown field ${unknown.join(", ")}` };
+  if (raw["allow"] !== undefined && !Array.isArray(raw["allow"])) return { error: "session.allow: must be a list" };
+  if (session != null && sandbox === true) return { error: "give either session or sandbox: true" };
+  const wasSandbox = stored !== undefined && stored.session === undefined;
+  if (sandbox === true || (wasSandbox && session == null && sandbox !== false)) return { change: stored?.session !== undefined ? { session: null } : {} };
+  const grants = ["network", "domains", "ports", "tools", "repos"].filter((field) => (Array.isArray(input[field]) ? (input[field] as unknown[]).length > 0 : input[field] !== undefined));
+  if (input["permissionMode"] !== undefined && input["permissionMode"] !== "auto") grants.unshift("permissionMode");
+  if (grants.length > 0) {
+    return { error: `${grants.join(", ")}: only for a task in the sandbox (sandbox: true). A task in a project session already has the project's own tools, the network and the project's GitHub account; leave ${grants.length === 1 ? "it" : "them"} out` };
+  }
+  const allow = (raw["allow"] ?? stored?.session?.allow ?? []) as NonNullable<NonNullable<ScheduleRequest["session"]>["allow"]>;
+  return { change: { session: { allow } } };
+}
+
 function fallbackFromToolInput(value: unknown, provider: string): { readonly value?: NonNullable<ScheduleRequest["fallback"]> } | { readonly error: string } {
   if (value === undefined || value === null) return {};
   const raw = value as { provider?: unknown; model?: unknown };
@@ -192,9 +220,13 @@ export function requestFromToolInput(input: Record<string, unknown>, binding: Sc
   const defaults = binding.defaults?.();
   const read = settingsFromToolInput(input, defaults?.provider);
   if ("error" in read) return read;
+  const place = placeFromToolInput(input, undefined);
+  if ("error" in place) return place;
   const { work } = read.settings;
   if (work != null && work.sources === undefined) return { error: `work.sources: must list one or more of ${WORK_SOURCES.join(", ")}` };
-  const request = { tools: [], repos: [], ...(work != null ? { permissionMode: "trust" as const } : {}), ...defaults, ...read.settings, name: str(input["name"]) };
+  const { permissionMode, tools, repos, ...settings } = read.settings;
+  const sandboxed = { tools: tools ?? [], repos: repos ?? [], ...(permissionMode !== undefined ? { permissionMode } : work != null ? { permissionMode: "trust" as const } : {}) };
+  const request = { ...defaults, ...settings, ...(place.change.session !== undefined ? place.change : sandboxed), name: str(input["name"]) };
   const missing = (["name", "cadence", "prompt", "provider", "model"] as const).filter((field) => request[field] === undefined);
   if (missing.length > 0) return { error: `missing ${missing.join(", ")} — ask the operator for what you do not know` };
   return request as ScheduleRequest;
@@ -215,7 +247,12 @@ function editedFromToolInput(input: Record<string, unknown>, projectRoot: string
     const current = scheduleRequestOf(findSchedule(projectRoot, name));
     const read = settingsFromToolInput(input, current.provider);
     if ("error" in read) return read;
-    return withScheduleChanges(current, { ...cleared, ...read.settings });
+    const place = placeFromToolInput(input, current);
+    if ("error" in place) return place;
+    // The mode of a project session is fixed: the model may name it, but it is no setting of the request.
+    const { permissionMode, ...settings } = read.settings;
+    const inSession = place.change.session != null;
+    return withScheduleChanges(current, { ...cleared, ...settings, ...(permissionMode !== undefined && !inSession ? { permissionMode } : {}), ...place.change });
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
   }
@@ -250,19 +287,34 @@ const SETTING_PROPERTIES = {
     description: "optional: only prices the report; without it the cost reads \"cost unknown\"",
   },
   ceilingUsd: { type: "number", description: "optional, informational: a run over it is reported \"over the ceiling\" and never stopped" },
-  maxSeconds: { type: "number", description: "per-run wall-clock limit (default 600)" },
+  maxSeconds: { type: "number", description: "per-run wall-clock limit (default 1800 in a project session, 600 in the sandbox)" },
+  session: {
+    type: "object",
+    description:
+      "the default for a new task: it runs in a new session of this project, in auto mode, with everything the project's sessions have (settings, rules, skills, hooks, MCP servers, " +
+      "files, folios, subagents, network, the project's GitHub account). It can change the project and update a folio (`.keryx/folios/<name>.html`). Name it only to set `allow`, or on an edit to move a sandboxed task here",
+    properties: {
+      allow: {
+        type: "array",
+        items: { type: "string", enum: [...SESSION_PERMISSIONS] },
+        description: "what it may send to GitHub WITHOUT asking, the whole list: push-branches (not the default branch; also pull requests), post-comments (also reviews as comments). Default nothing. Set it only when the operator said so for this task",
+      },
+    },
+    additionalProperties: false,
+  },
+  sandbox: { type: "boolean", description: "true: a read-only task instead. It cannot change the project or write a folio, and has only the `permissionMode`, `network`, `tools` and `repos` given here. Use it when the operator wants a task that only looks" },
   permissionMode: {
     type: "string",
     enum: ["ask", "trust", "auto"],
     description:
-      "ask (default): every command that needs approval is DENIED, since nobody answers an unattended run; " +
+      "only with sandbox: true, or for work. ask (default): every command that needs approval is DENIED, since nobody answers an unattended run; " +
       "trust: non-destructive commands run in the sandbox; auto: every command runs in the sandbox except credential-touching ones",
   },
   network: {
     type: "string",
     enum: ["off", "full", "allowlist"],
     description:
-      'the scheduled agent\'s shell network; default off. "allowlist" (Linux only) reaches only `domains`, through a ' +
+      'only with sandbox: true. The scheduled agent\'s shell network; default off. "allowlist" (Linux only) reaches only `domains`, through a ' +
       "loopback proxy keryx runs, and governs only the agent's shell_exec calls — never the model call or granted tools.",
   },
   domains: {
@@ -277,7 +329,7 @@ const SETTING_PROPERTIES = {
       'only meaningful when network is "allowlist": restricts every domain to these ports. Default (omitted): 443 for ' +
       "CONNECT/HTTPS, 80 for plain HTTP — the allowlist restricts host AND port, not every port on an allowed host.",
   },
-  tools: { type: "array", items: { type: "string", enum: GRANTED_TOOL_CATALOGUE.map((s) => s.id) } },
+  tools: { type: "array", items: { type: "string", enum: GRANTED_TOOL_CATALOGUE.map((s) => s.id) }, description: "only with sandbox: true: read-only GitHub tools. A project session uses `gh` itself" },
   repos: { type: "array", items: { type: "string" }, description: "owner/name repositories the granted tools may touch" },
   gate: {
     type: "object",
@@ -341,8 +393,8 @@ export function scheduleTools(binding: ScheduleToolBinding): InteractiveTool[] {
     draft: () => ReturnType<typeof draftSchedule>,
     title?: string,
   ): ReturnType<Confirmation> => {
-    const unasked = unattendedOriginRefusal(ctx?.workOrigin?.current(), request.permissionMode);
-    if (unasked !== undefined) return { error: unasked };
+    const unasked = unattendedOriginRefusal(ctx?.workOrigin?.current(), scheduleMode(request));
+    if (unasked !== undefined) return { error: request.session !== undefined ? `${unasked}. A project session always runs in auto mode: for mode ask, give sandbox: true` : unasked };
     // A gate script acts without asking in every permission mode, so the same origins may not bring one.
     if (newGate && unattendedOriginRefusal(ctx?.workOrigin?.current(), "auto") !== undefined) {
       return {
@@ -355,7 +407,7 @@ export function scheduleTools(binding: ScheduleToolBinding): InteractiveTool[] {
     if (!drafted.ok) return { error: drafted.problems.join("; ") };
     const token = randomUUID();
     drafts.set(token, { input: key(input), draft: drafted.draft });
-    return { card: [...drafted.draft.card, ...unattendedOriginNote(ctx?.workOrigin?.current(), request.permissionMode)], token, ...(title !== undefined ? { title } : {}) };
+    return { card: [...drafted.draft.card, ...unattendedOriginNote(ctx?.workOrigin?.current(), scheduleMode(request))], token, ...(title !== undefined ? { title } : {}) };
   };
   /** The draft this exact call was confirmed for, once. */
   const confirmed = (input: Record<string, unknown>, token: string | undefined): ScheduleDraft | undefined => {
@@ -370,10 +422,9 @@ export function scheduleTools(binding: ScheduleToolBinding): InteractiveTool[] {
       description:
         "Propose a SCHEDULED background task: keryx runs an unattended agent on `prompt` at `cadence` and leaves a report " +
         "the operator reads later (the shell's Schedules section, /schedules). The operator ALWAYS sees a confirmation card " +
-        "(cadence and next runs, prompt, runner, budget, network, granted tools with the account they act as, what gets " +
-        "installed) and must say yes — you cannot confirm it. Granted tools run the operator's own credentials OUTSIDE the " +
-        "sandbox and return only redacted output; grant only what the task needs. Ask the operator which permission mode the " +
-        "unattended run uses (ask, trust or auto). Rates and a ceiling are optional: cost is reported, never a limit." +
+        "(cadence and next runs, prompt, runner, budget, where it runs, the account it acts as, what it may send, what gets " +
+        "installed) and must say yes — you cannot confirm it. The task runs in a session of this project in auto mode, unless " +
+        "you set `sandbox`. It sends nothing to GitHub unless `session.allow` names it: when the task needs that, ask the operator first. Rates and a ceiling are optional: cost is reported, never a limit." +
         (binding.openEditor === undefined ? "" : " Here, prefer schedule_editor: use this tool only when the operator asks to store the schedule straight from the chat, or schedule_editor is refused."),
       inputSchema: {
         type: "object",

@@ -37,6 +37,10 @@ export type ShellEvent =
   | ({ type: "request_usage"; usage: ReviewUsageCounts } & RequestIdentity)
   | { readonly type: "turn_start"; readonly prompt: string; readonly provider: string; readonly model: string }
   | { readonly type: "assistant"; readonly text: string }
+  /** The stored session a scheduled run works in, so its record can name it. */
+  | { readonly type: "session"; readonly id: string }
+  /** A scheduled run was refused an action, with the reason the agent got. */
+  | { readonly type: "denied"; readonly name: string; readonly reason: string }
   | { readonly type: "tool_call"; readonly name: string; readonly input: string }
   | { readonly type: "tool_result"; readonly name: string; readonly isError: boolean; readonly output: string }
   | { readonly type: "usage"; readonly usage: ShellEventUsage }
@@ -104,6 +108,9 @@ export function serializeShellEvent(event: ShellEvent, fieldLimit: number = FIEL
       break;
     case "assistant":
       redacted = { ...event, text: safe(event.text) };
+      break;
+    case "denied":
+      redacted = { ...event, reason: safe(event.reason) };
       break;
     case "tool_call":
       redacted = { ...event, input: safe(event.input) };

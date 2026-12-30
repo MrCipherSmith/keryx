@@ -127,7 +127,7 @@ const CEILINGS_BY_KEY = {
   "platform/claude-md-management": 111,
   "platform/condition-watch": 124,
   "platform/hookify": 125,
-  "platform/scheduled-tasks": 96,
+  "platform/scheduled-tasks": 95,
   "quality/api-truth": 226,
   "quality/changelog": 104,
   "quality/db-migrate": 87,

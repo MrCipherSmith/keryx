@@ -5,8 +5,21 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+Before you update:
+
+- Scheduled tasks you already have stay in the read-only sandbox. To give one the project's abilities, open it in Keryx Desktop and set **Where it runs** to **In a project session**, or run `keryx schedule edit <name> --session`.
+- `keryx schedule add` without `--sandbox` or a sandbox option now creates a task that can change the project. Read the card.
+
+### Added
+
+- A scheduled task can run in its own session of the project, in auto mode, and this is the default for a new task. It has the project's settings, rules, skills, hooks, MCP servers, folios, subagents, network and selected GitHub account, and it can change the project. The session is stored, so you can open it and go on. `--sandbox` keeps the read-only task.
+- What such a task may send to GitHub is allowed for each task separately, and nothing is allowed at first: `--allow push-branches` and `--allow post-comments`, or two boxes in Keryx Desktop. No permission merges, pushes to the default branch, approves, releases or publishes. keryx enforces this by reading the commands, so a script or an MCP server that sends by itself is not seen.
+- A new run outcome, `blocked`: the agent finished but reported that it could not do the task. Such runs were recorded as `ok`. Keryx Desktop shows **needs you**.
+
 ### Fixed
 
+- A scheduled task and a digest use the GitHub account selected for the project. They used the one `gh` had active, so a private repository looked empty.
+- A scheduled task whose account cannot read a repository it was granted now fails with the reason. It reported that there was nothing.
 - A session started from the Hub now works in a large checkout. The limit was 10,000 files or 20 MiB, so the checkout was reported as `checkout-unavailable`; it is now 50,000 files or 2 GiB, and files that did not change are not read again at every step. The limit for the changes a session sends to the Hub stays at 5,000 files and 20 MiB.
 
 ## [1.1.0] - 2026-12-30

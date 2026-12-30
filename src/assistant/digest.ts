@@ -135,6 +135,7 @@ const BOOKKEEPING = new Set<string>(["reserved", "reservation-resolved"]);
 // Maps, not objects: the key comes from a file, and "constructor" must not find anything.
 const FAILED_WORDS = new Map<string, string>([
   ["failed", "failed"],
+  ["blocked", "could not do the task without you"],
   ["budget-refused", "stopped by its spend limit"],
   ["dispatch-refused", "not started"],
   ["gate-unreachable", "not started, its check could not reach the service"],

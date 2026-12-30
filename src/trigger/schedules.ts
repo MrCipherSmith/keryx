@@ -70,6 +70,7 @@ import { cardSafe } from "../lib/card-safe";
 import {
   normalizeWorkConfig, workCardLines, workPermissionLines, WORK_DEFAULT_MAX_SECONDS, WORK_TOOL_IDS, type WorkConfig, type WorkPermission, type WorkSource,
 } from "./work-config";
+import { normalizeSessionConfig, SESSION_DEFAULT_MAX_SECONDS, sessionCardLines, sessionPermissionLines, type SessionConfig, type SessionPermission } from "./session-config";
 import { reviewRepositories } from "../review/board-github";
 import { projectGithubEnvironment } from "../review/project-github-env";
 
@@ -144,6 +145,12 @@ export interface ScheduleRequest {
    * send to GitHub without asking; empty or absent means nothing. `prompt` is optional standing notes.
    */
   readonly work?: { readonly sources: readonly WorkSource[]; readonly issueLabel?: string; readonly maxItems?: number; readonly allow?: readonly WorkPermission[] };
+  /**
+   * Run in a new session of the project, in auto mode, with everything the project's own sessions have. `allow` is what
+   * it may send to GitHub without asking; empty or absent means nothing. Absent: the read-only sandbox, where
+   * `permissionMode`, `network`, `domains`, `ports`, `tools` and `repos` say what the run may do. They do not apply here.
+   */
+  readonly session?: { readonly allow?: readonly SessionPermission[] };
   /**
    * Flow 562: a command run before each model turn to find work (`../trigger/gate.ts`).
    * `command[0]` is a program on PATH or an absolute path; the rest are its arguments,
@@ -247,7 +254,8 @@ const SCHEDULE_MODE_CARD_NOTE: Readonly<Record<"ask" | "trust" | "auto", string>
 };
 
 /** A review runs in the review-autonomous profile (trust, inside the OS sandbox), and work has to edit; other schedules default to read-only. */
-function scheduleMode(request: ScheduleRequest): "ask" | "trust" | "auto" {
+export function scheduleMode(request: Pick<ScheduleRequest, "permissionMode" | "review" | "work" | "session">): "ask" | "trust" | "auto" {
+  if (request.session !== undefined) return "auto";
   return request.permissionMode ?? (request.review !== undefined || request.work !== undefined ? "trust" : "ask");
 }
 
@@ -269,8 +277,28 @@ function runnerForEdit(install: ConfirmedRunner | undefined, now: ConfirmedRunne
   return install !== undefined && install.argv.filter((token) => !SAFE_BUN_SPAWN_ARGS.includes(token)).every((file) => existsSync(file)) ? install : now;
 }
 
+/** The settings of the sandbox a request names although it runs in a project session. */
+function sandboxSettingsOf(request: ScheduleRequest): string[] {
+  const list = (["domains", "ports", "tools", "repos"] as const).filter((field) => (request[field]?.length ?? 0) > 0);
+  return [
+    ...(request.permissionMode !== undefined && request.permissionMode !== "auto" ? ["permissionMode"] : []),
+    ...(request.network !== undefined && request.network !== "full" ? ["network"] : []),
+    ...list,
+  ];
+}
+
+/**
+ * The PATH a project session is given. A timer starts with a bare one, where the programs the operator's own sessions
+ * use (`gh`, `node`) are not found. A folder inside the project is left out: an agent could put a program there.
+ */
+function sessionPath(projectRoot: string): string | undefined {
+  const dirs = (process.env["PATH"] ?? "").split(path.delimiter).filter((dir) => path.isAbsolute(dir) && !/[\p{Cc}]/u.test(dir) && !resolvesInsideProject(projectRoot, dir));
+  return dirs.length > 0 ? [...new Set(dirs)].join(path.delimiter) : undefined;
+}
+
 async function buildDraft(asked: ScheduleRequest, ctx: DraftContext, editing: StoredSchedule | undefined): Promise<DraftResult> {
-  const request: ScheduleRequest = asked.work === undefined ? asked : { ...asked, maxSeconds: asked.maxSeconds ?? WORK_DEFAULT_MAX_SECONDS };
+  const ownSeconds = asked.work !== undefined ? WORK_DEFAULT_MAX_SECONDS : asked.session !== undefined ? SESSION_DEFAULT_MAX_SECONDS : undefined;
+  const request: ScheduleRequest = ownSeconds === undefined ? asked : { ...asked, maxSeconds: asked.maxSeconds ?? ownSeconds, ...(asked.session !== undefined ? { network: asked.network ?? "full" } : {}) };
   const now = (ctx.now ?? (() => new Date()))();
   const oneTime = parseOnce(request.cadence, now);
   const cadence = oneTime ?? parseCadence(request.cadence);
@@ -284,6 +312,11 @@ async function buildDraft(asked: ScheduleRequest, ctx: DraftContext, editing: St
   const tools = isDigest && (request.tools ?? []).length === 0 ? [...DIGEST_TOOL_IDS] : [...new Set([...(request.tools ?? []), ...(request.work !== undefined ? WORK_TOOL_IDS : [])])];
   const problems: string[] = [];
   const repos = [...(request.repos ?? [])];
+  const session: SessionConfig | undefined = request.session === undefined ? undefined : normalizeSessionConfig(request.session);
+  if (session !== undefined) {
+    const sandboxed = sandboxSettingsOf(request);
+    if (sandboxed.length > 0) problems.push(`session: ${sandboxed.join(", ")} belong${sandboxed.length === 1 ? "s" : ""} to a sandboxed task. A task in a project session has the project's own tools, network and GitHub account; leave ${sandboxed.length === 1 ? "it" : "them"} out, or choose the sandbox`);
+  }
   if ((isDigest || request.work !== undefined) && repos.length === 0) {
     // The project's own repository (`origin` first), shown on the card. Never a fixed one: it would be somebody else's.
     const own = (await reviewRepositories(ctx.projectRoot).catch(() => []))[0];
@@ -336,7 +369,10 @@ async function buildDraft(asked: ScheduleRequest, ctx: DraftContext, editing: St
   // M1: the keryx the timer will run is recorded now, signed with the entry, and reused by
   // every later install and resume. Like a granted binary, it may not come from the
   // project: an agent can edit the project's source, and the timer would then run its edit.
-  const runnerNow = editing !== undefined ? runnerForEdit(editing.install, currentRunner(ctx.host ?? {})) : currentRunner(ctx.host ?? {});
+  const runner = editing !== undefined ? runnerForEdit(editing.install, currentRunner(ctx.host ?? {})) : currentRunner(ctx.host ?? {});
+  const pinnedPath = session === undefined ? undefined : (runner.env["PATH"] ?? sessionPath(ctx.projectRoot));
+  const { PATH: _path, ...runnerEnv } = runner.env;
+  const runnerNow: ConfirmedRunner = { argv: runner.argv, env: { ...runnerEnv, ...(pinnedPath !== undefined ? { PATH: pinnedPath } : {}) } };
   // The flags keryx passes to bun are not files: resolved against the cwd (the project), they would always look inside it.
   const insideRunner = runnerNow.argv.filter((token) => !SAFE_BUN_SPAWN_ARGS.includes(token)).find((file) => resolvesInsideProject(ctx.projectRoot, file));
   if (insideRunner !== undefined) {
@@ -367,9 +403,14 @@ async function buildDraft(asked: ScheduleRequest, ctx: DraftContext, editing: St
     }
   }
   const accountOf = ctx.accountOf ??
-    // Work runs as the account selected for this project; other schedules run as the one `gh` has active.
-    defaultAccountOf(async () => (request.work !== undefined ? projectGithubEnvironment(ctx.projectRoot) : process.env));
+    // A run acts as the account selected for this project, not as the one `gh` happens to have active.
+    defaultAccountOf(() => projectGithubEnvironment(ctx.projectRoot));
   const accounts: string[] = [];
+  if (session !== undefined) {
+    // Shown before the yes: whose GitHub access the session has. A project without GitHub, or a computer without gh, has none to show.
+    const gh = resolve("gh");
+    if (gh !== undefined) accounts.push(`gh: ${(await accountOf("gh", gh).catch(() => undefined)) ?? "unknown (could not ask it)"}`);
+  }
   for (const [program, bin] of Object.entries(bins)) {
     const account = await accountOf(program, bin).catch(() => undefined);
     accounts.push(`${program}: ${account ?? "unknown (could not ask it)"}`);
@@ -417,6 +458,7 @@ async function buildDraft(asked: ScheduleRequest, ctx: DraftContext, editing: St
       : {}),
     ...(gate !== undefined ? { gate } : {}),
     ...(work !== undefined ? { work } : {}),
+    ...(session !== undefined ? { session } : {}),
   };
   const entry: Record<string, unknown> = {
     name: request.name,
@@ -434,7 +476,7 @@ async function buildDraft(asked: ScheduleRequest, ctx: DraftContext, editing: St
   if (plan.problem !== undefined) return { ok: false, problems: [`cadence: ${plan.problem}`] };
   const linger = plan.backend === "systemd" ? await lingerStatus(host) : "n/a";
   const nextRuns = nextFireRuns(fire, now, 3);
-  const input: CardInput = { request, tools, repos, once, cron: cadence.cron, phrase: cadence.phrase, nextRuns, bins, binDigests, wrappers, accounts, plan, linger, gate, work };
+  const input: CardInput = { request, tools, repos, once, cron: cadence.cron, phrase: cadence.phrase, nextRuns, bins, binDigests, wrappers, accounts, plan, linger, gate, work, session, path: runnerNow.env["PATH"] };
   const draft: Omit<ScheduleDraft, "card" | "edit"> = { entry, cron: cadence.cron, nextRuns, plan, linger };
   if (editing === undefined) return { ok: true, draft: { ...draft, card: renderCard(input) } };
   const edited = renderEditCard(await storedCardInput(ctx, editing, now), input, editing.enabled);
@@ -464,6 +506,8 @@ async function storedCardInput(ctx: DraftContext, entry: StoredSchedule, now: Da
     linger: "n/a",
     gate: entry.action.gate,
     work: entry.action.work,
+    session: entry.action.session,
+    path: entry.install?.env["PATH"],
   };
 }
 
@@ -473,7 +517,7 @@ async function storedCardInput(ctx: DraftContext, entry: StoredSchedule, now: Da
  */
 export function scheduleRequestOf(entry: StoredSchedule): ScheduleRequest {
   const { action, fire } = entry;
-  const { dispatch, grants, digest, review, gate, work } = action;
+  const { dispatch, grants, digest, review, gate, work, session } = action;
   const request: ScheduleRequest = {
     name: entry.name,
     cadence: fire.once ?? fire.cron,
@@ -485,12 +529,11 @@ export function scheduleRequestOf(entry: StoredSchedule): ScheduleRequest {
     ...(dispatch.rates !== undefined ? { rates: dispatch.rates } : {}),
     ...(dispatch.ceilingUsd !== undefined ? { ceilingUsd: dispatch.ceilingUsd } : {}),
     maxSeconds: dispatch.maxSeconds,
-    permissionMode: dispatch.permissionMode,
-    network: grants.network,
+    // A project session has no such choices.
+    ...(session !== undefined ? { session: { allow: session.allow } } : { permissionMode: dispatch.permissionMode, network: grants.network }),
     ...(grants.domains.length > 0 ? { domains: grants.domains } : {}),
     ...(grants.ports !== undefined ? { ports: grants.ports } : {}),
-    tools: grants.tools,
-    repos: grants.repos,
+    ...(session !== undefined ? {} : { tools: grants.tools, repos: grants.repos }),
     ...(digest !== undefined ? { digest: { topic: digest.topic, memoryLimitMb: digest.memoryLimitMb } } : {}),
     ...(review !== undefined ? { review } : {}),
     // Its repository is `repos`, above.
@@ -529,6 +572,10 @@ export function withScheduleChanges(base: ScheduleRequest, changes: ScheduleChan
   if ((changes.network ?? base.network) !== "allowlist") {
     delete next["domains"];
     delete next["ports"];
+  }
+  // What the other place to run in was given says nothing about the new one.
+  if (changes.session !== undefined && (changes.session !== null) !== (base.session !== undefined)) {
+    for (const field of ["permissionMode", "network", "domains", "ports", "tools", "repos"]) delete next[field];
   }
   for (const [key, value] of Object.entries(changes)) {
     if (value === null) delete next[key];
@@ -600,6 +647,9 @@ interface CardInput {
   linger: ScheduleDraft["linger"];
   gate: AgentTaskGate | undefined;
   work: WorkConfig | undefined;
+  session: SessionConfig | undefined;
+  /** The PATH pinned into the timer, for a project session. */
+  path: string | undefined;
 }
 
 /** One setting on the card. `compare` decides whether an edit changes it, when its lines do not say it all. */
@@ -685,7 +735,7 @@ function cardSections(input: CardInput): CardSection[] {
             ],
           }
         : { label: promptLabel, lines: promptLines.length === 1 ? [`${promptLabel}: ${promptLines[0]}`] : [`${promptLabel}:`, ...promptLines.map((line) => `  | ${line}`)] };
-  const { work } = input;
+  const { work, session } = input;
   return [
     {
       label: "cadence",
@@ -703,11 +753,17 @@ function cardSections(input: CardInput): CardSection[] {
           { label: "what it sends without asking", lines: workPermissionLines(work.allow) },
         ]
       : []),
+    ...(session !== undefined
+      ? [
+          { label: "where it runs", lines: [...sessionCardLines(), `  GitHub account: ${input.accounts.join("; ") || "none (gh is not installed)"}`] },
+          { label: "what it sends without asking", lines: sessionPermissionLines(session.allow) },
+        ]
+      : []),
     task,
     {
       label: "runner",
       lines: [
-        `runner: ${request.provider}/${request.model}${request.effort !== undefined ? `, reasoning effort ${request.effort}` : ""}, permission mode ${scheduleMode(request)}${SCHEDULE_MODE_CARD_NOTE[scheduleMode(request)]}`,
+        `runner: ${request.provider}/${request.model}${request.effort !== undefined ? `, reasoning effort ${request.effort}` : ""}, permission mode ${scheduleMode(request)}${session !== undefined ? "" : SCHEDULE_MODE_CARD_NOTE[scheduleMode(request)]}`,
       ],
     },
     ...(request.fallback !== undefined
@@ -730,7 +786,7 @@ function cardSections(input: CardInput): CardSection[] {
         }; max ${request.maxSeconds ?? DEFAULT_AGENT_TASK_MAX_SECONDS}s per ${work !== undefined ? "item" : "run"}`,
       ],
     },
-    {
+    ...(session !== undefined ? [] : [{
       label: "network",
       lines: [
         `network: ${
@@ -741,7 +797,7 @@ function cardSections(input: CardInput): CardSection[] {
               : "off (the agent's shell has no network)"
         }`,
       ],
-    },
+    } satisfies CardSection,
     {
       label: "granted tools",
       lines: [
@@ -761,7 +817,7 @@ function cardSections(input: CardInput): CardSection[] {
         ...(tools.length > 0 ? [`  repositories: ${input.repos.join(", ")}`, `  account: ${input.accounts.join("; ") || "unknown"}`] : []),
       ],
       compare: [tools, input.repos, input.accounts.join("; "), Object.entries(input.binDigests).map(([program, pin]) => [program, input.bins[program], pinnedContent(pin)])],
-    },
+    } satisfies CardSection]),
     ...(input.gate !== undefined
       ? [{ label: "gate", lines: gateCardLines(input.gate), compare: { ...input.gate, pin: pinnedContent(input.gate.pin), argPins: Object.entries(input.gate.argPins ?? {}).map(([i, pin]) => [i, pinnedContent(pin)]) } }]
       : []),
@@ -770,8 +826,8 @@ function cardSections(input: CardInput): CardSection[] {
       lines:
         digest !== undefined
           ? ["install: none — `keryx serve` runs this schedule (there is no OS timer); keep `keryx serve` running"]
-          : [`install: ${plan.backend} — ${plan.location}`, `runs: ${plan.execStart}`, lingerLine],
-      compare: digest !== undefined ? "serve" : [plan.backend, plan.location, plan.execStart],
+          : [`install: ${plan.backend} — ${plan.location}`, `runs: ${plan.execStart}`, ...(input.path !== undefined ? [`with your PATH: ${input.path}`] : []), lingerLine],
+      compare: digest !== undefined ? "serve" : [plan.backend, plan.location, plan.execStart, input.path],
     },
   ];
 }

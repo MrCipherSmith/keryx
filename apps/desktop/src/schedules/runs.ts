@@ -15,6 +15,7 @@ export function runLabel({ outcome }: Pick<DesktopScheduleRun, "outcome">): RunL
     case "skipped-no-work": return { tone: "neutral", text: "nothing new" };
     case "no-op": case "lock-refused": return { tone: "neutral", text: "skipped" };
     case "failed": return { tone: "danger", text: "failed", problem: true };
+    case "blocked": return { tone: "warn", text: "needs you", problem: true };
     case "budget-refused": case "dispatch-refused": return { tone: "danger", text: "did not start", problem: true };
     case "gate-unreachable": case "gate-failed": return { tone: "warn", text: "check failed", problem: true };
     default: return { tone: "neutral", text: outcome };
