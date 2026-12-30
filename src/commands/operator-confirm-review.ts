@@ -102,7 +102,7 @@ function shownBody(text: string): { lines: string[] } | { refusal: string } {
  * The pull request as the tracker reports it; when the tracker has no answer, its head alone from
  * `git ls-remote origin refs/pull/<n>/head`, so a moved head is still seen before a round completes or publishes.
  */
-const trackerPrLookup: PrLookup = withGitHeadFallback(
+export const trackerPrLookup: PrLookup = withGitHeadFallback(
   async (ref) => ((await githubAdapter.detect()) ? githubAdapter.prStatus(ref) : null),
   (ref) => gitPullHead(defaultGitRunner(process.cwd(), { timeoutMs: 20_000 }), ref),
 );

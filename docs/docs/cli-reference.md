@@ -3327,12 +3327,18 @@ keryx schedule add --digest --name <name> --every "<cadence>" \
 keryx schedule add --review-pr <pull request URL> --name <name> --every "<cadence>" \
     --provider <p> --model <m> [--rates <in>,<out>] [--ceiling <usd>] \
     [--budget-minutes N] [--budget-tokens N] [--stall-minutes 10] [--max-seconds N] [--yes]
+keryx schedule add --work prs,issues,reviews --name <name> --every "<cadence>" \
+    --provider <p> --model <m> [--allow push-fixes,publish-reviews] [--repo owner/name] \
+    [--issue-label <label>] [--max-items 3] [--mode trust|auto] [--prompt "<notes>"] [--max-seconds 1800] [--yes]
 keryx schedule list
 keryx schedule show <name>
 keryx schedule pause <name>
 keryx schedule resume <name>
 keryx schedule run <name>
 keryx schedule remove <name> [--yes]
+keryx schedule proposals [--all] [--json]
+keryx schedule publish <id>
+keryx schedule discard <id>
 ```
 
 | Subcommand | Description |
@@ -3344,6 +3350,9 @@ keryx schedule remove <name> [--yes]
 | `resume <name>` | Re-enable both. No new confirmation is asked, so resume first checks that the entry still carries this machine's signature and that every granted binary still matches its pin, and refuses with the reason otherwise. It reinstalls the keryx recorded when you confirmed the card, never the one running `resume`. |
 | `run <name>` | One pass now (`keryx trigger run --schedule <name>`: local schedules only). |
 | `remove <name>` | After a confirmation, uninstall the timer and delete the entry. keryx deletes only files that carry its `# keryx-managed <projecthash> <name>` header. Anything else found at those paths is left untouched and named. |
+| `proposals` | The results of `--work` schedules that wait for your decision; `--all` adds the decided ones, `--json` prints the stored records. |
+| `publish <id>` | Show everything one result would send (for a fix: the target branch, the commit message, the commands the agent ran and the diff), ask, and send it. It needs a terminal and has no `--yes`. |
+| `discard <id>` | Drop one result and its local branch. Nothing is sent. |
 
 **Digest (`add --digest`).** A digest is a schedule that reads GitHub and the flow board and
 sends you what changed, what is stuck, what needs your decision and every "PR merged, flow
@@ -3380,6 +3389,38 @@ on a head that was already reviewed to the end reuses the finished review; a fir
 previous run alive refuses. The run's `report.md` is copied to
 `.metaproject/data/trigger/reports/<name>/<runId>.md`. See
 [Review a pull request with nobody at the keyboard](guides/autonomous-review.md).
+
+**Work on code (`add --work`).** A schedule that repairs your pull requests, fixes issues and prepares
+reviews in one repository: this project's own, or the one `--repo` names, which must be the repository
+this checkout is a clone of. Each fire makes one GitHub request with no model call. When nothing is new
+the run is `skipped-no-work`; otherwise it works on at most `--max-items` items (default 3, at most 10).
+
+| Source | What it finds |
+|---|---|
+| `prs` | Your own open pull requests with a merge conflict, failed CI, or an open review comment from someone with write access. Pull requests from forks are left alone. |
+| `issues` | Open issues assigned to you that no open pull request closes. `--issue-label` narrows them. |
+| `reviews` | Open pull requests that ask for your review. |
+
+- **A fix** is made in a separate checkout, inside the sandbox with no network. The agent does not
+  commit: keryx commits what it left, under your GitHub name, on a local branch `keryx/<schedule>/<id>`.
+  A change to `.git*`, `.github`, `.metaproject` or an `.env` file is refused. Dependencies are not
+  installed; the project's own `node_modules` is linked.
+- **A review** is the [autonomous review](#review-run), kept as a draft.
+- **Nothing is sent by default.** Each result waits in `keryx schedule proposals`. `publish` pushes a
+  fix to the pull request's own branch, or, for an issue, to a new branch with a draft pull request, or
+  posts the review as a comment. It refuses when the branch on GitHub changed meanwhile, when `gh` is
+  signed in to another account, or when the stored result was edited.
+- **`--allow` is per schedule**, is shown on the confirmation card and is signed with it. `push-fixes`
+  lets this schedule push to the branch of your own pull request; `publish-reviews` lets it publish a
+  finished review as a comment in your name. A new pull request for an issue always waits for you. No
+  permission merges or pushes to the default branch.
+- **Limits on its own pushes.** When CI still fails on a commit the schedule pushed itself, the next fix
+  waits for you. So does everything after three pushes to one pull request in 24 hours.
+- **The same work is not repeated.** One state of a pull request or issue is tried at most twice, and a
+  result you discarded is not offered again until something changes.
+
+The mode is `trust` by default (`ask` would deny every edit). `--max-seconds` counts per item. In Keryx
+Desktop the same results are under `/schedules proposals`.
 
 **Gate (`add --gate`).** A gate is a command keryx runs before each model turn to find out
 whether there is work, so a schedule that fires often costs nothing when nothing changed.

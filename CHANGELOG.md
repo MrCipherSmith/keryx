@@ -13,6 +13,8 @@ All notable changes to `keryx` are documented here. The format follows
 - A schedule can wake the model only when something happened. Ask the agent for "check every 10 minutes, but spend no tokens while all is well": the new `condition-watch` skill writes a small check script, tests it and proposes the schedule. The confirmation card shows the whole script, which is stored and signed with the schedule. On the command line: `keryx schedule add --gate-script <file>`.
 - `--gate-only-new`: a condition that lasts starts the model once, not on every run. It counts as new again after it has cleared. Schedules the agent proposes with a script have this on.
 - `keryx schedule show` prints the schedule's gate.
+- A schedule can work on code. `keryx schedule add --work prs,issues,reviews` watches your open pull requests, the issues assigned to you and the review requests, and prepares fixes on local branches and draft reviews. When nothing is new, no model starts.
+- Nothing from such a schedule reaches GitHub without you: `keryx schedule proposals`, `publish <id>` and `discard <id>`, or `/schedules proposals` in Keryx Desktop. For each schedule you can allow two things in advance with `--allow`: `push-fixes` (to the branch of your own pull request) and `publish-reviews`. It never merges and never pushes to the default branch.
 
 ### Fixed
 

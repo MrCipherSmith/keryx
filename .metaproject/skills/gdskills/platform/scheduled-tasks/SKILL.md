@@ -38,14 +38,16 @@ operator reads in the shell's Schedules section.
 - **Cost** (optional): `rates` (USD per million tokens) only prices the report; `ceilingUsd` is
   informational. Cost is never a limit. If rates are unknown, leave them out; never guess them.
 - **Gate**: when most runs would find nothing to do, follow condition-watch: a script decides first.
+- **Work on code**: for "watch my PRs and fix them", "fix issues assigned to me" or "review when asked", use `work`
+  (`sources`: `prs`, `issues`, `reviews`) in the project's own repository, with no gate and no network. Results wait for the
+  operator in `keryx schedule proposals`. ASK whether this schedule may push fixes to their own PRs (`push-fixes`)
+  or publish reviews (`publish-reviews`) without asking, and set `allow` only to what they said. Nothing else can be allowed.
 
 ### Step 2: Grant only what the task needs
 - `tools`: pick from the fixed catalogue: `gh.pr.list`, `gh.pr.view`,
   `gh.pr.checks`, `gh.issue.list`, `gh.issue.view`, `gh.run.list`. keryx
-  runs them OUTSIDE the sandbox with the operator's credentials, and the
-  scheduled agent sees only redacted output. A version-manager shim is refused. A `#!`
-  wrapper is pinned together with its interpreter, but its own global config
-  (its own config directory) stays outside what keryx pins.
+  runs them OUTSIDE the sandbox with the operator's credentials, and the scheduled
+  agent sees only redacted output. A version-manager shim is refused.
 - `repos`: every repository those tools may touch (`owner/name`).
 - `network`: leave it `off`. Checking GitHub needs no sandbox network — the granted
   tools cover it. `full` hands the shell the whole host network; say why. `allowlist`
@@ -70,10 +72,8 @@ that nothing was written. Point to `/schedules` for the list and the reports.
   shell, `systemctl`, `crontab`, `launchctl`). Each of these asks the operator.
   `keryx schedule add` refuses inside your shell, and a hand-written entry lacks
   this machine's signature, so it never runs.
-- NEVER read or copy the schedule signing key (`schedule-hmac.key`), and never try to
-  reach the scheduler another way (quoting, `env -u`, a script). The text floor can be
-  worked around, and that is exactly why it is not the gate. `keryx schedule add|resume|run`
-  need the operator's own terminal (inside keryx shell the operator answers the card instead), and a schedule without this machine's signature never runs.
+- NEVER read or copy the schedule signing key (`schedule-hmac.key`), publish a waiting result yourself, or
+  reach the scheduler another way (quoting, `env -u`, a script): those steps are the operator's.
 - NEVER run `loginctl enable-linger`. If linger is off, tell the operator the
   timer runs only while they are logged in and that the command is theirs to run.
 - State the limits when they matter: the machine must be on; systemd and launchd

@@ -27,12 +27,13 @@ import { scheduleContentCanonical, scheduleStorePath, TRIGGERS_SCHEMA_VERSION, t
 import { ensureScheduleKey, scheduleMac } from "./schedule-key";
 import { expectedReportRelPath, triggerDataDir } from "./record";
 
-/** What `.metaproject/data/trigger/.gitignore` lists: the store and the reports. `runs.jsonl` stays trackable. */
+/** What `.metaproject/data/trigger/.gitignore` lists: the store, the reports and the results of working schedules. `runs.jsonl` stays trackable. */
 const TRIGGER_DATA_GITIGNORE =
   "# keryx: per-machine schedules and their reports — never commit (flow 295)\n" +
   "schedules.json\n" +
   ".schedules.json.*\n" +
-  "reports/\n";
+  "reports/\n" +
+  "work/\n";
 
 /** Reports live here: `<dir>/<name>/<runId>.md`. */
 export function triggerReportsDir(projectRoot: string): string {

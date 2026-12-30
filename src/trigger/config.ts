@@ -53,6 +53,7 @@ import type { BinaryPin, FilePin } from "./granted-binary";
 import { gateArgumentPaths } from "./gate";
 import { type DigestConfig, digestConfigProblems, normalizeDigestConfig } from "./digest-config";
 import { type ReviewConfig, normalizeReviewConfig, reviewConfigProblems } from "./review-config";
+import { normalizeWorkConfig, workConfigProblems, type WorkConfig } from "./work-config";
 import { grantedToolProblems } from "./granted-tools";
 
 // ---------------------------------------------------------------------------
@@ -139,6 +140,11 @@ export interface AgentTaskAction {
    * `keryx review run --autonomous` on one pull request. Covered by `confirmedHash`.
    */
   readonly review?: ReviewConfig;
+  /**
+   * Present only on a schedule that prepares code changes and reviews from GitHub work
+   * (`./work-config.ts`). Covered by `confirmedHash`.
+   */
+  readonly work?: WorkConfig;
   /**
    * Flow 562: an optional command run before the model turn to find work. Covered by
    * `confirmedHash` like every other field, so editing it after confirmation refuses the
@@ -569,6 +575,7 @@ function agentTaskProblems(raw: Record<string, unknown>): string[] {
   // Flow 389: the optional digest block, validated against this action's own grants.
   problems.push(...digestConfigProblems(raw.digest, grants !== null && typeof grants === "object" && !Array.isArray(grants) ? (grants as Record<string, unknown>) : undefined));
   problems.push(...reviewConfigProblems(raw.review, raw as { digest?: unknown }));
+  problems.push(...workConfigProblems(raw.work, raw));
   if (raw.gate !== undefined) {
     if (raw.digest !== undefined || raw.review !== undefined) {
       problems.push("action.gate: a gate belongs to a free-form agent task — not to a digest or a review");
@@ -884,6 +891,7 @@ function normalizeAgentTask(action: AgentTaskAction): AgentTaskAction {
     report: { keep: action.report?.keep ?? DEFAULT_AGENT_TASK_REPORT_KEEP },
     ...(action.digest !== undefined ? { digest: normalizeDigestConfig(action.digest) as DigestConfig } : {}),
     ...(action.review !== undefined ? { review: normalizeReviewConfig(action.review) as ReviewConfig } : {}),
+    ...(action.work !== undefined ? { work: normalizeWorkConfig(action.work) } : {}),
     ...(action.gate !== undefined ? { gate: normalizeGate(action.gate) } : {}),
   };
 }

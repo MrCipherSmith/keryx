@@ -9,7 +9,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runAgentTurn, type AgentDeps, type AgentIO, type ApprovalMeta } from "./agent";
-import { scheduleTools } from "./schedule-tools";
+import { requestFromToolInput, scheduleTools } from "./schedule-tools";
 import { buildUnattendedRoster } from "./trigger-dispatch";
 import type { NormalizedEvent, NormalizedMessage, ProviderDescription, ProviderPort, StreamOptions, NormalizedRequest } from "../harness/provider/types";
 import type { CommandResult, ScheduleHost } from "../trigger/install";
@@ -296,5 +296,16 @@ describe("flow 302: schedule_create refuses a missing credential before drafting
     for (const gate of ["echo x", {}, { script: "" }, { script: "echo x", interpreter: "perl" }, { script: "echo x", onlyNew: "yes" }, { script: "echo x", command: ["sh"] }, { script: "echo x", timeoutSeconds: "60" }]) {
       expect(await create!.confirmation!({ ...ask, name: "other", gate })).toMatchObject({ error: expect.stringContaining("gate") });
     }
+  });
+
+  test("work: its permissions are kept as asked, a malformed one is refused, and a message from outside may not bring it", async () => {
+    const binding = { projectRoot: root, defaults: () => ({ provider: "anthropic", model: "m" }), host: host(), env: {}, checkCredential: async () => ({ ok: true as const }) };
+    const ask = { name: "watch", cadence: "hourly", prompt: "fix my pull requests", repos: ["o/r"] };
+    expect(requestFromToolInput({ ...ask, work: { sources: ["prs"], allow: ["push-fixes"] } }, binding)).toMatchObject({ permissionMode: "trust", work: { sources: ["prs"], allow: ["push-fixes"] } });
+    const [create] = scheduleTools(binding);
+    for (const work of ["prs", {}, { sources: ["prs"], merge: true }, { sources: ["prs"], allow: ["merge"] }]) {
+      expect(await create!.confirmation!({ ...ask, work })).toMatchObject({ error: expect.stringContaining("work") });
+    }
+    expect(await create!.confirmation!({ ...ask, work: { sources: ["prs"] } }, { workOrigin: { current: () => "telegram", join: () => undefined } })).toMatchObject({ error: expect.stringContaining("acts without asking") });
   });
 });

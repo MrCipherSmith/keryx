@@ -38,6 +38,9 @@ import {
   TASK_USAGE,
   triggerRunNow,
 } from "../commands/shell-subcommands";
+import { discardProposal, previewProposal, proposalLine, publishProposal, type PublishDeps } from "../commands/schedule-proposals";
+import { nestedAgentScheduleRefusal } from "../trigger/schedules";
+import { listProposals, readProposal } from "../trigger/work-proposals";
 import type { ShellCommandHost, ShellCommandOutcome } from "./shell-command-runners";
 import { action, viewRow, type ShellView, type ShellViewAction } from "./shell-views";
 import { actionOutcome, refusal, viewOutcome } from "./shell-views-outcome";
@@ -249,6 +252,61 @@ async function scheduleRunLogView(cwd: string, name: string, runId: string): Pro
   };
 }
 
+/** `/schedules proposals`: what working schedules prepared and did not send. Opening one builds its confirmation. */
+async function proposalsView(cwd: string): Promise<ShellView> {
+  const waiting = (await listProposals(cwd)).filter((read) => !read.ok || read.proposal.status === "pending");
+  return {
+    title: "Results waiting for your decision",
+    rows: waiting.map((read) =>
+      read.ok
+        ? viewRow(read.proposal.id, proposalLine(read.proposal), {
+            status: read.proposal.status, detail: read.proposal.summary,
+            actions: [action("Open", `/schedules proposal ${read.proposal.id}`), discardAction(read.proposal.id)],
+          })
+        : viewRow(read.id, read.id, { status: "unreadable", detail: read.reason, actions: [] })),
+    body: waiting.length === 0 ? "No results wait for your decision." : "Nothing here was sent to GitHub. Open one to see everything that would be sent.",
+  };
+}
+
+const discardAction = (id: string): ShellViewAction => action("Discard", `/schedules discard ${id}`, `Drop ${id}? Its local branch is deleted and nothing is sent.`);
+
+/** `/schedules proposal <id>`: the publish card is the action's `confirm`, so the yes covers exactly what was shown. */
+async function proposalView(cwd: string, id: string, deps: PublishDeps): Promise<ShellView> {
+  const read = await readProposal(cwd, id);
+  if (!read.ok) throw new Error(read.reason);
+  const { proposal } = read;
+  const pending = proposal.status === "pending";
+  let body = proposal.summary;
+  let blocked = "";
+  if (pending) {
+    try {
+      const card = await previewProposal(cwd, id, deps);
+      body = [card.title, ...card.lines].join("\n");
+    } catch (error) {
+      blocked = errorText(error);
+    }
+  }
+  return {
+    title: `Result ${id}`,
+    rows: [viewRow(id, proposalLine(proposal), {
+      status: proposal.status, ...(blocked !== "" ? { detail: `Cannot be sent: ${blocked}` } : {}),
+      actions: pending ? [...(blocked === "" ? [action("Publish", `/schedules publish ${id}`, body)] : []), discardAction(id)] : [],
+    })],
+    body,
+  };
+}
+
+async function decideResult(host: ShellCommandHost, sub: "publish" | "discard", id: string): Promise<ShellCommandOutcome> {
+  const nested = nestedAgentScheduleRefusal();
+  if (nested !== undefined) return refusal(nested);
+  if (sub === "discard") {
+    await discardProposal(host.cwd, id);
+    return { text: `${id} dropped. Nothing was sent.\n` };
+  }
+  const sent = await publishProposal(host.cwd, id, { by: "operator", confirm: async () => true }, host.publishOverrides);
+  return { text: `${id} sent. ${sent?.resultUrl ?? ""}\n` };
+}
+
 export async function runSchedules(host: ShellCommandHost, args: string): Promise<ShellCommandOutcome> {
   const [sub, ...rest] = parts(args);
   const name = rest.join(" ");
@@ -261,8 +319,16 @@ export async function runSchedules(host: ShellCommandHost, args: string): Promis
     const shown = sub === "runs" ? await scheduleRunsView(host.cwd, name) : rest.length === 2 ? await scheduleRunLogView(host.cwd, rest[0] as string, rest[1] as string) : "Usage: /schedules run-log <name> <run id>";
     return typeof shown === "string" ? refusal(shown) : viewOutcome(shown);
   }
+  if (sub === "proposals") return viewOutcome(await proposalsView(host.cwd));
+  if (sub === "proposal" || sub === "publish" || sub === "discard") {
+    try {
+      return sub === "proposal" ? viewOutcome(await proposalView(host.cwd, name, host.publishOverrides ?? {})) : await decideResult(host, sub, name);
+    } catch (error) {
+      return refusal(errorText(error));
+    }
+  }
   const detail = await scheduleDetailView(host, sub);
-  return detail === undefined ? refusal(`No schedule named '${sub}'. Usage: /schedules [<name> | pause|resume|run|delete <name> | runs [<name>] | run-log <name> <run id>]`) : viewOutcome(detail);
+  return detail === undefined ? refusal(`No schedule named '${sub}'. Usage: /schedules [<name> | pause|resume|run|delete <name> | runs [<name>] | run-log <name> <run id> | proposals | proposal|publish|discard <id>]`) : viewOutcome(detail);
 }
 
 // ---------------------------------------------------------------------------

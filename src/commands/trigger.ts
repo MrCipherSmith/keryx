@@ -62,6 +62,7 @@ import { runFlowNextDispatch, type DispatchDeps, type DispatchResult } from "./t
 import { runAgentTaskDispatch, type AgentTaskDeps } from "./trigger-agent-task";
 import { runDigestDispatch, type DigestDeps } from "../scheduler/digest-run";
 import { runReviewDispatch, type ReviewScheduleDeps } from "./trigger-review";
+import { runWorkDispatch, type WorkDeps } from "./trigger-work";
 import {
   describeEntry,
   describeFire,
@@ -84,6 +85,8 @@ export interface TriggerRunOverrides {
   readonly digest?: DigestDeps;
   /** Flow 424: seams for a scheduled autonomous review (an `agent-task` carrying `action.review`). */
   readonly review?: ReviewScheduleDeps;
+  /** Seams for a schedule that works on code (an `agent-task` carrying `action.work`). */
+  readonly work?: WorkDeps;
 }
 
 /** One `keryx trigger run <name>` pass against `projectRoot`, with optional seams (tests). */
@@ -566,7 +569,9 @@ async function runAgentTask(
       ? await runDigestDispatch(projectRoot, entry, action, { ...(overrides.agentTask ?? {}), ...(overrides.digest ?? {}) })
       : isReview
         ? await runReviewDispatch(projectRoot, entry, action, overrides.review ?? {})
-        : await runAgentTaskDispatch(projectRoot, entry, action, overrides.agentTask ?? {});
+        : action.work !== undefined
+          ? await runWorkDispatch(projectRoot, entry, action, overrides.work ?? {})
+          : await runAgentTaskDispatch(projectRoot, entry, action, overrides.agentTask ?? {});
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error(`keryx trigger run ${name}: agent task failed: ${message}`);

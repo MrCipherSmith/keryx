@@ -63,6 +63,7 @@ import { readScheduleState, writeScheduleState } from "./schedule-state";
 import { verifyStoredSchedule } from "./schedule-verify";
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import { cardSafe } from "../lib/card-safe";
+import { normalizeWorkConfig, workCardLines, workPermissionLines, WORK_DEFAULT_MAX_SECONDS, WORK_TOOL_IDS, type WorkConfig, type WorkPermission, type WorkSource } from "./work-config";
 import { reviewRepositories } from "../review/board-github";
 
 /** Shown on the card whenever the shell gets the host network. Kept in step with trigger-dispatch's NETWORK_ON_WARNING. */
@@ -123,6 +124,12 @@ export interface ScheduleRequest {
    * `keryx review run --autonomous` for the pull request. `prompt` is unused and may be empty.
    */
   readonly review?: { readonly ref: string; readonly budgetMinutes?: number; readonly budgetTokens?: number; readonly stallMinutes?: number };
+  /**
+   * Make this schedule work on code: find the operator's pull requests, issues and review requests in one
+   * repository (`repos`, default the project's own), and prepare fixes and reviews. `allow` is what it may
+   * send to GitHub without asking; empty or absent means nothing. `prompt` is optional standing notes.
+   */
+  readonly work?: { readonly sources: readonly WorkSource[]; readonly issueLabel?: string; readonly maxItems?: number; readonly allow?: readonly WorkPermission[] };
   /**
    * Flow 562: a command run before each model turn to find work (`../trigger/gate.ts`).
    * `command[0]` is a program on PATH or an absolute path; the rest are its arguments,
@@ -220,24 +227,31 @@ const SCHEDULE_MODE_CARD_NOTE: Readonly<Record<"ask" | "trust" | "auto", string>
   auto: " (the agent can run any shell command in the sandbox, except those that touch credentials or hit another hard floor)",
 };
 
-/** A review runs in the review-autonomous profile (trust, inside the OS sandbox); other schedules default to read-only. */
+/** A review runs in the review-autonomous profile (trust, inside the OS sandbox), and work has to edit; other schedules default to read-only. */
 function scheduleMode(request: ScheduleRequest): "ask" | "trust" | "auto" {
-  return request.permissionMode ?? (request.review !== undefined ? "trust" : "ask");
+  return request.permissionMode ?? (request.review !== undefined || request.work !== undefined ? "trust" : "ask");
 }
 
 /** Build a draft. Writes nothing and installs nothing. */
-export async function draftSchedule(request: ScheduleRequest, ctx: DraftContext): Promise<DraftResult> {
+export async function draftSchedule(asked: ScheduleRequest, ctx: DraftContext): Promise<DraftResult> {
+  const request: ScheduleRequest = asked.work === undefined ? asked : { ...asked, maxSeconds: asked.maxSeconds ?? WORK_DEFAULT_MAX_SECONDS };
   const cadence = parseCadence(request.cadence);
   if (!cadence.ok) return { ok: false, problems: [`cadence: ${cadence.reason}`] };
   const isDigest = request.digest !== undefined;
-  const tools = isDigest && (request.tools ?? []).length === 0 ? [...DIGEST_TOOL_IDS] : [...(request.tools ?? [])];
+  const tools = isDigest && (request.tools ?? []).length === 0 ? [...DIGEST_TOOL_IDS] : [...new Set([...(request.tools ?? []), ...(request.work !== undefined ? WORK_TOOL_IDS : [])])];
   const problems: string[] = [];
   const repos = [...(request.repos ?? [])];
-  if (isDigest && repos.length === 0) {
+  if ((isDigest || request.work !== undefined) && repos.length === 0) {
     // The project's own repository (`origin` first), shown on the card. Never a fixed one: it would be somebody else's.
     const own = (await reviewRepositories(ctx.projectRoot).catch(() => []))[0];
     if (own !== undefined) repos.push(own);
     else problems.push("repos: this project has no GitHub.com remote, so name the repository to watch with --repo owner/name");
+  }
+  let work: WorkConfig | undefined;
+  if (request.work !== undefined) {
+    if (repos.length > 1) problems.push("work: one schedule works on one repository — the one this project is a checkout of");
+    // As given: `triggerEntryProblems` below judges it before anything is stored.
+    work = normalizeWorkConfig({ ...request.work, repo: repos[0] ?? "" } as WorkConfig);
   }
   const programs = [...new Set(tools.map((id) => grantedToolSpec(id)?.program).filter((p): p is string => p !== undefined))];
   const resolve = ctx.resolveProgram ?? ((p: string) => resolveOnPath(p));
@@ -318,7 +332,9 @@ export async function draftSchedule(request: ScheduleRequest, ctx: DraftContext)
           ? "Scheduled GitHub and board digest"
           : request.review !== undefined
             ? `Scheduled autonomous review of ${request.review.ref}`
-            : request.prompt,
+            : request.work !== undefined
+              ? "No extra notes."
+              : request.prompt,
     dispatch: {
       provider: request.provider,
       model: request.model,
@@ -356,6 +372,7 @@ export async function draftSchedule(request: ScheduleRequest, ctx: DraftContext)
         }
       : {}),
     ...(gate !== undefined ? { gate } : {}),
+    ...(work !== undefined ? { work } : {}),
   };
   const entry: Record<string, unknown> = {
     name: request.name,
@@ -380,7 +397,7 @@ export async function draftSchedule(request: ScheduleRequest, ctx: DraftContext)
     nextRuns,
     plan,
     linger,
-    card: renderCard({ request, tools, repos, cron: cadence.cron, phrase: cadence.phrase, nextRuns, bins, wrappers, accounts, plan, linger, gate }),
+    card: renderCard({ request, tools, repos, cron: cadence.cron, phrase: cadence.phrase, nextRuns, bins, wrappers, accounts, plan, linger, gate, work }),
   };
   return { ok: true, draft };
 }
@@ -411,6 +428,7 @@ function renderCard(input: {
   plan: InstallPlan;
   linger: string;
   gate: AgentTaskGate | undefined;
+  work: WorkConfig | undefined;
 }): string[] {
   const { request, plan } = input;
   const network = request.network ?? "off";
@@ -436,11 +454,12 @@ function renderCard(input: {
       ? `digest: GitHub (read-only) and the product board for ${input.repos.join(", ")}; delivered to this project's remote session topic, or the "${digest.topic ?? DIGEST_DEFAULT_TOPIC}" topic when it has none; memory limit ${digest.memoryLimitMb ?? DIGEST_DEFAULT_MEMORY_MB} MiB`
       : request.review !== undefined
         ? `review: autonomous review (profile review-autonomous) of ${request.review.ref}, nobody at the keyboard — questions are answered by the safe default and journaled; stops at ${request.review.budgetMinutes ?? "no"} min / ${request.review.budgetTokens ?? "no"} tokens and after ${request.review.stallMinutes ?? REVIEW_STALL_MINUTES_DEFAULT} min without progress; reviews the source only (no browser checks); trusts the OS sandbox`
-        : `prompt: ${request.prompt}`,
+        : `${input.work !== undefined ? "notes for the agent" : "prompt"}: ${request.prompt || "none"}`,
+    ...(input.work !== undefined ? [...workCardLines(input.work), ...workPermissionLines(input.work.allow)] : []),
     `runner: ${request.provider}/${request.model}, permission mode ${scheduleMode(request)}${SCHEDULE_MODE_CARD_NOTE[scheduleMode(request)]}`,
     `cost: reported in every run's report, never a limit${request.ceilingUsd !== undefined ? ` — a run over its $${request.ceilingUsd} ceiling is reported "over the ceiling" and not stopped` : ""}; ${
       request.rates !== undefined ? `rates $${request.rates.inputUsdPerMTok}/$${request.rates.outputUsdPerMTok} per M tokens in/out` : "no rates, so the cost reads \"cost unknown\""
-    }; max ${request.maxSeconds ?? 600}s per run`,
+    }; max ${request.maxSeconds ?? 600}s per ${input.work !== undefined ? "item" : "run"}`,
     `network: ${
       network === "full"
         ? FULL_NETWORK_CARD_WARNING

@@ -270,6 +270,8 @@ describe("F2 (probe p1): scheduler control always asks, is never remembered, and
     "keryx schedule pause x",
     "keryx schedule resume x",
     "keryx schedule run x",
+    "keryx schedule publish pr1-aaaaaaaa",
+    "keryx schedule discard pr1-aaaaaaaa",
     "bun run src/cli.ts schedule add --yes",
     "keryx trigger schedule nightly",
     "keryx trigger install",
