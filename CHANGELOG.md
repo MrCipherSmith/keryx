@@ -18,13 +18,19 @@ Before you update:
 
 ### Live check
 
-- Run by: <name>
-- Build: <keryx version and commit, Desktop version>
-- Result: <pass | fail: step N, what happened | skipped: why>
+- Run by: the release agent, on the maintainer's request, on their Mac on 2026-12-30
+- Build: packed keryx 1.1.0 and Keryx Desktop 0.7.0 (ad-hoc signed test build), both from 434a153a2, with the real bot and group
+- Result: pass, all five steps. In step 2 the card had already lost its buttons, so the refusal of an old button was not tried. An extra check found that the background assistant could not open the task editor; that is fixed in this release, after the check
+
+Seen in the live check, not fixed in this release:
+
+- A request closed by quitting Keryx Desktop reads "Rejected by you" in the session after reopening, although nobody rejected it.
+- `keryx assistant stop` can say "did not exit after SIGTERM" although the assistant exits by itself within a minute.
 
 Not checked at the release:
 
 - The schedule notifications were not sent through a real Telegram bot.
+- The fix for opening the task editor from the background assistant is covered by automated tests. It was not run again in Keryx Desktop with a live model.
 - Publishing a review that a schedule prepared was not tried on GitHub: it needs a second account.
 
 ### Added

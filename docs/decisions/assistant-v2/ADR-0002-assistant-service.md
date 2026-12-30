@@ -260,6 +260,13 @@ project app: answer, later _keryx/assistant/project_reply ─► service (only f
       hosted chat keeps the mode the owner chose last in the assistant folder, so a restart does not put it back in Ask.
     - When the window that has the chat closes, another one attaches.
 
+23. **The task editor opens in the app the turn was typed in** (2026-12-30). The service declares `prepareSchedule` to
+    the child in every session, so the chat is always offered `schedule_editor` and `schedule_list`, the two schedule
+    tools that change nothing. A `_keryx/prepare_schedule` request goes only to the app that typed the running turn, not
+    to the project app: the operator is in front of the window they wrote in. If that turn came from Telegram, or the app
+    has no editor or left, the answer is `{ prepared: false }` and the tool says that nothing was stored. Operator cards
+    stay out (decision 6), so the tools that store a schedule are still not offered behind the service.
+
 ### What the assistant says without Desktop
 
 > project_session_send refused: no Keryx Desktop is attached, and this chat reaches project sessions only through it;

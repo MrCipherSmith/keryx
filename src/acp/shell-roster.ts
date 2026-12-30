@@ -52,7 +52,7 @@ import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools"
 import type { WorkOriginRef } from "../harness/tool/builtin/work-origin";
 import { createSpawnSubagentTool, type SpawnSubagentToolDeps } from "../harness/tool/builtin/spawn-subagent-tool";
 import { buildSessionSpawnDeps, type SessionSpawnDepsInput } from "../commands/spawn-deps";
-import type { ScheduleToolBinding } from "../commands/schedule-tools";
+import { scheduleTools, type ScheduleToolBinding } from "../commands/schedule-tools";
 import { createMetaprojectAdapter } from "../harness/tool/metaproject-adapter";
 import type { MetaprojectPort } from "../harness/tool/metaproject-port";
 import { assistantTools, type AcpAssistantToolsInput } from "./assistant-tools";
@@ -100,9 +100,9 @@ export interface AcpShellRosterInput {
    * recorded as `desktop-card`. Absent → none of them is offered, as before.
    */
   readonly operatorCards?: boolean;
-  /** With `operatorCards`: the session's current provider and model, which `schedule_create` uses when the model names none. */
+  /** The session's current provider and model, which the schedule tools use when the model names none. */
   readonly scheduleDefaults?: ScheduleToolBinding["defaults"];
-  /** With `operatorCards`: the client opens its task editor on request (`clientOpensScheduleEditor`). */
+  /** The client opens its task editor on request (`clientOpensScheduleEditor`). Without `operatorCards`: `schedule_editor` and `schedule_list` only. */
   readonly openScheduleEditor?: ScheduleToolBinding["openEditor"];
   /**
    * The model-started external run (trust/auto only, in the client's terminal). Absent → `spawn_subagent`
@@ -171,6 +171,11 @@ export function buildAcpShellSessionTools(input: AcpShellRosterInput): Interacti
         }
       : {}),
   });
+  // The assistant service shows no operator cards (ADR-0002), but its apps can open the task editor: of the schedule
+  // tools only the two that change nothing are offered.
+  if (input.operatorCards !== true && input.openScheduleEditor !== undefined) {
+    tools.push(...scheduleTools({ projectRoot: root, ...scheduleParts }).filter((tool) => tool.definition.risk === "read"));
+  }
   if (input.requestReviewDraft) tools.push(prepareReviewTool(input.requestReviewDraft));
   if (input.sessionReviews) tools.push(input.sessionReviews);
   if (input.assistant !== undefined) tools.push(...assistantTools(input.assistant), ...sessionControlTools(input.assistant));
