@@ -156,3 +156,10 @@ test.each([
 ] as const)("the shell's reading of %j is refused: %p", (command, refused) => {
   expect(unattendedShellRefusal(command) !== undefined).toBe(refused);
 });
+
+test("an unattended run cannot change a schedule from its shell, whichever verb it uses", () => {
+  for (const verb of ["add", "edit", "remove", "pause", "resume", "run"]) {
+    expect(unattendedRefusal("shell_exec", { command: `keryx schedule ${verb} nightly` })).toBeDefined();
+  }
+  expect(unattendedRefusal("shell_exec", { command: "keryx schedule list" })).toBeUndefined();
+});
