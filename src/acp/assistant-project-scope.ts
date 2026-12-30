@@ -1,7 +1,7 @@
 // The assistant chat's session is bound to its own workspace (`~/.keryx/assistant`, `assistant-workspace.ts`), so
 // every tool the shell roster binds to the session root would act on that folder: the operator cards (`review_*`,
 // `flow_confirm`, `flow_complete_exceptions`, `flow_close`, `flow_reopen`, `external_apply`, `learn_*`,
-// `schedule_*`), `schedule_create`, `schedule_edit` and `schedule_list`. In the assistant profile each of them is replaced by a project-scoped copy: it takes a required
+// `schedule_*`), `schedule_create`, `schedule_edit`, `schedule_editor` and `schedule_list`. In the assistant profile each of them is replaced by a project-scoped copy: it takes a required
 // `project` (a path, name or projectId from projects_list, resolved as project_session_send resolves it) and runs the
 // same tool bound to that project's root. A call that names no project, or one nobody knows, is refused before anyone
 // is asked.
@@ -128,14 +128,14 @@ export function projectScopedTool(sample: InteractiveTool, build: (root: string)
 }
 
 export interface AssistantProjectScopeInput extends AssistantKeryxDeps {
-  /** As the shell roster's schedule binding: the session's provider and model for `schedule_create`. */
-  readonly scheduleDefaults?: ScheduleToolBinding["defaults"];
+  /** As the shell roster's schedule binding: the session's provider and model for `schedule_create`, and the client's task editor. */
+  readonly schedules?: Pick<ScheduleToolBinding, "defaults" | "openEditor">;
   /** Spec list seam for tests; `operatorConfirmSpecs()` otherwise. */
   readonly specs?: readonly OperatorConfirmSpec[];
 }
 
 /** The workspace-bound tools this module rebinds (and only when the roster offered them). */
-export const PROJECT_SCOPED_NAMES: ReadonlySet<string> = new Set(["schedule_create", "schedule_edit", "schedule_list"]);
+export const PROJECT_SCOPED_NAMES: ReadonlySet<string> = new Set(["schedule_create", "schedule_edit", "schedule_list", "schedule_editor"]);
 
 /** Workspace-bound tools the assistant roster drops: see the header (`search_code` writes gdctx logs where it searches). A flow is discussed in its project's own session, so `flow_draft` stays there. */
 export const ASSISTANT_DROPPED_NAMES: ReadonlySet<string> = new Set(["search_code", "flow_draft"]);
@@ -149,7 +149,7 @@ export function scopeAssistantTools(tools: readonly InteractiveTool[], input: As
   const specs = input.specs ?? operatorConfirmSpecs();
   const cardSpecs = new Map(specs.map((spec) => [spec.name, spec] as const));
   const binding = (root: string) => ({ projectRoot: root, localVia: "desktop-card" as const });
-  const scheduleBinding = (root: string): ScheduleToolBinding => ({ projectRoot: root, ...(input.scheduleDefaults !== undefined ? { defaults: input.scheduleDefaults } : {}) });
+  const scheduleBinding = (root: string): ScheduleToolBinding => ({ projectRoot: root, ...input.schedules });
   const builderFor = (name: string): ((root: string) => InteractiveTool) | undefined => {
     const spec = cardSpecs.get(name);
     if (spec !== undefined) return (root) => operatorConfirmTool(spec, binding(root));

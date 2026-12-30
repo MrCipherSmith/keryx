@@ -410,7 +410,7 @@ let activeFake: FakeAssistant | null = null;
 
 const CHAT_OPTIONS: AssistantChatOptions = { busyRetryMs: 5, sendRetryPollMs: 5, sendRetryDeadlineMs: 2_000 };
 
-async function mount(fake: FakeAssistant, label: string, opts: { load?: () => Promise<AssistantStatusView>; loadPending?: () => Promise<PendingView[]>; visible?: boolean; chatOptions?: AssistantChatOptions } = {}): Promise<Mounted> {
+async function mount(fake: FakeAssistant, label: string, opts: { load?: () => Promise<AssistantStatusView>; loadPending?: () => Promise<PendingView[]>; visible?: boolean; chatOptions?: AssistantChatOptions; onSchedule?: (draft: unknown) => void } = {}): Promise<Mounted> {
   const el = document.createElement("div");
   document.body.append(el);
   const root = createRoot(el);
@@ -422,7 +422,7 @@ async function mount(fake: FakeAssistant, label: string, opts: { load?: () => Pr
     el.hidden = !visible;
     await React.act(async () => {
       root.render(<AssistantView chatHost={host} chatOptions={chatOptions} load={load} pollMs={3_600_000} visible={visible}
-        {...(opts.loadPending ? { loadPending: opts.loadPending } : {})} />);
+        {...(opts.loadPending ? { loadPending: opts.loadPending } : {})} {...(opts.onSchedule ? { onSchedule: opts.onSchedule } : {})} />);
     });
   };
   const m: Mounted = {
@@ -631,6 +631,21 @@ test("registry: a question the request registry settled drops its card on the re
   // No `$/cancel_request` was needed; the only word back is the card's own cancel, never an option.
   expect(fake.answers).toHaveLength(1);
   expect(fake.answers[0]).toMatchObject({ id, result: { outcome: "cancelled" } });
+});
+
+test("a scheduled task agreed in the chat opens in the editor once the chat is on screen", async () => {
+  const fake = new FakeAssistant();
+  const opened: unknown[] = [];
+  const a = await mount(fake, "project-1", { onSchedule: (draft) => opened.push(draft) });
+  await waitFor(ready(a));
+  await a.render(false);
+  const draft = { project: "/work/orchard", request: { name: "overview", cadence: "0 9 * * *", prompt: "Look.", provider: "x", model: "y" } };
+  const id = fake.request("_keryx/prepare_schedule", { sessionId: "chat-1", ...draft });
+  await waitFor(() => fake.answers.some((answer) => answer.id === id));
+  expect(fake.answers.at(-1)).toMatchObject({ id, result: { prepared: true } });
+  expect(opened).toEqual([]);
+  await a.render(true);
+  expect(opened).toEqual([draft]);
 });
 
 test("registry: an answered event after the operator answered changes nothing", async () => {

@@ -237,7 +237,7 @@ const HINTS: Readonly<Record<string, string>> = {
   task: "<mode> <description> [|| criteria]",
   governance: "run | check <flow id> | close <flow id>",
   triggers: "<name> | run <name>",
-  schedule: "--name N --every C --rates IN,OUT --ceiling USD -- prompt",
+  schedule: "what to do and when, in your words | --name N --every C --rates IN,OUT --ceiling USD -- prompt",
   schedules: "<name> | pause|resume|run|delete <name> | runs [<name>] | run-log <name> <run id> | proposals | proposal|publish|discard <id>",
   autoreview: "list | arbiter [pull request]",
   jevprofile: "set <key> on|off | apply",

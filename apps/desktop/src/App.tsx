@@ -35,6 +35,8 @@ import { projectConfigs, projectTarget, rememberProject, showRecentProject, watc
 import { UpdateBanner } from "./shell/UpdateBanner";
 import { SchedulesView } from "./schedules/SchedulesView";
 import { leaveChatText, watchChatText } from "./schedules/chatIntent";
+import { DISCUSS_COMMAND, type ChatTask } from "./schedules/discuss";
+import type { ScheduleDraftInput } from "./platform/schedules";
 import { ProjectReviewBoard } from "./review/ReviewBoard";
 import type { ReviewIntent } from "./review/ReviewWorkspace";
 import type { FixFindingsFlow } from "./reviews/model";
@@ -625,6 +627,24 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     if (projectPath === identity || (await openProjectSession(projectPath, sessionId))) openAskedSession(sessionId);
     else showRecentProject(projectPath);
   }, [identity, openAskedSession]);
+  const [chatTask, setChatTask] = useState<ChatTask | null>(null);
+  /** Opens the task editor with what was agreed in a chat; nothing is stored until the user saves it there. */
+  const editChatTask = useCallback((draft: ScheduleDraftInput, onReturn: () => void) => {
+    setChatTask({ nonce: crypto.randomUUID(), draft, onReturn });
+    showView("schedules");
+  }, [showView]);
+  const editAssistantTask = useCallback((draft: ScheduleDraftInput) => editChatTask(draft, () => showView("assistant")), [editChatTask, showView]);
+  const { scheduleDraft, takeScheduleDraft } = s;
+  useEffect(() => {
+    const id = state.sessionId;
+    if (view !== "session" || !scheduleDraft || !id) return;
+    takeScheduleDraft(id);
+    editChatTask(scheduleDraft, () => {
+      showView("session");
+      if (!acp.current.isShown(id)) void openAskedSession(id);
+      requestAnimationFrame(() => composer.current?.focus());
+    });
+  }, [view, scheduleDraft, takeScheduleDraft, state.sessionId, editChatTask, showView, openAskedSession]);
   const flowCards = useRef(flows.cards);
   flowCards.current = flows.cards;
   /** One open per PR at a time: a second press while `session/new` is in flight gets the same open. */
@@ -1289,11 +1309,12 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       {/* Kept mounted after its first visit: the chat's turn, cards and transcript survive a switch to another view. Mounted
           hidden, before any visit, when this window attaches to the background chat. */}
       <RetainedView active={view === "assistant" || backgroundAttach} visible={view === "assistant"}>
-        <AssistantView visible={view === "assistant"} onOpenSettings={() => openSettings("assistant")} onOpenSession={openAssistantSession} />
+        <AssistantView visible={view === "assistant"} onOpenSettings={() => openSettings("assistant")} onOpenSession={openAssistantSession} onSchedule={editAssistantTask} />
       </RetainedView>
       {/* Kept mounted after its first visit, so a task being written survives a look at another view. */}
       <RetainedView active={view === "schedules"} visible={view === "schedules"}>
-        <SchedulesView visible={view === "schedules"} projects={desktopProjects} projectNames={projectNames} current={host ? undefined : identity} onContinue={continueInChat} />
+        <SchedulesView visible={view === "schedules"} projects={desktopProjects} projectNames={projectNames} current={host ? undefined : identity} onContinue={continueInChat}
+          chatTask={chatTask} onDiscuss={host ? undefined : () => { showView("session"); void openSessionWith(DISCUSS_COMMAND); }} />
       </RetainedView>
       {view === "settings" ? (
         <div className="view">

@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { ConfigOption } from "../acp/types";
 import { SettingsField } from "../assistant/settings/SettingsField";
 import { Button, IconButton } from "../components/Button";
@@ -11,6 +11,7 @@ import {
   ScheduleRefusal, type DesktopSchedule, type DesktopScheduleModel, type DesktopScheduleProject, type DesktopTaskRequest, type ScheduleDesktopAnswers,
 } from "../platform/schedules";
 import { ModelPicker } from "../session/ModelPicker";
+import type { ChatTask } from "./discuss";
 import { RunRows, type TaskRun } from "./RunRows";
 import type { ScheduleRequester } from "./SchedulesView";
 import {
@@ -26,6 +27,10 @@ interface Props {
   project?: DesktopScheduleProject | undefined;
   schedule?: DesktopSchedule | undefined;
   defaultProject?: string | undefined;
+  /** The task was agreed in a chat: the form starts with it, as a change not saved yet. */
+  chat?: ChatTask | undefined;
+  /** Whether the user changed what the form started with. */
+  onTouched: (touched: boolean) => void;
   models: ScheduleDesktopAnswers["models"] | null;
   modelsError: string | null;
   onRetryModels: () => void;
@@ -72,19 +77,31 @@ const effortOption = (efforts: readonly string[], effort: TaskForm["effort"]): C
   options: [DEFAULT_EFFORT, ...efforts].map((value) => ({ value, name: value })),
 });
 
+const BACK_TO_CHAT = "Back to the discussion";
+
 export function TaskEditor(props: Props) {
-  const { projects, nameOf, project, schedule, models, request } = props;
+  const { projects, nameOf, project, schedule, models, request, chat, onTouched } = props;
   const toast = useToast();
   const editing = project && schedule ? { project, schedule } : undefined;
-  const [form, setForm] = useState<TaskForm>(() => editing ? formOf(editing.project, editing.schedule)
+  const chatProject = chat && projects.find((entry) => entry.path === chat.draft.project);
+  const [form, setForm] = useState<TaskForm>(() => chat && chatProject ? formOf(chatProject, chat.draft) : editing ? formOf(editing.project, editing.schedule)
     : newForm(projects.find((entry) => entry.path === props.defaultProject) ?? projects[0], models?.current ?? null));
-  const [saved, setSaved] = useState(() => JSON.stringify(form));
+  const [initial] = useState(() => JSON.stringify(form));
+  const [saved, setSaved] = useState(chat ? "" : initial);
   const [shown, setShown] = useState<FieldErrors>({});
   const [problems, setProblems] = useState<readonly string[]>([]);
   const [busy, setBusy] = useState<"save" | "test" | "act" | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [ask, setAsk] = useState<"leave" | "remove" | null>(null);
-  const dirty = JSON.stringify(form) !== saved;
+  const now = JSON.stringify(form);
+  const dirty = now !== saved;
+  /** What the form does not show is kept from here. */
+  const base = chat?.draft.request ?? editing?.schedule.request;
+  const touched = dirty && now !== initial;
+  useEffect(() => {
+    onTouched(touched);
+    return () => onTouched(false);
+  }, [touched, onTouched]);
 
   // A new task starts with the model keryx uses now, once it is known.
   const suggested = models?.current;
@@ -119,11 +136,11 @@ export function TaskEditor(props: Props) {
 
   const draft = (trial: boolean) => {
     const taken = projects.find((entry) => entry.path === form.project)?.schedules.map((entry) => entry.name) ?? [];
-    const errors = formErrors(form, editing ? [] : taken, editing?.schedule.request);
+    const errors = formErrors(form, editing ? [] : taken, base);
     setShown(errors);
     if (Object.keys(errors).length > 0) return;
     void act(trial ? "test" : "save", async () => {
-      const input = { project: form.project, request: requestOf(form, editing?.schedule.request), ...(editing ? { replaces: editing.schedule.name } : {}) };
+      const input = { project: form.project, request: requestOf(form, base), ...(editing ? { replaces: editing.schedule.name } : {}) };
       const answer = await request<"draft">({ action: "draft", ...input });
       setPending({ ...input, card: answer.card, digest: answer.digest, trial });
     });
@@ -147,7 +164,7 @@ export function TaskEditor(props: Props) {
       const answer = await request<"confirm">({ action: "confirm", ...input });
       setSaved(JSON.stringify(form));
       if (answer.note) toast({ level: "error", title: "Saved, but the run did not start", body: answer.note });
-      else toast({ level: "ok", title: asked.trial ? "Saved paused. The test run started." : "Task saved" });
+      else toast({ level: "ok", title: asked.trial ? "Saved paused. The test run started." : "Task saved", ...(chat && !asked.trial ? { action: { label: BACK_TO_CHAT, run: chat.onReturn } } : {}) });
       if (answer.started) props.onStarted();
       props.onSaved(asked.project, answer.name, asked.trial ? "stay" : "list");
     });
@@ -182,6 +199,7 @@ export function TaskEditor(props: Props) {
         {editing ? <span className="schedules-head-note truncate">{nameOf(editing.project.path)}</span> : null}
         <span className="grow" />
         {busy ? <Spinner label="Working" /> : null}
+        {chat ? <Button onClick={chat.onReturn}><Icon name="chat" size={14} /> {BACK_TO_CHAT}</Button> : null}
         {editing ? (
           <>
             <Button variant="ghost" disabled={busy !== null} onClick={() => setAsk("remove")}>Remove</Button>
@@ -206,6 +224,7 @@ export function TaskEditor(props: Props) {
             {problemCount > 0 ? <Banner tone="danger" role="alert">{problemCount === 1 ? "One field needs" : `${problemCount} fields need`} your attention: {Object.values(shown).join(" ")}</Banner> : null}
           </div>
         ) : null}
+        {chat && dirty ? <Banner tone="info" role="status">Filled in from your discussion. Nothing is saved until you press Save.</Banner> : null}
         {tested ? (
           runs[0]?.checkFailed
             ? <Banner tone="warn" role="status">The test run is done, but the check script does not work: {runs[0].checkFailed}</Banner>

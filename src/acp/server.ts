@@ -246,7 +246,7 @@ import { findMentions, isMentionNote, mentionNote, resolveMention, type MentionR
 import { withAddressBook } from "./assistant-address-book";
 import { parseDesktopProjects, type DesktopProject } from "./assistant-projects";
 import { listLiveSessions, type SessionFeedDeps } from "../assistant/session-feed";
-import { buildAcpShellSessionTools, clientShowsOperatorCards, withHostToolCallId, withWorkOrigin, type AcpShellRosterInput } from "./shell-roster";
+import { buildAcpShellSessionTools, clientOpensScheduleEditor, clientShowsOperatorCards, withHostToolCallId, withWorkOrigin, type AcpShellRosterInput } from "./shell-roster";
 import { alwaysAsks, beganInTelegram, beganOutside, joinOrigins, modeForOrigin, storedOrigin, type WorkOrigin, type WorkOriginRef } from "../harness/tool/builtin/work-origin";
 import type { ShellConfirmAction, ShellView } from "./shell-views";
 import type { FlatPickerProvider } from "../harness/routing/table";
@@ -263,6 +263,7 @@ import { createTasksHandlers, taskEventSink } from "./shell-tasks";
 import { createVoiceRecapHandlers } from "./shell-voice-recap";
 import { clientPreparesReview, type RequestReviewDraft } from "./prepare-review";
 import { PREPARE_REVIEW_METHOD } from "./review-draft";
+import { PREPARE_SCHEDULE_METHOD } from "./schedule-draft";
 import { managedReviewTarget, SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
 import { hostedReviewForTurn, readHostedSessionReview, reviewLaunchOptions, writeHostedSessionReview, type HostedSessionReview } from "./session-review-store";
 import { hasReadySoloReview, resumeSessionReview, settleSessionReviews, stopManagedReviewRound, SESSION_REVIEW_HOSTED_ENV, SESSION_REVIEW_OPTIONS_ENV, type DeskReviewOptions } from "../review/session/service";
@@ -1919,12 +1920,13 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     } finally { openIssueAsks.delete(key); }
   };
 
-  const reviewDraftFor = (sessionId: string): RequestReviewDraft => async hints => {
+  /** Asks the client to open one of its own screens for `sessionId`; true when it says it did. Only while the turn that asks runs. */
+  const askClientToPrepare = async (sessionId: string, method: string, fields: object): Promise<boolean> => {
     const turn = activeTurns.get(sessionId);
     if (!turn || turn.cancelled || stopping) return false;
     let requestId: string | undefined;
     try {
-      const outcome = await clientRequests.request(PREPARE_REVIEW_METHOD, { sessionId, ...hints }, id => {
+      const outcome = await clientRequests.request(method, { sessionId, ...fields }, id => {
         requestId = id;
         turn.permissionRequestIds.add(id);
       });
@@ -1933,6 +1935,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       if (requestId !== undefined) turn.permissionRequestIds.delete(requestId);
     }
   };
+  const reviewDraftFor = (sessionId: string): RequestReviewDraft => hints => askClientToPrepare(sessionId, PREPARE_REVIEW_METHOD, hints);
 
   /**
    * `_keryx/assistant/send_to_project` for one assistant session (flow 541). Called by `project_session_send`
@@ -4078,6 +4081,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
               const { binding } = sessionModel(sessionId, ACP_AGENT_METHODS.sessionPrompt);
               return { provider: binding.providerId, model: binding.modelId };
             },
+            ...(clientOpensScheduleEditor(state.clientCapabilities)
+              ? { openScheduleEditor: (draft) => askClientToPrepare(sessionId, PREPARE_SCHEDULE_METHOD, draft) }
+              : {}),
           }
         : {}),
       ...(mcp !== undefined ? { mcp } : {}),

@@ -10,6 +10,9 @@ import {
 
 test("initialize sends the interaction capabilities and the send-to-project flag", () => {
   const keryx = assistantInitializeParams().clientCapabilities._meta.keryx;
+  // Only a window with the Schedules screen says it can open a task there.
+  expect("prepareSchedule" in keryx).toBe(false);
+  expect(assistantInitializeParams(undefined, true).clientCapabilities._meta.keryx).toMatchObject({ prepareSchedule: true });
   expect(keryx).toMatchObject({ askUser: true, operatorCards: true, assistantSendToProject: true, assistantProjectReplies: true, assistantSetSessionModel: true, assistantSessionControl: true });
   // Project-only capabilities stay off: the chat has no terminal, review or children surface.
   expect(Object.keys(keryx).sort()).toEqual(["askUser", "assistantIncoming", "assistantProjectReplies", "assistantSendTargetSession", "assistantSendToProject", "assistantSessionControl", "assistantSetSessionModel", "operatorCards"]);

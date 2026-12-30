@@ -74,7 +74,7 @@ async function open(props: Partial<React.ComponentProps<typeof SchedulesView>> =
 }
 beforeEach(() => { projects = data(); answers = {}; });
 
-const buttons = (name: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].filter((b) => (b.getAttribute("aria-label") ?? b.textContent) === name);
+const buttons = (name: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].filter((b) => (b.getAttribute("aria-label") ?? b.textContent?.trim()) === name);
 async function press(name: string, index = 0) {
   const button = buttons(name)[index];
   if (!button) throw new Error(`no button "${name}"`);
@@ -265,4 +265,61 @@ test("nothing is asked while the screen is hidden or the projects are not known"
   await open({ projects: "failed" });
   expect(asked).toEqual([]);
   expect(host.textContent).toContain("could not read its list of projects");
+});
+
+const chatTask = (nonce: string, more: object = {}, replaces?: string) => ({
+  nonce, onReturn: () => { returned += 1; },
+  draft: { project: ORCHARD, ...(replaces ? { replaces } : {}), request: { name: "watch", cadence: "*/30 9-20 * * *", prompt: "Look at CI.", provider: "deepseek", model: "chat", effort: "high" as const, ceilingUsd: 2, tools: ["gh.run.list"], repos: ["octocat/orchard"], ...more } },
+});
+let returned = 0;
+
+test("a task agreed in a chat opens filled in, leads back to the chat, and is stored only after a yes", async () => {
+  returned = 0;
+  await open({ chatTask: chatTask("n1") });
+  expect(host.querySelector("h1")?.textContent).toBe("New task");
+  expect(field("What to do").value).toBe("Look at CI.");
+  expect(field("Name").value).toBe("watch");
+  expect(host.textContent).toContain("Nothing is saved until you press Save");
+  expect(actions()).toEqual([]);
+  await press("Back to the discussion");
+  expect(returned).toBe(1);
+  await type("What to do", "Look at CI twice.");
+  await press("Save");
+  // What the form does not show travels with it.
+  expect(asked.find((r) => r.action === "draft")).toMatchObject({ project: ORCHARD, request: { cadence: "*/30 9-20 * * *", prompt: "Look at CI twice.", effort: "high", ceilingUsd: 2, tools: ["gh.run.list"] } });
+  expect(actions()).toEqual(["draft"]);
+});
+
+test("a change to a stored task opens that task, and the next version from the chat does not discard edits unasked", async () => {
+  await open();
+  const view = (task: ReturnType<typeof chatTask>) => React.act(async () => root.render(
+    <ToastProvider>
+      <SchedulesView visible projects={[ORCHARD]} projectNames={new Map()} current={ORCHARD} onContinue={() => {}} chatTask={task}
+        request={(async (r: ScheduleDesktopRequest) => { asked.push(r); return r.action === "list" ? { projects } : r.action === "models" ? { current: null, models: [] } : { card: ["card"], digest: "d" }; }) as never} />
+    </ToastProvider>,
+  ));
+  const change = (nonce: string, prompt: string) => chatTask(nonce, { name: "overview", prompt }, "overview");
+  await view(change("n1", "First."));
+  expect(host.querySelector("h1")?.textContent).toBe("overview");
+  // Not touched by hand: replaced at once.
+  await view(change("n2", "Second."));
+  expect(field("What to do").value).toBe("Second.");
+  await type("What to do", "Mine.");
+  await view(change("n3", "Third."));
+  expect(dialog()).toContain("Replace your changes?");
+  await press("Keep mine");
+  expect(field("What to do").value).toBe("Mine.");
+  await view(change("n4", "Fourth."));
+  await press("Open the new version");
+  expect(field("What to do").value).toBe("Fourth.");
+  await press("Save");
+  expect(asked.find((r) => r.action === "draft")).toMatchObject({ replaces: "overview", request: { prompt: "Fourth." } });
+});
+
+test("a project Desktop does not know yet is read for the chat's task", async () => {
+  const task = chatTask("n1");
+  projects = [];
+  await open({ chatTask: { ...task, draft: { ...task.draft, project: "/work/new" } } });
+  expect(host.querySelector('[data-schedules="opening"]')).not.toBeNull();
+  expect(asked.filter((r) => r.action === "list").at(-1)).toMatchObject({ projects: ["/work/new", ORCHARD, "/work/greenhouse", "/work/broken"] });
 });

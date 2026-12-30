@@ -1,6 +1,7 @@
 // Running one slash command line (spec 3.9.1): which commands the app handles itself, which go to
 // keryx as `_keryx/command`, and what lands in the transcript. No React; the hook supplies the deps.
 
+import { discussionOf } from "../schedules/discuss";
 import { COMMAND_METHOD, commandMeta, commandSurface, findCommand } from "../acp/commands";
 import type { AvailableCommand, CommandEffect, CommandResult, CommandView, ConfigOption, ConfirmAction, SessionModeState } from "../acp/types";
 import { parseReviewDraft, type ReviewDraftHints } from "../../../../src/acp/review-draft";
@@ -97,6 +98,8 @@ export async function runCommandLine(line: string, deps: RunDeps, opts: RunOptio
       return true;
     }
   }
+  const discussion = opts.replaceId === undefined && deps.sessionId ? discussionOf(line) : undefined;
+  if (discussion !== undefined) return sendOrQueue(discussion, deps);
   const found = findCommand(deps.prepareReview ? desktopReviewCommands(deps.commands) : deps.commands, line);
   // Not an advertised command: ordinary text for the model.
   if (!found) return sendOrQueue(line, deps);

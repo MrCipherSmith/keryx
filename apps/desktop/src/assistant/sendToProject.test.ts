@@ -706,7 +706,7 @@ describe("the host's send bound, stated to keryx", () => {
 
   test("the chat's client passes the start answer's bound to initialize", () => {
     const chat = readFileSync(new URL("./useAssistantChat.ts", import.meta.url), "utf8");
-    expect(chat).toContain("assistantInitializeParams(start.sendToProjectAnswerMs)");
+    expect(chat).toContain("assistantInitializeParams(start.sendToProjectAnswerMs,");
   });
 });
 

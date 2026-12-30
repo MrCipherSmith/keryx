@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, IconButton } from "../components/Button";
 import { Icon } from "../components/Icon";
 import { Badge, Banner } from "../components/Status";
-import { EmptyState, Spinner } from "../components/ui";
+import { Dialog, EmptyState, Spinner } from "../components/ui";
 import { basename, errMessage } from "../lib/format";
 import { scheduleRequest, type DesktopSchedule, type DesktopScheduleProject, type DesktopScheduleRun, type ScheduleDesktopAnswers } from "../platform/schedules";
+import type { ChatTask } from "./discuss";
 import { RunReport, type OpenRun } from "./RunReport";
 import { RunRows, type TaskRun } from "./RunRows";
 import { costText, hasNewReport, lastTelling, markSeen, runLabel, seenReports, taskKey, type SeenReports } from "./runs";
@@ -22,10 +23,15 @@ interface Props {
   current?: string | undefined;
   /** Puts a text about a report into a new chat of the project; never sends it. */
   onContinue: (project: string, text: string) => void;
+  /** Starts a chat about a new task. Absent where the window's project keeps its schedules elsewhere. */
+  onDiscuss?: (() => void) | undefined;
+  /** A task agreed in a chat: opens the editor with it. */
+  chatTask?: ChatTask | null;
   request?: ScheduleRequester;
 }
 
-type Screen = { kind: "list" } | { kind: "history" } | { kind: "editor"; project?: string; name?: string };
+type Screen = { kind: "list" } | { kind: "history" } | { kind: "editor"; project?: string | undefined; name?: string | undefined; chat?: ChatTask | undefined };
+const editorOf = (chat: ChatTask): Screen => ({ kind: "editor", project: chat.draft.project, name: chat.draft.replaces, chat });
 
 const IDLE_MS = 30_000;
 const RUNNING_MS = 4_000;
@@ -33,7 +39,7 @@ const RUNNING_MS = 4_000;
 const STARTED_MS = 60_000;
 
 /** Every scheduled task of every local project: the list, the run history and the editor. */
-export function SchedulesView({ visible, projects, projectNames, current, onContinue, request = scheduleRequest }: Props) {
+export function SchedulesView({ visible, projects, projectNames, current, onContinue, onDiscuss, chatTask, request = scheduleRequest }: Props) {
   const [screen, setScreen] = useState<Screen>({ kind: "list" });
   const [data, setData] = useState<readonly DesktopScheduleProject[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -44,7 +50,9 @@ export function SchedulesView({ visible, projects, projectNames, current, onCont
   const [openRun, setOpenRun] = useState<OpenRun | null>(null);
   const [startedAt, setStartedAt] = useState(0);
 
-  const paths = useMemo(() => (typeof projects === "string" ? [] : [...new Set(projects)].slice(0, 64)), [projects]);
+  // The chat may name a project that Desktop has not opened yet.
+  const chatProject = screen.kind === "editor" ? screen.chat?.draft.project : undefined;
+  const paths = useMemo(() => (typeof projects === "string" ? [] : [...new Set([...(chatProject ? [chatProject] : []), ...projects])].slice(0, 64)), [projects, chatProject]);
   const pathsKey = paths.join("\n");
   const latest = useRef(0);
   const load = useCallback(async () => {
@@ -84,11 +92,23 @@ export function SchedulesView({ visible, projects, projectNames, current, onCont
     }
   }, [request]);
 
-  const open = (next: Screen) => {
+  const open = useCallback((next: Screen) => {
     setScreen(next);
     // Read on every visit: a provider may have been connected since.
     if (next.kind === "editor") void loadModels();
-  };
+  }, [loadModels]);
+
+  /** The editor holds changes made by hand. */
+  const touched = useRef(false);
+  const onTouched = useCallback((value: boolean) => { touched.current = value; }, []);
+  const [waiting, setWaiting] = useState<ChatTask | null>(null);
+  const taken = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!chatTask || taken.current === chatTask.nonce) return;
+    taken.current = chatTask.nonce;
+    if (touched.current) setWaiting(chatTask);
+    else open(editorOf(chatTask));
+  }, [chatTask, open]);
   const nameOf = useCallback((path: string) => projectNames.get(path) || basename(path), [projectNames]);
   const see = useCallback((project: string, name: string, at: string) => setSeen(markSeen(taskKey(project, name), at)), []);
   const showReport = useCallback((run: TaskRun) => {
@@ -101,21 +121,48 @@ export function SchedulesView({ visible, projects, projectNames, current, onCont
   );
 
   if (screen.kind === "editor") {
+    const { chat } = screen;
     const project = data?.find((entry) => entry.path === screen.project);
+    if (chat && !project) {
+      return (
+        <div className="schedules-view" data-schedules="opening">
+          <header className="schedules-head">
+            <IconButton label="Back to schedules" title="Back" onClick={() => setScreen({ kind: "list" })}><Icon name="arrowLeft" size={16} /></IconButton>
+            <h1 className="truncate">{chat.draft.request.name}</h1>
+          </header>
+          <div className="schedules-body">
+            {error ? <Banner tone="danger" role="alert">{error}</Banner>
+              : projects === "failed" ? <Banner tone="danger" role="alert">Desktop could not read its list of projects. Restart the app and try again.</Banner>
+                : <div className="schedules-loading"><Spinner size={18} label="Opening the task" /></div>}
+          </div>
+        </div>
+      );
+    }
     return (
       <>
-        <TaskEditor
+        <TaskEditor key={chat?.nonce ?? "own"} chat={chat} onTouched={onTouched}
           projects={data ?? []} nameOf={nameOf} project={project} schedule={project?.schedules.find((entry) => entry.name === screen.name)}
           defaultProject={current} models={models} modelsError={modelsError} onRetryModels={() => void loadModels()} request={request}
           onBack={() => setScreen({ kind: "list" })}
           onSaved={(path, name, next) => {
-            if (next === "stay") setScreen({ kind: "editor", project: path, name });
+            if (next === "stay") setScreen({ kind: "editor", project: path, name, chat });
             else setScreen({ kind: "list" });
             void load();
           }}
           onChanged={() => void load()} onStarted={() => { setStartedAt(Date.now()); void load(); }}
           onReport={showReport} onContinue={onContinue}
         />
+        {waiting ? (
+          <Dialog title="Replace your changes?" icon="alert" tone="warn" onClose={() => setWaiting(null)}
+            footer={
+              <>
+                <Button data-autofocus onClick={() => setWaiting(null)}>Keep mine</Button>
+                <Button variant="danger" onClick={() => { setWaiting(null); open(editorOf(waiting)); }}>Open the new version</Button>
+              </>
+            }>
+            <p>The chat sent “{waiting.draft.request.name}”. Opening it discards what you changed in this form and did not save.</p>
+          </Dialog>
+        ) : null}
         {report}
       </>
     );
@@ -141,6 +188,7 @@ export function SchedulesView({ visible, projects, projectNames, current, onCont
         {history ? null : (
           <>
             <Button onClick={() => setScreen({ kind: "history" })} disabled={rows.length === 0}>Run history</Button>
+            {onDiscuss ? <Button onClick={onDiscuss} title="Describe the task to the agent; it suggests the wording and settings">Discuss in chat</Button> : null}
             <Button variant="primary" onClick={() => open({ kind: "editor" })} disabled={!data || data.length === 0}>New task</Button>
           </>
         )}

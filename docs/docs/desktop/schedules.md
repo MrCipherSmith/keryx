@@ -22,6 +22,20 @@ Click the text of a run to read its report. **Continue in chat** opens a new ses
 
 **Save** stores the task with its timer on, without a test run. Both ways end in the same card, and nothing is stored before you confirm it.
 
+## Make a task in a chat
+
+Describe the task to the agent in a session or to the assistant, in your own words. Or type `/schedule` and your idea, or choose **Discuss in chat** on the Schedules screen:
+
+```text
+/schedule every morning, tell me which pull requests wait for me
+```
+
+The agent suggests the wording and the settings as text. When you agree, the task editor opens with every field filled in. Nothing is stored yet: check the fields, change what you like, and choose **Test run** or **Save** as above. **Back to the discussion** returns to the same chat; the form keeps what you changed. When the agent sends a new version, it replaces the form, and asks first if you had edited it.
+
+The same works for a stored task: "make the overview run at 8". In the assistant chat, name the project. A request you send to the assistant from Telegram does not open the editor; you get the usual confirmation card there.
+
+`/schedule` alone still opens the short form in the chat, and `/schedule` with flags still works as in the shell.
+
 ## What a task may do
 
 | Field | What it decides |

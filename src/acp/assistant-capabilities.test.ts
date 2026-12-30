@@ -19,7 +19,7 @@ const operatorTools: InteractiveTool[] = [
   ...preferenceTools({ dir: "/nonexistent", env: { KERYX_HOME: "/nonexistent" } }),
   ...errandTools({ store: { dir: "/nonexistent" } }, { listProjects: () => [] }),
   keryxQueryTool({ listProjects: () => [] }),
-  ...scheduleTools({ projectRoot: "/work/demo" }),
+  ...scheduleTools({ projectRoot: "/work/demo", openEditor: async () => true }),
 ];
 const cardSpecs = [...operatorConfirmSpecs(), ...assistantKeryxCardSpecs(async () => ({ exitCode: 0, stdout: "", stderr: "", timedOut: false, droppedBytes: 0 }) as never)];
 

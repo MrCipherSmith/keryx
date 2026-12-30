@@ -142,3 +142,18 @@ describe("a managed child's permission request (child channel §2.4)", () => {
     expect(dialogs.forSession("s1").asks).toHaveLength(1);
   });
 });
+
+test("a scheduled task agreed in a session goes to the editor only while that session works, and only whole", async () => {
+  const reg = new SessionRegistry();
+  reg.held.add("s1");
+  const opened: unknown[] = [];
+  const draft = { project: "/p", request: { name: "a", cadence: "0 9 * * *", prompt: "Look.", provider: "x", model: "y" } };
+  const send = (params: object, take = true) => answerAgentRequest("_keryx/prepare_schedule", params, reg, new DialogQueue(), undefined, 1, take ? (id, given) => opened.push([id, given]) : undefined);
+  expect(await send({ sessionId: "s1", ...draft })).toEqual({ prepared: false });
+  const end = reg.beginCommand("s1");
+  expect(await send({ sessionId: "s1", ...draft })).toEqual({ prepared: true });
+  expect(opened).toEqual([["s1", draft]]);
+  expect(await send({ sessionId: "s1", project: "/p" }).catch((e: Error) => e.message)).toContain("not a scheduled task");
+  expect(await send({ sessionId: "s1", ...draft }, false).catch((e: Error) => e.message)).toContain("Method not found");
+  end();
+});

@@ -18,6 +18,8 @@
 // connects again (Use here, Restart, opening the view again) the queue comes back paused: the chat may have moved on
 // in another window meanwhile, so the operator resumes it (or sends one now) rather than it going out by itself.
 
+import type { ScheduleDraftInput } from "../platform/schedules";
+import { discussionOf } from "../schedules/discuss";
 import { VOICE_RECAP } from "../acp/providers";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { AcpClient, NO_REPLY, RpcError, type Transport } from "../acp/client";
@@ -104,6 +106,8 @@ export interface AssistantChatOptions {
   visible?: boolean;
   /** Opening the view after it was hidden is a first visit again: a chat that ended meanwhile starts, without Restart. */
   everyVisitFirst?: boolean;
+  /** The window can show the task editor: takes a scheduled task agreed in the chat, once the chat is on screen. */
+  onSchedule?: ((draft: ScheduleDraftInput) => void) | undefined;
   /** How often a chat that ended here looks whether it can attach to the assistant service again. */
   backgroundPollMs?: number;
   /** How long to wait before loading the chat's session again while a turn another view started still runs. */
@@ -189,6 +193,14 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
   const visible = options.visible ?? true;
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
+  const onSchedule = useRef(options.onSchedule);
+  onSchedule.current = options.onSchedule;
+  const [scheduleDraft, setScheduleDraft] = useState<ScheduleDraftInput | null>(null);
+  useEffect(() => {
+    if (!visible || !scheduleDraft) return;
+    setScheduleDraft(null);
+    onSchedule.current?.(scheduleDraft);
+  }, [visible, scheduleDraft]);
   /** Only the background attached this view so far: opening it is its first visit, which starts the chat as ever. */
   const unseen = useRef(!visible);
   /** The chat's mode is still to be set to the operator's: it is left alone until they open the view. */
@@ -424,7 +436,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       }
       return method === SEND_TO_PROJECT_METHOD
         ? answerSendToProject(params, id, host.sendToProject)
-        : answerAgentRequest(method, params, admit, dialogs, undefined, id);
+        : answerAgentRequest(method, params, admit, dialogs, undefined, id, onSchedule.current && ((_sessionId, draft) => setScheduleDraft(draft)));
     };
     client.onReplyFailed = (method, error) => {
       if (current()) dispatch({ t: "banner", level: "error", text: `Could not send keryx the answer to ${method}: ${error}` });
@@ -466,7 +478,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
         stored = attached;
         l.sessionId = attached;
       }
-      const init = await client.request<InitializeResult>("initialize", assistantInitializeParams(start.sendToProjectAnswerMs), initializeTimeoutMs);
+      const init = await client.request<InitializeResult>("initialize", assistantInitializeParams(start.sendToProjectAnswerMs, onSchedule.current !== undefined), initializeTimeoutMs);
       if (!current()) return;
       if (!servesAssistantChat(init)) {
         drop(client);
@@ -798,6 +810,8 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     const sessionId = l.sessionId;
     // New chat is switching sessions: the message is neither sent nor queued into the session it leaves.
     if (startingChat.current || !l.client || !l.initialized || !sessionId || !text.trim()) return false;
+    // A text from Telegram stays as it was written: keryx knows it by its words, and there is no editor there.
+    if (incomingId === undefined) text = discussionOf(text) ?? text;
     if (l.turn || chatBusy(winRef.current.convs[sessionId])) {
       dispatch({ t: "queueAdd", sessionId, text, ...(incomingId === undefined ? {} : { incomingId }) });
       return true;

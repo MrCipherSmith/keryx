@@ -1,6 +1,6 @@
 ---
 name: scheduled-tasks
-description: "Use when the operator asks for something to happen repeatedly in the background on a cadence (every 4 hours check my PRs, each morning summarise new issues) and a keryx schedule should be proposed with schedule_create. NOT for: one-off work done now (just do it), git-event triggers declared in triggers.json (see hookify), or waking the model only when a condition holds (see condition-watch)."
+description: "Use when the operator asks for something to happen repeatedly in the background on a cadence (every 4 hours check my PRs, each morning summarise new issues) and a keryx schedule should be proposed with schedule_create or schedule_editor. NOT for: one-off work done now (just do it), git-event triggers declared in triggers.json (see hookify), or waking the model only when a condition holds (see condition-watch)."
 triggers:
   - "schedule a task"
   - "every 4 hours"
@@ -54,15 +54,15 @@ operator reads in the shell's Schedules section.
   (Linux only, `domains` required) reaches only the named domains, and governs only
   the agent's own shell — never the model call or a granted tool.
 
-### Step 3: Propose with schedule_create
-Call `schedule_create`. The operator then sees a confirmation card: cadence and
+### Step 3: Agree in the chat, then propose
+When `schedule_editor` is offered (Keryx Desktop), first show the full prompt and every setting as text and wait for the operator's yes. Then call it: the app opens its task editor filled in, and the operator checks and saves the task there. They may come back to the chat; agree the change as text and call it again. It stores nothing itself.
+Otherwise, or when the operator asks to store it straight from the chat, call `schedule_create`. The operator then sees a confirmation card: cadence and
 next runs, prompt, runner, permission mode, network, every granted tool with its binary
 and account, and exactly what gets installed. You do not confirm it. Only the
 operator can, and every permission mode asks, `auto` included. To change one, call `schedule_edit` with its name and only the settings that change; do not remove and re-create it. `schedule_pause`, `schedule_resume`, `schedule_run` and `schedule_remove` work the same way: the operator answers a card; never send them to a terminal.
 
 ### Step 4: Report back
-After the operator's answer, say what was scheduled and when it next runs, or
-that nothing was written. Point to `/schedules` for the list and the reports.
+After the operator's answer, say what was scheduled and when it next runs, or that nothing was written. After `schedule_editor`, say the editor is open and nothing is stored yet. Point to `/schedules` for the list and the reports.
 
 ## Rules
 
@@ -91,6 +91,6 @@ that nothing was written. Point to `/schedules` for the list and the reports.
 
 Do not report the schedule as created until all of the following hold:
 
-- `schedule_create` returned "stored and installed", not "not confirmed" or an error
+- `schedule_create` returned "stored and installed", not "not confirmed" or an error; `schedule_editor` never means created
 - `schedule_list` shows the entry, enabled, with the next run you told the operator
 - The grants you proposed are the ones the card showed, with nothing added afterwards

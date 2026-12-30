@@ -2,6 +2,8 @@
 // No React; the hook supplies the registry and the queue.
 
 import { parseReviewDraft, PREPARE_REVIEW_METHOD, type ReviewDraftHints } from "../../../../src/acp/review-draft";
+import { parseScheduleDraft, PREPARE_SCHEDULE_METHOD } from "../../../../src/acp/schedule-draft";
+import type { ScheduleDraftInput } from "../platform/schedules";
 import { RpcError } from "../acp/client";
 import type { AskUserRequest, AskUserResult, PermissionOutcome, PermissionRequest } from "../acp/types";
 import type { DialogQueue } from "./dialogQueue";
@@ -20,7 +22,16 @@ export async function answerAgentRequest(
   dialogs: Pick<DialogQueue, "permission" | "ask">,
   prepareReview?: (sessionId: string, hints: ReviewDraftHints) => void,
   requestId?: string | number,
+  prepareSchedule?: (sessionId: string, draft: ScheduleDraftInput) => void,
 ): Promise<unknown> {
+  if (method === PREPARE_SCHEDULE_METHOD && prepareSchedule) {
+    const sid = reg.admit(params);
+    if (!sid) return { prepared: false };
+    const draft = parseScheduleDraft(params);
+    if (!draft) throw new RpcError(-32602, "that is not a scheduled task");
+    prepareSchedule(sid, draft);
+    return { prepared: true };
+  }
   if (method === PREPARE_REVIEW_METHOD && prepareReview) {
     const sid = reg.admit(params);
     if (!sid) return { prepared: false };
