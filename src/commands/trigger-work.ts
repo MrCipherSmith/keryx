@@ -21,7 +21,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { applyPatchTool } from "../harness/tool/builtin/apply-patch-tool";
-import { builtinReadOnlyTools, type InteractiveTool } from "../harness/tool/builtin/interactive-tools";
+import { builtinReadOnlyTools } from "../harness/tool/builtin/interactive-tools";
 import { shellExecTool, type CommandRunner } from "../harness/tool/builtin/shell-exec-tool";
 import type { NormalizedMessage, ProviderPort } from "../harness/provider/types";
 import { planUnattendedSandbox, type UnattendedSandboxInput, type UnattendedSandboxPlan } from "../harness/process/sandbox/unattended";
@@ -35,8 +35,7 @@ import { loadActiveRemoteConfig } from "../remote/channel-record";
 import { enqueueDelivery } from "../scheduler/digest-delivery";
 import { loadTriggersConfig, type AgentTaskAction, type TriggerDispatch, type TriggerEntry } from "../trigger/config";
 import { DIGEST_DEFAULT_TOPIC } from "../trigger/digest-config";
-import { grantedToolSpec } from "../trigger/granted-tools";
-import { expectedReportRelPath, type GrantedCallRecord, type TriggerRunOutcomeKind, type UnattendedDenial } from "../trigger/record";
+import { expectedReportRelPath, type TriggerRunOutcomeKind, type UnattendedDenial } from "../trigger/record";
 import { sanitiseNotifyText } from "../trigger/run-report";
 import { confirmedContentProblem, verifyGrantedBinaries } from "../trigger/schedule-verify";
 import { ensureTriggerDataIgnored, triggerReportsDir } from "../trigger/store";
@@ -49,7 +48,7 @@ import {
 import { buildAgentSystemInstruction, generateControlNonce, resolveAgentMaxOutputTokens, runAgentTurn, type AgentIO } from "./agent";
 import { resolveProviderModelParamsByName } from "./providers";
 import { resolveAgentMaxRounds } from "./round-limit";
-import { costSentence, ghAuthToken, grantedTool, pruneReports, refusal, scrubGrantedOutput, type AgentTaskResult } from "./trigger-agent-task";
+import { costSentence, ghAuthToken, pruneReports, refusal, scrubGrantedOutput, type AgentTaskResult } from "./trigger-agent-task";
 import {
   createSpendMeter, defaultArmTimeout, deniedUnattendedApproval, dispatchLockPath, guardUsage, keryxInvocation, makeScheduleProvider,
   triggerDispatchScratchParent, unattendedRunner, type SpendMeter,
@@ -206,13 +205,8 @@ async function runLocked(projectRoot: string, entry: TriggerEntry, action: Agent
     if ("error" in built) return stopped("failed", `schedule "${entry.name}" not started: ${built.error}`, 1);
     const meter = createSpendMeter(dispatch, undefined, () => {});
     const denials: UnattendedDenial[] = [];
-    const grantedCalls: GrantedCallRecord[] = [];
-    const granted = action.grants.tools.flatMap((id) => {
-      const spec = grantedToolSpec(id);
-      return spec === undefined ? [] : [grantedTool(spec, action, emptyCwd, env, grantedCalls, binaries.realpaths, secrets, binaries.stats)];
-    });
     const context: ItemContext = {
-      projectRoot, entry, action, repo: work.repo, deps, env, runId, now, snapshot, scrub, gh, provider: built, meter, denials, granted, scratch: parent.dir,
+      projectRoot, entry, action, repo: work.repo, deps, env, runId, now, snapshot, scrub, gh, provider: built, meter, denials, scratch: parent.dir,
       git: { gh: ghBin, env, ...(deps.remoteUrl !== undefined ? { remoteUrl: deps.remoteUrl } : {}) },
     };
 
@@ -264,7 +258,7 @@ async function runLocked(projectRoot: string, entry: TriggerEntry, action: Agent
         `${results.map((result) => ` — ${subject(result.item)}: ${result.state}${result.held !== undefined ? ` (not sent: ${result.held})` : result.proposal !== undefined ? "" : ` (${result.note})`}`).join("")}` +
         `${reportPath !== undefined ? ` → ${reportPath}` : " (report NOT written)"} [${costSentence(cost, dispatch.ceilingUsd)}${queued}]`,
       cost,
-      agentTask: { ...record, ...(reportPath !== undefined ? { reportPath } : {}), grantedCalls, ...(denials.length > 0 ? { denials } : {}) },
+      agentTask: { ...record, ...(reportPath !== undefined ? { reportPath } : {}), grantedCalls: [], ...(denials.length > 0 ? { denials } : {}) },
       exitCode: outcome === "failed" ? 1 : 0,
     };
   } finally {
@@ -287,7 +281,6 @@ interface ItemContext {
   readonly provider: ProviderPort;
   readonly meter: SpendMeter;
   readonly denials: UnattendedDenial[];
-  readonly granted: readonly InteractiveTool[];
   readonly scratch: string;
   readonly git: WorkGitOptions;
 }
@@ -338,7 +331,7 @@ async function fixItem(context: ItemContext, item: Exclude<WorkItem, { kind: "re
     if (!checkout.merging || checkout.conflicts.length > 0) {
       const evidence = item.kind === "issue-fix"
         ? { issue: { title: item.title, author: item.author, body: item.body, comments: item.comments } }
-        : { pullRequest: { title: item.title }, ...(ciLogs.length > 0 ? { failedCiLogs: ciLogs } : {}), ...(item.feedback.length > 0 ? { reviewComments: item.feedback } : {}) };
+        : { pullRequest: { title: item.title, body: item.body }, ...(ciLogs.length > 0 ? { failedCiLogs: ciLogs } : {}), ...(item.feedback.length > 0 ? { reviewComments: item.feedback } : {}) };
       const turn = await workTurn(context, checkout, buildWorkPrompt(item, context.action.prompt, checkout.conflicts, evidence, scrub), commands);
       summary = turn.summary;
       if (turn.problem !== undefined) return { item, state: "failed", note: turn.problem };
@@ -422,6 +415,14 @@ async function failedLogs(context: ItemContext, head: string): Promise<{ workflo
   return logs;
 }
 
+/** What the agent said last, and its closing word when it gave one. Models set the word in bold or in code marks now and then. */
+function closing(history: readonly NormalizedMessage[]): { readonly text: string; readonly marker: string | undefined } {
+  const said = [...history].reverse().find((message) => message.role === "assistant" && message.content.trim() !== "")?.content.trim() ?? "";
+  const lines = said.split(/\r?\n/);
+  const last = lines.at(-1)?.replace(/[*`]/g, "").trim();
+  return last === COMPLETE || last === BLOCKED ? { text: lines.slice(0, -1).join("\n").trim(), marker: last } : { text: said, marker: undefined };
+}
+
 /** One agent turn in the checkout. `problem` says why its edits may not become a result. */
 async function workTurn(context: ItemContext, checkout: WorkCheckout, prompt: string, commands: WorkCommand[]): Promise<{ summary: string; problem?: string }> {
   const { projectRoot, action: { dispatch }, deps, meter, denials, scrub } = context;
@@ -439,13 +440,14 @@ async function workTurn(context: ItemContext, checkout: WorkCheckout, prompt: st
     if (commands.length < 30) commands.push({ command: scrub(args[0]).replace(/\s+/g, " ").slice(0, 200), ok: !result.isError });
     return result;
   };
-  const tools = [...builtinReadOnlyTools(checkout.dir), shellExecTool(checkout.dir, runner), applyPatchTool(checkout.dir), ...context.granted];
+  const tools = [...builtinReadOnlyTools(checkout.dir), shellExecTool(checkout.dir, runner), applyPatchTool(checkout.dir)];
   const offending = tools.filter((tool) => isUnattendedExcludedTool(tool.definition.name));
   if (offending.length > 0) throw new Error(`a working schedule must not offer: ${offending.map((tool) => tool.definition.name).join(", ")}`);
 
   const controller = new AbortController();
   let timedOut = false;
   let stop: string | undefined;
+  let answer: ReturnType<typeof closing> = { text: "", marker: undefined };
   const disarm = (deps.armTimeout ?? defaultArmTimeout)(dispatch.maxSeconds * 1000, () => {
     timedOut = true;
     controller.abort();
@@ -471,35 +473,44 @@ async function workTurn(context: ItemContext, checkout: WorkCheckout, prompt: st
         stop ??= `the turn stopped unattended (${state.reason})`;
       },
     };
-    const result = await runAgentTurn(io, {
-      provider: guardUsage(context.provider, () => meter.markUsageMissing()),
-      providerId: dispatch.provider, modelId: dispatch.model, tools,
-      controlNonce: generateControlNonce(),
-      systemInstruction: buildAgentSystemInstruction(undefined, { providerId: dispatch.provider, modelId: dispatch.model, toolNames: tools.map((tool) => tool.definition.name) }),
-      idSeq: () => randomUUID(),
-      unattended: true,
-      maxOutputTokens: resolveAgentMaxOutputTokens({ env: process.env, providerMaxOutputTokens: modelParams.maxOutputTokens, globalMaxOutputTokens: config.maxOutputTokens }),
-      modelParams,
-      ...(dispatch.effort !== undefined ? { reasoningEffort: dispatch.effort, reasoningEffortSource: "session" as const } : {}),
-      maxRounds: resolveAgentMaxRounds(process.env, "ask"),
-      planFollowThrough: false,
-      hardDeny: unattendedRefusal,
-      cwd: checkout.dir,
-    }, history, prompt, { signal: controller.signal, automaticReview: false });
-    if (result.caughtToolErrors !== undefined && result.caughtToolErrors.length > 0) stop ??= `a tool failed: ${result.caughtToolErrors.map((e) => `${e.toolName}: ${e.message}`).join("; ")}`;
-    if (result.finishReason !== undefined) stop ??= `the turn was cut short (${result.finishReason})`;
+    const turn = async (text: string): Promise<void> => {
+      const result = await runAgentTurn(io, {
+        provider: guardUsage(context.provider, () => meter.markUsageMissing()),
+        providerId: dispatch.provider, modelId: dispatch.model, tools,
+        controlNonce: generateControlNonce(),
+        systemInstruction: buildAgentSystemInstruction(undefined, { providerId: dispatch.provider, modelId: dispatch.model, toolNames: tools.map((tool) => tool.definition.name) }),
+        idSeq: () => randomUUID(),
+        unattended: true,
+        maxOutputTokens: resolveAgentMaxOutputTokens({ env: process.env, providerMaxOutputTokens: modelParams.maxOutputTokens, globalMaxOutputTokens: config.maxOutputTokens }),
+        modelParams,
+        ...(dispatch.effort !== undefined ? { reasoningEffort: dispatch.effort, reasoningEffortSource: "session" as const } : {}),
+        maxRounds: resolveAgentMaxRounds(process.env, "ask"),
+        planFollowThrough: false,
+        hardDeny: unattendedRefusal,
+        cwd: checkout.dir,
+      }, history, text, { signal: controller.signal, automaticReview: false });
+      if (result.caughtToolErrors !== undefined && result.caughtToolErrors.length > 0) stop ??= `a tool failed: ${result.caughtToolErrors.map((e) => `${e.toolName}: ${e.message}`).join("; ")}`;
+      if (result.finishReason !== undefined) stop ??= `the turn was cut short (${result.finishReason})`;
+    };
+    await turn(prompt);
+    answer = closing(history);
+    if (answer.marker === undefined && stop === undefined && !timedOut) {
+      // A finished change is not thrown away for a forgotten word: the agent is asked once.
+      await turn(`Your answer does not end with ${COMPLETE} or ${BLOCKED}. Change nothing more and answer with one of the two words only: ${COMPLETE} when the change in the checkout is complete, ${BLOCKED} when it is not.`);
+      answer = { ...answer, marker: closing(history).marker };
+    }
   } catch (error) {
     stop ??= `the agent run threw: ${scrub(errorText(error)).slice(0, 300)}`;
   } finally {
     disarm();
   }
-  const last = [...history].reverse().find((message) => message.role === "assistant" && message.content.trim() !== "")?.content.trim() ?? "";
-  const lines = last.split(/\r?\n/);
-  const marker = lines.at(-1)?.trim();
-  const summary = scrub((marker === COMPLETE || marker === BLOCKED ? lines.slice(0, -1) : lines).join("\n")).trim().slice(0, SUMMARY_MAX);
+  const { marker } = answer;
+  const summary = scrub(answer.text).slice(0, SUMMARY_MAX);
   if (timedOut) return { summary, problem: `timed out after ${dispatch.maxSeconds}s` };
   if (stop !== undefined) return { summary, problem: stop };
-  if (marker !== COMPLETE) return { summary, problem: `the agent did not finish it: ${summary.slice(0, 300) || "no explanation given"}` };
+  const said = summary.slice(0, 300) || "no explanation given";
+  if (marker === BLOCKED) return { summary, problem: `the agent could not do it: ${said}` };
+  if (marker !== COMPLETE) return { summary, problem: `the agent did not say that the change is complete, so it was not kept: ${said}` };
   return { summary };
 }
 

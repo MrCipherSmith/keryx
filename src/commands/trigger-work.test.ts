@@ -94,7 +94,7 @@ function github(world: World): { gh: (args: readonly string[]) => Promise<string
         viewer: { login: "me", databaseId: 7 },
         repository: { nameWithOwner: "me/app", defaultBranchRef: { name: "main", target: { oid: tip("main") } } },
         prs: { nodes: [{
-          number: 12, title: "Feature", url: "https://github.com/me/app/pull/12", state: "OPEN", isCrossRepository: false,
+          number: 12, title: "Feature", body: "Says two on purpose.", url: "https://github.com/me/app/pull/12", state: "OPEN", isCrossRepository: false,
           headRefName: "feature", headRefOid: head, baseRefName: "main", baseRefOid: tip("main"), mergeable: world.conflict ? "CONFLICTING" : "MERGEABLE", author: { login: "me" },
           commits: { nodes: [{ commit: { statusCheckRollup: { state: world.ci ? "FAILURE" : "SUCCESS" } } }] }, reviews: { nodes: [] },
           reviewThreads: { nodes: world.comment === undefined ? [] : [{
@@ -218,6 +218,9 @@ describe("a working schedule without permissions", () => {
     // The agent had no network, saw the CI log as data, and its checkout is gone.
     expect(sandboxes.at(-1)).toMatchObject({ network: false });
     expect(JSON.stringify(provider.requests[0])).toContain("expected three");
+    // What GitHub says is in the prompt. A GitHub tool's answer would forbid every edit for the rest of the turn.
+    expect(JSON.stringify(provider.requests[0])).toContain("Says two on purpose.");
+    expect(provider.requests[0]!.tools?.map((tool) => tool.name).filter((name) => name.startsWith("gh"))).toEqual([]);
     expect(existsSync(sandboxes.at(-1)!.worktree)).toBe(false);
     const [result] = await results();
     expect(result).toMatchObject({ kind: "pr-fix", status: "pending", summary: "Changed the word.", change: { base: before, target: "feature", files: ["a.txt"] } });
@@ -305,6 +308,29 @@ describe("a working schedule without permissions", () => {
     const change = (await results())[0]!.change!;
     expect(git(root, "log", "-1", "--format=%P", change.commit).split(" ")).toEqual([tip("feature"), tip("main")]);
     expect(git(root, "show", `${change.commit}:a.txt`)).not.toContain("<<<<");
+  });
+
+  test("the closing word counts in bold too, and an answer without it says why nothing was kept", async () => {
+    await create({ sources: ["prs"] });
+    expect((await fire({ ci: true }, model("three", "Done."))).detail).toContain("did not say that the change is complete");
+    expect((await fire({ ci: true }, model("three", "Done.\n**WORK_COMPLETE**"))).outcome).toBe("ok");
+    expect((await results())[0]).toMatchObject({ status: "pending", summary: "Done." });
+  });
+
+  test("an agent that forgot the closing word is asked for it once, and its change is kept", async () => {
+    await create({ sources: ["prs"] });
+    const provider = model("three", "Changed the word.");
+    const [first, asked] = [provider.stream.bind(provider), model("unused", "WORK_COMPLETE")];
+    provider.stream = (request, opts) => {
+      if (provider.requests.length < 2) return first(request, opts);
+      provider.requests.push(request);
+      asked.requests.push(request);
+      return asked.stream(request, opts);
+    };
+    expect((await fire({ ci: true }, provider)).outcome).toBe("ok");
+    expect(provider.requests).toHaveLength(3);
+    expect(JSON.stringify(provider.requests[2])).toContain("does not end with WORK_COMPLETE");
+    expect((await results())[0]).toMatchObject({ status: "pending", summary: "Changed the word." });
   });
 
   test("a new head replaces the waiting result and drops its branch", async () => {
