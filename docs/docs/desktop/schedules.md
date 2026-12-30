@@ -35,10 +35,11 @@ Click the text of a run to read its report. **Continue in chat** opens a new ses
 
 Turn on **Check first if there is work** and write a short script. It runs before the model. When it prints nothing, the model is not started and the run costs nothing. With **Start only for lines it has not printed before**, a condition that lasts starts the model once.
 
-The script starts in an empty folder, outside the sandbox, as you and with your network. Use full paths:
+The script starts in an empty folder, outside the sandbox, as you and with your network. Because of that it may not name the project's own path: an agent can edit files there. Ask the remote instead:
 
 ```bash
-git -C "$HOME/work/orchard" log --since=yesterday --oneline
+gh pr list --repo owner/name --search "review-requested:@me" --json number,title \
+  --jq '.[] | "#\(.number) \(.title)"'
 ```
 
 When the script itself fails, the screen says so and shows its error. Keryx then still runs the model from time to time, so that a broken check does not hide work.

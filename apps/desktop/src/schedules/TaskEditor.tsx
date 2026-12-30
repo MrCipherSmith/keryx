@@ -192,12 +192,16 @@ export function TaskEditor(props: Props) {
         {isTask ? <Button variant="primary" disabled={busy !== null || (editing !== undefined && !dirty)} onClick={() => draft(false)}>Save</Button> : null}
       </header>
       <div className="schedules-body">
-        {problems.length > 0 ? (
-          <Banner tone="danger" role="alert">
-            {problems.length === 1 ? problems[0] : <ul className="schedules-problems">{problems.map((problem) => <li key={problem}>{problem}</li>)}</ul>}
-          </Banner>
+        {problems.length > 0 || problemCount > 0 ? (
+          <div className="schedules-alerts">
+            {problems.length > 0 ? (
+              <Banner tone="danger" role="alert">
+                {problems.length === 1 ? problems[0] : <ul className="schedules-problems">{problems.map((problem) => <li key={problem}>{problem}</li>)}</ul>}
+              </Banner>
+            ) : null}
+            {problemCount > 0 ? <Banner tone="danger" role="alert">{problemCount === 1 ? "One field needs" : `${problemCount} fields need`} your attention: {Object.values(shown).join(" ")}</Banner> : null}
+          </div>
         ) : null}
-        {problemCount > 0 ? <Banner tone="danger" role="alert">{problemCount === 1 ? "One field needs" : `${problemCount} fields need`} your attention: {Object.values(shown).join(" ")}</Banner> : null}
         {tested ? (
           runs[0]?.checkFailed
             ? <Banner tone="warn" role="status">The test run is done, but the check script does not work: {runs[0].checkFailed}</Banner>
@@ -404,7 +408,7 @@ function CheckFields({ form, program, error, set }: { form: TaskForm; program?: 
       <p className="field-hint">A short script runs before the model. When it prints nothing, the model is not started and the run costs nothing.</p>
       {form.check ? (
         <>
-          <SettingsField label="Script" error={error} hint="It starts in an empty folder, outside the sandbox, as you and with your network. Use full paths, for example git -C /path/to/project log.">
+          <SettingsField label="Script" error={error} hint="It starts in an empty folder, outside the sandbox, as you and with your network. It cannot read this project: ask GitHub or another service instead.">
             {(control) => <textarea {...control} className="schedules-script" rows={6} maxLength={CHECK_MAX} spellCheck={false} value={form.checkScript}
               placeholder={"gh pr list --repo owner/name --search \"review-requested:@me\" --json number,title --jq '.[] | \"#\\(.number) \\(.title)\"'"} onChange={(e) => set({ checkScript: e.target.value })} />}
           </SettingsField>

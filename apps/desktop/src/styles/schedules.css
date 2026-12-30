@@ -7,6 +7,8 @@
 .schedules-head .grow { flex: 1; }
 .schedules-body { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--sp-4); padding: var(--sp-5); overflow-y: auto; }
 .schedules-loading { display: grid; place-items: center; padding: var(--sp-7); color: var(--fg-muted); }
+/* Save is always in reach, so what it answers stays in view too, wherever the form is scrolled. */
+.schedules-alerts { position: sticky; top: calc(-1 * var(--sp-3)); z-index: 1; display: grid; gap: var(--sp-2); background: var(--bg-surface); border-radius: var(--r-md); }
 .schedules-problems { margin: 0; padding-inline-start: var(--sp-4); }
 .schedules-sub { color: var(--fg-muted); font-size: var(--fs-sm); }
 

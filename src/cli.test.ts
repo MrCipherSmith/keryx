@@ -418,6 +418,10 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
       "    [--answered-by <host:ref> --question-text \"<q>\" --answer-text \"<a>\"]   (end a flow without completing it; the operator confirms; refused when it could complete normally)\n",
       "  keryx flow reopen <id> --reason \"<why>\" [--signed-by \"<name>\"] [--answered-by <host:ref> --question-text \"<q>\" --answer-text \"<a>\"]   (undo a close: the flow returns to the status it was closed from)\n",
     ],
+    trigger: [
+      // A test run from Desktop's Schedules screen: the timer stays off.
+      "                                  (--even-if-paused runs a paused one once; its timer stays off)\n",
+    ],
   };
 
   test.each(["flow", "trigger", "serve-mcp", "governance"] as const)(
