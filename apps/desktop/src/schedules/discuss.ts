@@ -6,7 +6,7 @@ export const DISCUSS_COMMAND = "/schedule ";
 
 // After the idea, so that the chat is named after the idea.
 const HOW =
-  "Discuss this as a scheduled task with me: use the scheduled-tasks skill, suggest the wording and every setting as text first, and open the task editor only after I agree.";
+  "Discuss this as a scheduled task with me: use the scheduled-tasks skill if this project has it, suggest the wording and every setting as text first, and open the task editor only after I agree.";
 
 /**
  * The prompt for `/schedule <idea in plain words>`. Undefined for any other line, also for the forms keryx itself

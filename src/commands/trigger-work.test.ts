@@ -82,7 +82,7 @@ afterEach(async () => {
   await rm(base, { recursive: true, force: true });
 });
 
-interface World { permission?: string; ci?: boolean; conflict?: boolean; comment?: string; issue?: boolean; review?: boolean; login?: string }
+interface World { permission?: string; ci?: boolean; conflict?: boolean; conflictUnknownFor?: number; comment?: string; issue?: boolean; review?: boolean; login?: string }
 
 /** GitHub as the run and the publish command see it, read from the bare repository. */
 function github(world: World): { gh: (args: readonly string[]) => Promise<string>; calls: string[] } {
@@ -97,7 +97,7 @@ function github(world: World): { gh: (args: readonly string[]) => Promise<string
         repository: { nameWithOwner: "me/app", defaultBranchRef: { name: "main", target: { oid: tip("main") } } },
         prs: { nodes: [{
           number: 12, title: "Feature", body: "Says two on purpose.", url: "https://github.com/me/app/pull/12", state: "OPEN", isCrossRepository: false,
-          headRefName: "feature", headRefOid: head, baseRefName: "main", baseRefOid: tip("main"), mergeable: world.conflict ? "CONFLICTING" : "MERGEABLE", author: { login: "me" },
+          headRefName: "feature", headRefOid: head, baseRefName: "main", baseRefOid: tip("main"), mergeable: calls.filter((call) => call === "graphql").length <= (world.conflictUnknownFor ?? 0) ? "UNKNOWN" : world.conflict ? "CONFLICTING" : "MERGEABLE", author: { login: "me" },
           commits: { nodes: [{ commit: { statusCheckRollup: { state: world.ci ? "FAILURE" : "SUCCESS" } } }] }, reviews: { nodes: [] },
           reviewThreads: { nodes: world.comment === undefined ? [] : [{
             isResolved: false, isOutdated: false, path: "a.txt", line: 1, comments: { totalCount: 1, nodes: [{ author: { login: "ann" } }] },
@@ -284,6 +284,19 @@ describe("a working schedule without permissions", () => {
     expect(calls.find((call) => call.startsWith("api repos/me/app/pulls"))).toMatch(/base=main .*Fixes #5[\s\S]*draft=true/);
     expect(tip(result!.change!.target)).toBe(result!.change!.commit);
     expect(tip("main")).toBe(main);
+  });
+
+  test("GitHub is asked again while it does not know yet whether a pull request conflicts", async () => {
+    await create();
+    const waits: number[] = [];
+    const pause = async (ms: number): Promise<void> => void waits.push(ms);
+    const late = await fire({ conflict: true, conflictUnknownFor: 2 }, model("x"), { pause });
+    expect(waits).toEqual([3000, 7000]);
+    expect(late.detail).toContain("pull request #12");
+
+    waits.length = 0;
+    expect((await fire({ conflictUnknownFor: 9 }, model("x"), { pause })).outcome).toBe("skipped-no-work");
+    expect(waits).toEqual([3000, 7000]);
   });
 
   test("a blocked agent, a protected file and a merge conflict", async () => {

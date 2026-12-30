@@ -195,6 +195,18 @@ function reviewItem(pr: Raw, viewer: string): ReviewItem | undefined {
 }
 
 /**
+ * GitHub works out conflicts only when somebody asks, and answers UNKNOWN until it has. After a push to the base
+ * branch every open pull request is in that state, so one question alone would miss its conflict.
+ */
+export function conflictsUnknown(output: string): boolean {
+  try {
+    return nodes(rec(rec(JSON.parse(output))["data"])["prs"]).some((pr) => pr["mergeable"] === "UNKNOWN");
+  } catch {
+    return false; // parseWorkSnapshot reports an answer that cannot be read
+  }
+}
+
+/**
  * Read `gh api graphql` output. Throws with a reason when it is not the answer asked for.
  * `mayAsk`: whether this account may start work with a comment; the dispatcher asks GitHub for its permission.
  * `answered`: comments a published fix already answered. Their threads stay open on GitHub until a person

@@ -19,6 +19,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
+import { setTimeout as sleep } from "node:timers/promises";
 import path from "node:path";
 import { applyPatchTool } from "../harness/tool/builtin/apply-patch-tool";
 import { builtinReadOnlyTools } from "../harness/tool/builtin/interactive-tools";
@@ -40,7 +41,7 @@ import { sanitiseNotifyText } from "../trigger/run-report";
 import { confirmedContentProblem, verifyGrantedBinaries } from "../trigger/schedule-verify";
 import { ensureTriggerDataIgnored, triggerReportsDir } from "../trigger/store";
 import { isUnattendedExcludedTool, unattendedRefusal } from "../trigger/unattended";
-import { openWork, parseWorkSnapshot, workQueryArgs, type WorkItem, type WorkSnapshot } from "../trigger/work-items";
+import { conflictsUnknown, openWork, parseWorkSnapshot, workQueryArgs, type WorkItem, type WorkSnapshot } from "../trigger/work-items";
 import {
   countAttempt, decideProposal, listProposals, newProposalId, readAttempts, withPendingProposal, writeProposal,
   type WorkCommand, type WorkProposal,
@@ -70,6 +71,8 @@ export interface WorkDeps {
   readonly env?: Record<string, string | undefined>;
   readonly runId?: () => string;
   readonly now?: () => Date;
+  /** Wait before GitHub is asked again about conflicts. */
+  readonly pause?: (ms: number) => Promise<void>;
   readonly notify?: { readonly targetConfigured?: () => boolean; readonly enqueue?: typeof enqueueDelivery };
 }
 
@@ -77,6 +80,8 @@ const COMPLETE = "WORK_COMPLETE";
 const BLOCKED = "WORK_BLOCKED";
 const EVIDENCE_MAX = 40_000;
 const SUMMARY_MAX = 4000;
+/** Waits before each new question while GitHub still works out which pull requests conflict. */
+const CONFLICT_WAITS_MS = [3000, 7000];
 /** Pushes a schedule makes to one pull request on its own in 24 hours; after that each waits for the operator. */
 export const WORK_MAX_OWN_PUSHES = 3;
 
@@ -180,12 +185,17 @@ async function runLocked(projectRoot: string, entry: TriggerEntry, action: Agent
     const scrub = (text: string): string => scrubGrantedOutput(text, env, secrets);
     const gh = deps.gh ?? ((args: readonly string[]) => runGh(ghBin, args, emptyCwd, env));
 
-    // --- what needs work: one GitHub request, no model ---------------------------
+    // --- what needs work: one GitHub question, no model --------------------------
     const stored = (await listProposals(projectRoot)).flatMap((read) => (read.ok && read.proposal.repo === work.repo ? [read.proposal] : []));
     const answered = new Set(stored.flatMap((p) => (p.status === "published" ? p.change?.answers ?? [] : [])));
     let snapshot: WorkSnapshot;
     try {
-      const answer = await gh(workQueryArgs(work));
+      let answer = await gh(workQueryArgs(work));
+      for (const ms of CONFLICT_WAITS_MS) {
+        if (!conflictsUnknown(answer)) break;
+        await (deps.pause ?? sleep)(ms);
+        answer = await gh(workQueryArgs(work));
+      }
       const found = parseWorkSnapshot(answer, work, answered);
       const writers = await commentersWithWrite(found, work.repo, gh);
       snapshot = parseWorkSnapshot(answer, work, answered, (login) => writers.has(login.toLowerCase()));
