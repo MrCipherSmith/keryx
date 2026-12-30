@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./Icon";
 import { useEscape } from "./ui";
+import { usePopoverFocus } from "./usePopoverFocus";
 
 export type MenuItem =
   | {
@@ -83,29 +84,7 @@ export function Menu({ anchor, items, onClose, placement = "below", closeOnScrol
     first?.focus();
   }, [anchor]);
 
-  const closeRef = useRef(onClose);
-  useLayoutEffect(() => { closeRef.current = onClose; });
-
-  // Focus is given back to the anchor when the menu goes away while focus is still inside it (Escape, a selection);
-  // a click elsewhere or Tab sets this false first, so focus then stays where the user sent it.
-  const inside = useRef(false);
-  useLayoutEffect(() => {
-    if (!anchor) return;
-    return () => {
-      if (inside.current) anchor.focus();
-    };
-  }, [anchor]);
-
-  useLayoutEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (ref.current?.contains(t) || anchor?.contains(t)) return;
-      inside.current = false;
-      closeRef.current();
-    };
-    window.addEventListener("mousedown", onDown, true);
-    return () => window.removeEventListener("mousedown", onDown, true);
-  }, [anchor]);
+  const { closeRef, leave, focusProps } = usePopoverFocus(ref, anchor, onClose);
 
   useLayoutEffect(() => {
     if (!anchor || !closeOnScroll) return;
@@ -143,15 +122,14 @@ export function Menu({ anchor, items, onClose, placement = "below", closeOnScrol
       e.preventDefault();
       all[0]?.click();
     } else if (e.key === "Tab") {
-      inside.current = false;
+      leave();
       onClose();
     }
   };
 
   return (
     <div ref={ref} className="menu" role="menu" aria-label={label} style={{ ...pos, width }} onKeyDown={onKeyDown}
-      onFocus={() => { inside.current = true; }}
-      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) inside.current = false; }}>
+      {...focusProps}>
       {header ? <div className="menu-top">{header}</div> : null}
       {items.map((it) => {
         if (it.kind === "separator") return <div key={it.id} className="menu-sep" role="separator" />;

@@ -7,7 +7,7 @@ import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toasts";
 import type { SessionState, TokenPair } from "./reducer";
 import { modelOption } from "./useAcpSession";
-import { modelChoices, providerLabelOf, providerOf } from "./Composer";
+import { modelChoices, providerLabelOf, providerOf } from "./modelChoices";
 import { SessionAttention } from "./SessionAttention";
 import type { PendingAsk, PendingPermission } from "./dialogQueue";
 import { contextFill } from "./ContextMeter";

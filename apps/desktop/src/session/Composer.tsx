@@ -1,6 +1,6 @@
 import { IconButton } from "../components/Button";
 import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { AvailableCommand, ConfigOption, ConfigSelectGroup, ConfigSelectOption, SessionModeState } from "../acp/types";
+import type { AvailableCommand, ConfigOption, SessionModeState } from "../acp/types";
 import { MOD } from "../lib/prefs";
 import { AttachmentImage } from "./AttachmentImage";
 import { Icon, type IconName } from "../components/Icon";
@@ -8,6 +8,8 @@ import { RoundButton } from "../components/RoundButton";
 import { Menu, type MenuItem } from "../components/Menu";
 import { flattenGroups, groupCommands } from "../acp/commands";
 import { ContextMeter } from "./ContextMeter";
+import { ModelPicker } from "./ModelPicker";
+import { currentModelChoice, providerLabelOf } from "./modelChoices";
 import type { Usage } from "./reducer";
 import { lineCommentRange, type LineComment } from "./lineComments";
 import { useChatAttachments, type LocalAttachment, type SaveChatFile, type SaveChatImage } from "./chatImages";
@@ -47,7 +49,7 @@ interface Props {
   model: ConfigOption | undefined;
   /**
    * The session's reasoning-effort option (category `thought_level`): the levels its current model accepts. Absent
-   * when keryx publishes none for the model; then there is no selector. A pick goes through `onModel` with its id.
+   * when keryx publishes none for the model; then the model picker says so. A pick goes through `onModel` with its id.
    */
   thoughtLevel?: ConfigOption | undefined;
   sendKey: "enter" | "mod-enter";
@@ -74,7 +76,7 @@ interface Props {
   onStop: () => void;
   onMode: (id: string) => void;
   onModel: (configId: string, value: string) => void;
-  /** Open the Providers dialog (the provider picker's last item, the same as /connect). */
+  /** Open the Providers dialog (the last row of the model picker's provider column, the same as /connect). */
   onProviders?: () => void;
   /** Context that goes out with the next message (page elements picked in the browser panel). */
   attachments?: readonly ComposerAttachment[];
@@ -139,48 +141,6 @@ export function fitComposerHeight(el: HTMLTextAreaElement): void {
 
 const MODE_ICON: Record<string, IconName> = { ask: "shield", trust: "shieldCheck", auto: "sparkle" };
 
-function isGroup(o: ConfigSelectOption | ConfigSelectGroup): o is ConfigSelectGroup {
-  return "group" in o && Array.isArray((o as ConfigSelectGroup).options);
-}
-
-function modelName(option: ConfigOption): string {
-  for (const o of option.options) {
-    if (isGroup(o)) {
-      const hit = o.options.find((x) => x.value === option.currentValue);
-      if (hit) return hit.name;
-    } else if (o.value === option.currentValue) return o.name;
-  }
-  return option.currentValue;
-}
-
-/**
- * The provider id a model option belongs to: keryx writes `<provider>/<model>` and describes it with the
- * provider id — or, for a provider account, with the account's name, when the value's prefix decides.
- */
-export function providerOf(o: ConfigSelectOption): string {
-  if (o.description && o.value.startsWith(`${o.description}/`)) return o.description;
-  const i = o.value.indexOf("/");
-  return i > 0 ? o.value.slice(0, i) : "";
-}
-
-/**
- * The name a model option's provider is shown under. keryx describes an account's models (flow 542)
- * with the account's name while the value keeps the account id (`deepseek-2/<model>` described as
- * "Work"); every other option is described with its provider id, which is then the name.
- */
-export function providerLabelOf(o: ConfigSelectOption): string {
-  return o.description ? o.description : providerOf(o);
-}
-
-export function modelChoices(option: ConfigOption | undefined): ConfigSelectOption[] {
-  return (option?.options ?? []).flatMap((o) => (isGroup(o) ? o.options : [o]));
-}
-
-/** OpenRouter's `:free` suffix covers a keryx that does not send the flag yet. */
-export function isFreeChoice(o: ConfigSelectOption): boolean {
-  return o._meta?.keryx?.free === true || o.value.endsWith(":free");
-}
-
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   { sessionId, projectIdentity, busy, waitingForUser = false, disabledReason, replyPlaceholder, replyDraftKey, commands, modes, model, thoughtLevel, sendKey, onSend, onSide, saveImage, saveFile, discardFile, onAttachmentsSent, loadImage, pickAttachmentFolder, searchFiles, mentionSource, onStop, onMode, onModel, onProviders, attachments = [], onRemoveAttachment, usage, onCompact, onDetails, onDraftsChange, voice },
   ref,
@@ -199,20 +159,13 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const [slashSession, setSlashSession] = useState<string | null>(null);
   useLayoutEffect(() => setSlashSession(null), [sessionId]);
   const showAllCommands = sessionId !== null && slashSession === sessionId;
-  const [menu, setMenu] = useState<"add" | "mode" | "provider" | "model" | "reasoning" | null>(null);
-  const [modelQuery, setModelQuery] = useState("");
+  const [menu, setMenu] = useState<"add" | "mode" | "model" | null>(null);
   const [freeOnly, setFreeOnly] = useState(false);
-  // Each opening starts with an empty search; the free filter is a preference and stays.
-  useLayoutEffect(() => { if (menu !== "model") setModelQuery(""); }, [menu]);
   const addBtn = useRef<HTMLButtonElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const modeBtn = useRef<HTMLButtonElement>(null);
   const modelBtn = useRef<HTMLButtonElement>(null);
-  const providerBtn = useRef<HTMLButtonElement>(null);
-  const reasoningBtn = useRef<HTMLButtonElement>(null);
-  // The model each provider last ran in this window; picking that provider again returns to it.
-  const lastModel = useRef(new Map<string, string>());
   const disabled = disabledReason !== null;
   const localDraft = useChatAttachments(sessionId, { projectIdentity, saveImage, saveFile, discardFile, pickFolder: pickAttachmentFolder });
   const hasUnavailableAttachments = localDraft.items.some(item => item.kind === "unavailable");
@@ -467,38 +420,11 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     }
   };
 
-  const choices = useMemo(() => modelChoices(model), [model]);
-  const providers = useMemo(() => [...new Set(choices.map(providerOf).filter(Boolean))], [choices]);
-  // Provider id → the name it is shown under (an account's name; otherwise the id).
-  const providerLabels = useMemo(() => {
-    const labels = new Map<string, string>();
-    for (const c of choices) {
-      const p = providerOf(c);
-      if (p && !labels.has(p)) labels.set(p, providerLabelOf(c));
-    }
-    return labels;
-  }, [choices]);
-  const currentChoice = choices.find((c) => c.value === model?.currentValue);
-  const currentProvider = currentChoice ? providerOf(currentChoice) : "";
-  const currentProviderLabel = providerLabels.get(currentProvider) ?? currentProvider;
-  if (currentProvider && currentChoice) lastModel.current.set(currentProvider, currentChoice.value);
-  const pickProvider = (p: string) => {
-    if (!model || p === currentProvider) return;
-    const own = choices.filter((c) => providerOf(c) === p);
-    const remembered = own.find((c) => c.value === lastModel.current.get(p));
-    const target = remembered ?? own[0];
-    if (target) onModel(model.id, target.value);
-  };
-  const providerItems: MenuItem[] = [
-    { kind: "header", id: "h", label: "Provider" },
-    ...providers.map<MenuItem>((p) => ({ id: p, label: providerLabels.get(p) ?? p, checked: p === currentProvider, onSelect: () => pickProvider(p) })),
-  ];
-  if (onProviders) {
-    providerItems.push(
-      { kind: "separator", id: "providers-sep" },
-      { id: "providers", label: "Add or manage providers…", icon: "plus", onSelect: onProviders },
-    );
-  }
+  const modelChoice = currentModelChoice(model);
+  const modelLabel = modelChoice?.name ?? model?.currentValue ?? "";
+  const providerLabel = modelChoice ? providerLabelOf(modelChoice) : "";
+  const levelLabel = currentModelChoice(thoughtLevel)?.name ?? thoughtLevel?.currentValue ?? "";
+  const modelSummary = [providerLabel, modelLabel, levelLabel ? `reasoning effort ${levelLabel}` : ""].filter(Boolean).join(" · ");
 
   const currentMode = modes?.availableModes.find((m) => m.id === modes.currentModeId);
   const modeItems: MenuItem[] = [
@@ -511,39 +437,6 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       onSelect: () => m.id !== modes?.currentModeId && onMode(m.id),
     })),
   ];
-  const providerChoices = choices.filter((x) => !currentProvider || providerOf(x) === currentProvider);
-  const hasFree = providerChoices.some(isFreeChoice);
-  const words = modelQuery.toLowerCase().split(/\s+/).filter(Boolean);
-  const modelItems: MenuItem[] = model
-    ? providerChoices
-        .filter((x) => !(freeOnly && hasFree) || isFreeChoice(x))
-        .filter((x) => words.every((w) => `${x.name} ${x.value}`.toLowerCase().includes(w)))
-        .map<MenuItem>((x) => ({
-          id: x.value,
-          label: x.name,
-          description: x.description ?? undefined,
-          hint: isFreeChoice(x) ? "free" : undefined,
-          checked: x.value === model.currentValue,
-          onSelect: () => onModel(model.id, x.value),
-        }))
-    : [];
-
-  const reasoningChoices = useMemo(() => modelChoices(thoughtLevel), [thoughtLevel]);
-  const currentReasoning = reasoningChoices.find((x) => x.value === thoughtLevel?.currentValue);
-  const reasoningLabel = currentReasoning?.name ?? thoughtLevel?.currentValue ?? "";
-  const reasoningItems: MenuItem[] = thoughtLevel
-    ? [
-        { kind: "header", id: "h", label: "Reasoning effort" },
-        ...reasoningChoices.map<MenuItem>((x) => ({
-          id: x.value,
-          label: x.name,
-          description: x.description ?? undefined,
-          checked: x.value === thoughtLevel.currentValue,
-          onSelect: () => x.value !== thoughtLevel.currentValue && onModel(thoughtLevel.id, x.value),
-        })),
-      ]
-    : [];
-
   const voiceLine = voiceStatusText(voice);
   const sendHint = sendKey === "enter" ? "Return to send · Shift+Return for a new line" : `${MOD}Return to send`;
 
@@ -749,48 +642,18 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         ) : null}
         {model ? (
           <button
-            ref={providerBtn}
-            className="chip-btn"
-            onClick={() => setMenu(menu === "provider" ? null : "provider")}
-            aria-haspopup="menu"
-            aria-expanded={menu === "provider"}
-            aria-label="Provider"
-            disabled={disabled}
-            title="Provider for this session"
-          >
-            <Icon name="globe" size={13} />
-            <span className="truncate chip-model" title={currentProviderLabel || "provider"}>{currentProviderLabel || "provider"}</span>
-            <Icon name="chevronDown" size={11} />
-          </button>
-        ) : null}
-        {model ? (
-          <button
             ref={modelBtn}
-            className="chip-btn"
+            className="chip-btn model-chip"
             onClick={() => setMenu(menu === "model" ? null : "model")}
-            aria-haspopup="menu"
+            aria-haspopup="dialog"
             aria-expanded={menu === "model"}
+            aria-label={`Model: ${modelSummary}`}
             disabled={disabled}
-            title="Model for this session"
+            title={`${modelSummary} — provider, model and reasoning effort for this session`}
           >
             <Icon name="sparkle" size={13} />
-            <span className="truncate chip-model" title={modelName(model)}>{modelName(model)}</span>
-            <Icon name="chevronDown" size={11} />
-          </button>
-        ) : null}
-        {thoughtLevel && reasoningChoices.length > 0 ? (
-          <button
-            ref={reasoningBtn}
-            className="chip-btn"
-            onClick={() => setMenu(menu === "reasoning" ? null : "reasoning")}
-            aria-haspopup="menu"
-            aria-expanded={menu === "reasoning"}
-            aria-label={`Reasoning effort: ${reasoningLabel}`}
-            disabled={disabled}
-            title="Reasoning effort — the levels this model offers; applies from the next turn and is remembered, like /reasoning"
-          >
-            <Icon name="gauge" size={13} />
-            <span className="truncate">{reasoningLabel}</span>
+            <span className="truncate">{modelLabel}</span>
+            {levelLabel && thoughtLevel?.currentValue !== "off" ? <span className="model-chip-effort">{levelLabel}</span> : null}
             <Icon name="chevronDown" size={11} />
           </button>
         ) : null}
@@ -852,27 +715,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           footer="Applies to this session only. The project default does not change."
         />
       ) : null}
-      {menu === "reasoning" && thoughtLevel ? (
-        <Menu anchor={reasoningBtn.current} items={reasoningItems} onClose={() => setMenu(null)} placement="above" label="Reasoning effort" width={240}
-          footer="The levels this model offers. Applies from the next turn and is remembered for new sessions, like /reasoning." />
-      ) : null}
-      {menu === "provider" ? <Menu anchor={providerBtn.current} items={providerItems} onClose={() => setMenu(null)} placement="above" label="Provider" width={260} /> : null}
-      {menu === "model" ? (
-        <Menu anchor={modelBtn.current} items={modelItems} onClose={() => setMenu(null)} placement="above" label="Model" width={340}
-          header={<>
-            <label className="search-field">
-              <Icon name="search" size={14} />
-              <input data-menu-search type="search" aria-label="Search models" placeholder="Search models" value={modelQuery}
-                onChange={(e) => setModelQuery(e.target.value)} />
-            </label>
-            {hasFree ? (
-              <label className="menu-check">
-                <input type="checkbox" checked={freeOnly} onChange={(e) => setFreeOnly(e.target.checked)} />
-                Free only
-              </label>
-            ) : null}
-          </>}
-          footer={modelItems.length === 0 ? "No model matches." : undefined} />
+      {menu === "model" && model && !disabled ? (
+        <ModelPicker anchor={modelBtn.current} model={model} thoughtLevel={thoughtLevel} freeOnly={freeOnly} onFreeOnly={setFreeOnly}
+          onPick={onModel} onProviders={onProviders} onClose={() => setMenu(null)} />
       ) : null}
     </div>
   );
