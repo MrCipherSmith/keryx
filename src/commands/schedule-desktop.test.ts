@@ -153,6 +153,52 @@ describe("draft and confirm", () => {
   });
 });
 
+describe("an edit", () => {
+  const change = async (request: Partial<ScheduleRequest>, extra: Record<string, unknown> = {}) => {
+    const input = { project: root, replaces: "pr-digest", request: { ...(await list()).schedules[0]!.request, ...request } };
+    const draft = await good({ action: "draft", ...input });
+    return { draft, input, confirm: () => ask({ action: "confirm", ...input, digest: draft.digest, ...extra }) };
+  };
+
+  test("the card shows only what changes, and nothing is stored before the yes", async () => {
+    await save();
+    const { draft, confirm } = await change({ prompt: "Look again." });
+    expect(draft.card.join("\n")).toContain("+ prompt: Look again.");
+    expect(draft.card.find((entry) => entry.startsWith("unchanged:"))).toContain("cadence");
+    expect((await list()).schedules[0]?.request.prompt).toBe(PROMPT);
+    expect(await confirm()).toMatchObject({ ok: true, name: "pr-digest", paused: false, started: false });
+    expect((await list()).schedules).toMatchObject([{ enabled: true, request: { prompt: "Look again.", tools: ["gh.pr.list"] } }]);
+  });
+
+  test("a paused task stays paused; a test run turns a running timer off", async () => {
+    await save(REQUEST, { trial: true });
+    expect(await (await change({ maxSeconds: 60 })).confirm()).toMatchObject({ ok: true, paused: true, started: false });
+    await good({ action: "resume", project: root, name: "pr-digest" });
+    expect((await list()).schedules[0]?.enabled).toBe(true);
+    expect(await (await change({ maxSeconds: 90 }, { trial: true })).confirm()).toMatchObject({ ok: true, paused: true, started: true });
+    expect((await list()).schedules).toMatchObject([{ enabled: false, request: { maxSeconds: 90 } }]);
+  });
+
+  test("a card is refused after the task was changed somewhere else", async () => {
+    await save();
+    const late = await change({ prompt: "Mine." });
+    await (await change({ prompt: "Theirs." })).confirm();
+    const answer = await late.confirm();
+    expect(answer.problems?.join()).toContain("Nothing was saved");
+    expect((await list()).schedules[0]?.request.prompt).toBe("Theirs.");
+  });
+
+  test("an effort the model does not take is refused", async () => {
+    await save();
+    const input = { project: root, replaces: "pr-digest", request: { ...REQUEST, effort: "high" } };
+    expect((await ask({ action: "draft", ...input })).ok).toBe(false);
+    const { digest } = await good({ action: "draft", ...input }, { checkEffort: () => undefined });
+    await good({ action: "confirm", ...input, digest }, { checkEffort: () => undefined });
+    expect((await list()).schedules[0]?.request.effort).toBe("high");
+    expect((await ask({ action: "draft", ...input, request: { ...REQUEST, effort: "extreme" } })).problems).toEqual(["effort: invalid value"]);
+  });
+});
+
 describe("a test run", () => {
   test("stores the schedule with its timer off and starts one run", async () => {
     const stored = await save(REQUEST, { trial: true });

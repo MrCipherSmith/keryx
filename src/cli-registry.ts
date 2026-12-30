@@ -456,7 +456,7 @@ export const USAGE_BODY = `Usage:
                                                whose request, on what basis
   keryx trigger run <name>                      Perform exactly one pass of a declared trigger's
                                                action (.metaproject/triggers.json)
-  keryx schedule add|list|show|pause|resume|run|remove
+  keryx schedule add|edit|list|show|pause|resume|run|remove
                                                Scheduled agent tasks: confirm a card, keryx installs
                                                a systemd --user timer (launchd/cron elsewhere)
   keryx governance report [--flow <id>] [--owner <name>] [--since <iso>] [--until <iso>] [--all-projects] [--json]
@@ -599,7 +599,7 @@ Commands:
   remote    Telegram remote control: preview how replies are rendered, with no network
   forgetting Read the deletion trail — was this removed, or did it never exist?
   trigger   Fire one declared project trigger (git hook, cron line, CI job) — one pass, one exit code
-  schedule  Scheduled agent tasks in the background: create (with confirmation), list, pause, resume, remove
+  schedule  Scheduled agent tasks in the background: create and edit (with confirmation), list, pause, resume, remove
   governance Read-only report over already-recorded spend, confirmations, signatures and gate outcomes
   assistant The operator assistant: start, stop, status, pending requests, revoke an answer, its Telegram setup, config and rights
   decisions Recommendation journal: every agent question with options, what was recommended, what the human chose

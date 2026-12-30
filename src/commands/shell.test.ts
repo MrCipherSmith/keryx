@@ -863,6 +863,7 @@ test("shellCommand wires web_search into the agent TUI tool set", async () => {
     // Flow 295: operator-confirmed scheduling — schedule_create always asks and shows
     // the card; schedule_list is read-only. TUI roster only.
     "schedule_create",
+    "schedule_edit",
     "schedule_list",
     "schedule_pause",
     "schedule_remove",

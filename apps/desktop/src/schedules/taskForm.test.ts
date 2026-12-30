@@ -15,7 +15,7 @@ test("a new task asks for nothing beyond reading the project, and its prompt is 
 
 test("opening a stored task and saving it unchanged asks for the same task", () => {
   const request: DesktopTaskRequest = {
-    name: "watch", cadence: "*/10 9-20 * * 1-5", prompt: "Watch.", provider: "p", model: "m", rates: { inputUsdPerMTok: 1, outputUsdPerMTok: 2 }, ceilingUsd: 0.5, maxSeconds: 90,
+    name: "watch", cadence: "*/10 9-20 * * 1-5", prompt: "Watch.", provider: "p", model: "m", effort: "high", rates: { inputUsdPerMTok: 1, outputUsdPerMTok: 2 }, ceilingUsd: 0.5, maxSeconds: 90,
     permissionMode: "trust", network: "allowlist", domains: ["api.example.com"], ports: [8443], tools: ["gh.pr.list"], repos: ["octocat/orchard"],
     gate: { script: { text: "echo\n", interpreter: "bash" }, onlyNew: false, timeoutSeconds: 30, failOn: ["^ERROR"] },
   };
@@ -34,7 +34,7 @@ test("every field that needs work is named", () => {
   const errors = formErrors({ ...newForm(undefined, null), name: "two words", maxMinutes: "0", network: "allowlist", tools: ["gh.pr.list"], repos: "orchard", check: true });
   expect(Object.keys(errors).sort()).toEqual(["check", "domains", "maxMinutes", "model", "name", "project", "prompt", "repos"]);
   expect(formErrors(filled, ["daily"]).name).toContain("already");
-  expect(formErrors({ ...filled, prompt: "x".repeat(4001) }).prompt).toContain("4,000");
+  expect(formErrors({ ...filled, prompt: "x".repeat(20_001) }).prompt).toContain("20,000");
 });
 
 test("a template fills the prompt, the time and the access, and keeps a name that was typed", () => {

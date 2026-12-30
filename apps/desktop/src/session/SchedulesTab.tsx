@@ -89,14 +89,16 @@ export function SchedulesTab({ sessionId, api, onShowRuns }: { sessionId: string
 
   const act = (a: ViewAction) => {
     if (a.confirm) setPending({ label: a.label, confirm: a.confirm, command: a.command, fromForm: false });
+    else if (a.command.startsWith("/schedule edit ")) void openForm(a.command);
     else void exec(a.command);
   };
 
-  const openForm = async () => {
+  /** Opens the creation form, or with `/schedule edit <name>` the same form filled in with that schedule. */
+  const openForm = async (line = "/schedule") => {
     setBusy(true);
     setError(null);
     try {
-      const r = await send("/schedule");
+      const r = await send(line);
       const form = r?._meta?.keryx?.view ?? null;
       if (r?._meta?.keryx?.refused === true || !form?.form) setError(r?.text?.trim() || "keryx did not offer a schedule form.");
       else setAdding(form);

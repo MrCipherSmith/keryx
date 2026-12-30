@@ -10488,7 +10488,7 @@ export async function launchTuiAgentShell(opts: {
                 tone === "ok" ? roleChunk(otui, "ok", text) : tone === "error" ? roleChunk(otui, "error", text) : dimChunk(otui, text);
               transcript.add(new otui.TextRenderable(r, { id: `sch${uid++}`, content: otui.t`${chunk}` }));
             },
-            confirm: (card) => confirmOperatorCard(card),
+            confirm: (card, question) => confirmOperatorCard(card, undefined, question),
           }));
           return;
         }

@@ -3,7 +3,7 @@ import type { DesktopSchedule, DesktopScheduleModel, DesktopScheduleProject, Des
 import { DEFAULT_TIMING, timingOf, timingPreview, timingToCron, type Timing } from "./timing";
 
 /** keryx's own limits (`../../../../src/trigger/config.ts`), said before a draft is refused for them. */
-export const PROMPT_MAX = 4000;
+export const PROMPT_MAX = 20_000;
 export const CHECK_MAX = 8000;
 
 export const INTERPRETERS = ["sh", "bash", "python3", "node"] as const;
@@ -22,6 +22,8 @@ export interface TaskForm {
   timing: Timing;
   provider: string;
   model: string;
+  /** Reasoning effort; undefined for the model's own default. */
+  effort: DesktopTaskRequest["effort"];
   maxMinutes: string;
   commands: "ask" | "trust" | "auto";
   network: "off" | "full" | "allowlist";
@@ -68,7 +70,7 @@ export const TEMPLATES: readonly TaskTemplate[] = [
 export function newForm(project: DesktopScheduleProject | undefined, model: { provider: string; model: string } | null): TaskForm {
   return {
     project: project?.path ?? "", name: "", prompt: "", timing: { ...DEFAULT_TIMING, mode: "days" },
-    provider: model?.provider ?? "", model: model?.model ?? "", maxMinutes: "10", commands: "ask", network: "off", domains: "",
+    provider: model?.provider ?? "", model: model?.model ?? "", effort: undefined, maxMinutes: "10", commands: "ask", network: "off", domains: "",
     tools: [], repos: (project?.repos ?? []).slice(0, 1).join(", "),
     check: false, checkScript: "", checkInterpreter: "sh", checkOnlyNew: true,
   };
@@ -81,6 +83,7 @@ export function formOf(project: DesktopScheduleProject, { request }: DesktopSche
     name: request.name,
     prompt: request.prompt,
     timing: timingOf(request.cadence),
+    effort: request.effort,
     maxMinutes: String((request.maxSeconds ?? 600) / 60),
     commands: request.permissionMode ?? "ask",
     network: request.network ?? "off",
@@ -129,7 +132,7 @@ export function formErrors(form: TaskForm, taken: readonly string[] = []): Field
 /** `base` is the request being edited: what the form does not show (rates, ports, a check's limits) is carried over. */
 export function requestOf(form: TaskForm, base?: DesktopTaskRequest): DesktopTaskRequest {
   const when = timingToCron(form.timing);
-  const { rates, domains: _domains, ports, tools: _tools, repos: _repos, gate, ...rest } = base ?? ({} as Partial<DesktopTaskRequest>);
+  const { rates, effort: _effort, domains: _domains, ports, tools: _tools, repos: _repos, gate, ...rest } = base ?? ({} as Partial<DesktopTaskRequest>);
   const sameModel = base?.provider === form.provider && base.model === form.model;
   return {
     ...rest,
@@ -138,6 +141,7 @@ export function requestOf(form: TaskForm, base?: DesktopTaskRequest): DesktopTas
     prompt: form.prompt,
     provider: form.provider,
     model: form.model,
+    ...(form.effort ? { effort: form.effort } : {}),
     // Another model has another price; keryx fills in the one it knows.
     ...(sameModel && rates ? { rates } : {}),
     maxSeconds: Math.round(Number(form.maxMinutes) * 60),

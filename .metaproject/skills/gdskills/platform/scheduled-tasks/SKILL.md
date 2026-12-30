@@ -27,16 +27,16 @@ operator reads in the shell's Schedules section.
 
 ### Step 1: Pin down the request
 - **Cadence**: cron, or a phrase keryx translates itself — `every N hours`
-  (a divisor of 24), `every N minutes` (5-30), `hourly`, `daily at HH:MM`,
-  `weekdays at HH:MM`, `every monday at HH:MM`. Never invent cron from a vague
-  "sometimes". Ask.
+  (a divisor of 24), `every N minutes` (5-30), `hourly`, `daily at HH:MM`, `every monday and friday
+  at HH:MM`, or part of the day: `every 10 minutes from 09:00 to 21:00 on weekdays` (last run 20:50).
+  Never invent cron from a vague "sometimes". Ask.
 - **Prompt**: the task in the operator's words, written for an agent that runs
   alone and whose final message is the report.
 - **Permission mode**: ASK which one the unattended run uses: `ask` (commands
   needing approval are DENIED), `trust` (non-destructive commands run in the
   sandbox) or `auto` (all but credential-touching ones run in the sandbox).
-- **Cost** (optional): `rates` (USD per million tokens) only prices the report; `ceilingUsd` is
-  informational. Cost is never a limit. If rates are unknown, leave them out; never guess them.
+- **Cost and effort** (optional): `rates` only prices the report and `ceilingUsd` is informational,
+  never a limit; never guess rates. `effort` only when the operator asks for more or less reasoning.
 - **Gate**: when most runs would find nothing to do, follow condition-watch: a script decides first.
 
 ### Step 2: Grant only what the task needs
@@ -56,7 +56,7 @@ operator reads in the shell's Schedules section.
 Call `schedule_create`. The operator then sees a confirmation card: cadence and
 next runs, prompt, runner, permission mode, network, every granted tool with its binary
 and account, and exactly what gets installed. You do not confirm it. Only the
-operator can, and every permission mode asks, `auto` included. Changing an existing schedule works the same way (`schedule_pause`, `schedule_resume`, `schedule_run`, `schedule_remove`): the operator answers a card; never send them to a terminal.
+operator can, and every permission mode asks, `auto` included. To change one, call `schedule_edit` with its name and only the settings that change; do not remove and re-create it. `schedule_pause`, `schedule_resume`, `schedule_run` and `schedule_remove` work the same way: the operator answers a card; never send them to a terminal.
 
 ### Step 4: Report back
 After the operator's answer, say what was scheduled and when it next runs, or
@@ -72,7 +72,7 @@ that nothing was written. Point to `/schedules` for the list and the reports.
   this machine's signature, so it never runs.
 - NEVER read or copy the schedule signing key (`schedule-hmac.key`), and never try to
   reach the scheduler another way (quoting, `env -u`, a script). The text floor can be
-  worked around, and that is exactly why it is not the gate. `keryx schedule add|resume|run`
+  worked around, and that is exactly why it is not the gate. `keryx schedule add|edit|resume|run`
   need the operator's own terminal (inside keryx shell the operator answers the card instead), and a schedule without this machine's signature never runs.
 - NEVER run `loginctl enable-linger`. If linger is off, tell the operator the
   timer runs only while they are logged in and that the command is theirs to run.

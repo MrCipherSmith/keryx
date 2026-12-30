@@ -52,8 +52,9 @@ export const UNATTENDED_EXCLUDED_TOOLS: readonly string[] = [
   // Flow 567: spawns a whole review wave through `spawn_subagent`, so it is a subagent path too.
   "review_dispatch",
   "ask_user",
-  // Flow 295 (AC7): creating a schedule needs an operator's confirmation, and an unattended run has none.
+  // Flow 295 (AC7): creating or changing a schedule needs an operator's confirmation, and an unattended run has none.
   "schedule_create",
+  "schedule_edit",
 ];
 
 /**

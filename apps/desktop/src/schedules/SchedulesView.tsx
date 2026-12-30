@@ -199,7 +199,7 @@ function TaskRow({ schedule, projectName, isNew, onOpen, onReport }: {
       </div>
       <div className="schedules-cell">
         <span className="truncate" title={request.model}>{request.model}</span>
-        <span className="schedules-sub">{request.provider}</span>
+        <span className="schedules-sub">{request.provider}{request.effort ? ` · effort ${request.effort}` : ""}</span>
       </div>
       <div className="schedules-cell">
         <span className="schedules-badges">

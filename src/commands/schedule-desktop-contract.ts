@@ -18,6 +18,8 @@ export interface DesktopTaskRequest {
   readonly prompt: string;
   readonly provider: string;
   readonly model: string;
+  /** Absent: the model's own default. */
+  readonly effort?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
   readonly rates?: { readonly inputUsdPerMTok: number; readonly outputUsdPerMTok: number };
   readonly ceilingUsd?: number;
   readonly maxSeconds?: number;
@@ -86,8 +88,8 @@ export interface DesktopScheduleModel {
   /** The provider's shown name: an account's own name, else the provider id. */
   readonly providerLabel: string;
   readonly free: boolean;
-  /** Reasoning effort levels the model accepts, lowest first; empty when it has none or they are unknown. */
-  readonly efforts: readonly string[];
+  /** Reasoning effort levels a task may name for the model, lowest first; empty when it has none or they are unknown. */
+  readonly efforts: readonly NonNullable<DesktopTaskRequest["effort"]>[];
   readonly rates?: { readonly inputUsdPerMTok: number; readonly outputUsdPerMTok: number };
 }
 

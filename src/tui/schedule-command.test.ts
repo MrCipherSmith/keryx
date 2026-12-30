@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { runScheduleSlashCommand, tokenizeArgs, type ScheduleSlashDeps } from "./schedule-command";
+import { runScheduleSlashCommand, splitScheduleLine, tokenizeArgs, type ScheduleSlashDeps } from "./schedule-command";
 import { loadTriggersConfig, scheduleStorePath } from "../trigger/config";
 import type { CommandResult } from "../trigger/install";
 import { projectScheduleHash } from "../trigger/schedule";
@@ -150,6 +150,37 @@ describe("AC6: /schedule", () => {
     await runScheduleSlashCommand('--name x --every "whenever" --rates 3,15 --ceiling 1 -- do it', deps(true));
     expect(cards).toEqual([]);
     expect(printed.join("\n")).toContain("is not a cadence keryx understands");
+  });
+
+  test("the prompt is stored exactly as written: apostrophes, quotes, line breaks, a later -- and flag-like words", async () => {
+    const prompt = `Don't skip "draft" PRs.\n  1. list them -- oldest first\n  2. what's blocked? --yes`;
+    const line = LINE.slice(0, LINE.indexOf(" -- "));
+    expect(await runScheduleSlashCommand(`${line} -- ${prompt}`, deps(true))).toBe(true);
+    expect(loadTriggersConfig(root).triggers[0]?.action).toMatchObject({ prompt });
+    expect(cards[0]).toContain(`  | Don't skip "draft" PRs.`);
+    // One pair of quotes around all of it is the shell habit, not part of the task.
+    expect(splitScheduleLine('--name a -- "do it"').prompt).toBe("do it");
+    expect(splitScheduleLine('--name a -- "one" and "two"').prompt).toBe('"one" and "two"');
+  });
+
+  test("/schedule edit asks once with only what changes; a no changes nothing", async () => {
+    await runScheduleSlashCommand(LINE, deps(true));
+    const before = loadTriggersConfig(root).triggers[0];
+    cards = [];
+    const edit = 'edit check-github --every "every 10 minutes from 09:00 to 21:00" -- Only the PRs, don\'t list issues';
+    expect(await runScheduleSlashCommand(edit, deps(false))).toBe(false);
+    expect(cards).toHaveLength(1);
+    expect(loadTriggersConfig(root).triggers[0]).toEqual(before);
+    expect(await runScheduleSlashCommand(edit, deps(true))).toBe(true);
+    const card = cards[1]!.join("\n");
+    expect(card).toContain("  - prompt: Check my open PRs");
+    expect(card).toContain("  + prompt: Only the PRs, don't list issues");
+    expect(card).toContain("  + cadence: */10 9-20 * * * (every 10 minutes from 09:00 to 21:00)");
+    expect(card).toContain("unchanged: runner, cost and time limit, network, granted tools, timer");
+    expect(printed.at(-1)).toContain('"check-github" changed (cadence, prompt); its timer is updated.');
+    printed = [];
+    expect(await runScheduleSlashCommand("edit nobody --mode auto", deps(true))).toBe(false);
+    expect(printed.join("\n")).toContain('no schedule named "nobody"');
   });
 
   test("tokenizeArgs honours quotes", () => {

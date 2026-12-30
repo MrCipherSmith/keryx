@@ -65,6 +65,13 @@ const modelOption = (models: readonly DesktopScheduleModel[], form: TaskForm): C
   options: models.map((m) => ({ value: `${m.provider}/${m.model}`, name: m.model, description: m.providerLabel, _meta: { keryx: { free: m.free } } })),
 });
 
+/** The model's own default, beside the levels it accepts. */
+const DEFAULT_EFFORT = "default";
+const effortOption = (efforts: readonly string[], form: TaskForm): ConfigOption => ({
+  id: "effort", name: "Reasoning effort", type: "select", currentValue: form.effort ?? DEFAULT_EFFORT,
+  options: [DEFAULT_EFFORT, ...efforts].map((value) => ({ value, name: value })),
+});
+
 export function TaskEditor(props: Props) {
   const { projects, nameOf, project, schedule, models, request } = props;
   const toast = useToast();
@@ -91,7 +98,7 @@ export function TaskEditor(props: Props) {
     setForm((current) => ({ ...current, ...change }));
     setShown((errors) => {
       const left = { ...errors };
-      for (const key of Object.keys(change)) delete left[({ timing: "when", model: "model", tools: "repos", network: "domains", checkScript: "check" } as Record<string, keyof FieldErrors>)[key] ?? (key as keyof FieldErrors)];
+      for (const key of Object.keys(change)) delete left[({ timing: "when", model: "model", effort: "model", tools: "repos", network: "domains", checkScript: "check" } as Record<string, keyof FieldErrors>)[key] ?? (key as keyof FieldErrors)];
       return left;
     });
   };
@@ -258,7 +265,7 @@ export function TaskEditor(props: Props) {
                 <TimingFields timing={form.timing} error={shown.when} onChange={(timing) => set({ timing })} />
               </section>
               <section className="schedules-card" aria-label="Model">
-                <ModelField form={form} models={models?.models} error={shown.model} loadError={props.modelsError} onRetry={props.onRetryModels} onPick={(provider, model) => set({ provider, model })} />
+                <ModelField form={form} models={models?.models} error={shown.model} loadError={props.modelsError} onRetry={props.onRetryModels} onPick={set} />
                 <SettingsField label="Stop a run after, minutes" error={shown.maxMinutes} hint={overlapNote(form)}>
                   {(control) => <input {...control} type="number" min={1} step={1} className="schedules-short" value={form.maxMinutes} onChange={(e) => set({ maxMinutes: e.target.value })} />}
                 </SettingsField>
@@ -281,7 +288,7 @@ export function TaskEditor(props: Props) {
               <Button variant="primary" data-autofocus onClick={() => confirm(true)}>{pending.trial ? "Save and run once" : "Save"}</Button>
             </>
           }>
-          {pending.trial ? <p>The timer stays off. Turn it on when you like the report.</p> : null}
+          {pending.trial ? <p>{paused || !editing ? "The timer stays off." : "This also turns the timer off."} Turn it on when you like the report.</p> : null}
           <pre className="out-pre schedules-confirm">{pending.card.join("\n")}</pre>
         </Dialog>
       ) : null}
@@ -301,20 +308,21 @@ export function TaskEditor(props: Props) {
 }
 
 function ModelField({ form, models, error, loadError, onRetry, onPick }: {
-  form: TaskForm; models: readonly DesktopScheduleModel[] | undefined; error?: string | undefined; loadError: string | null; onRetry: () => void; onPick: (provider: string, model: string) => void;
+  form: TaskForm; models: readonly DesktopScheduleModel[] | undefined; error?: string | undefined; loadError: string | null; onRetry: () => void; onPick: (change: Partial<TaskForm>) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [freeOnly, setFreeOnly] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const id = useId();
   const note = modelNote(models, form);
+  const efforts = models?.find((m) => m.provider === form.provider && m.model === form.model)?.efforts ?? [];
   return (
     <>
       <div className="field">
         <span className="field-label" id={`${id}-label`}>Provider and model</span>
         <button ref={button} type="button" className="schedules-model" aria-labelledby={`${id}-label ${id}-value`} aria-haspopup="dialog" aria-expanded={open}
           disabled={!models} onClick={() => setOpen((on) => !on)}>
-          <span id={`${id}-value`} className="truncate">{form.model ? <><strong>{form.model}</strong> <span className="schedules-sub">{form.provider}</span></> : "Choose a model"}</span>
+          <span id={`${id}-value`} className="truncate">{form.model ? <><strong>{form.model}</strong> <span className="schedules-sub">{form.provider}{form.effort ? ` · effort ${form.effort}` : ""}</span></> : "Choose a model"}</span>
           {models || loadError ? <Icon name="chevronDown" size={12} /> : <Spinner size={12} />}
         </button>
         {note ? <span className={note.found ? "field-hint" : "field-error"}>{note.text}</span> : null}
@@ -322,10 +330,12 @@ function ModelField({ form, models, error, loadError, onRetry, onPick }: {
         {loadError ? <span className="field-error" role="alert">{loadError} <Button size="sm" onClick={onRetry}>Try again</Button></span> : null}
       </div>
       {open && models ? (
-        <ModelPicker anchor={button.current} model={modelOption(models, form)} freeOnly={freeOnly} onFreeOnly={setFreeOnly} placement="below"
-          onPick={(_id, value) => {
+        <ModelPicker anchor={button.current} model={modelOption(models, form)} thoughtLevel={efforts.length > 0 ? effortOption(efforts, form) : undefined} effortNote="For the runs of this task." freeOnly={freeOnly} onFreeOnly={setFreeOnly} placement="below"
+          onPick={(id, value) => {
+            if (id === "effort") return onPick({ effort: efforts.find((level) => level === value) });
             const slash = value.indexOf("/");
-            onPick(value.slice(0, slash), value.slice(slash + 1));
+            // Levels belong to a model: another one starts with its own default.
+            onPick({ provider: value.slice(0, slash), model: value.slice(slash + 1), effort: undefined });
           }}
           onClose={() => setOpen(false)} />
       ) : null}

@@ -21,27 +21,33 @@ import { isLockHeld } from "../lib/fs";
 import { loadShellConfig } from "../lib/shell-config";
 import { reviewRepositories } from "../review/board-github";
 import { loadModelProfiles, profileKey } from "../harness/routing/model-profile";
-import { loadModelCapabilityProfile } from "../harness/routing/model-capability-resolve";
 import type { AcpModelChoice } from "../acp/models";
+import { isReasoningEffortLevel } from "../lib/reasoning-effort";
 import { readTriggerRuns, type TriggerRunRecord } from "../trigger/record";
 import {
   confirmSchedule,
+  confirmScheduleEdit,
   draftSchedule,
+  draftScheduleEdit,
+  findSchedule,
   listSchedules,
   nestedAgentScheduleRefusal,
   pauseStoredSchedule,
   removeSchedule,
   resumeStoredSchedule,
+  scheduleRequestOf,
   type DraftContext,
   type DraftResult,
   type ScheduleDraft,
   type ScheduleRequest,
   type ScheduleSummary,
+  type StoredSchedule,
 } from "../trigger/schedules";
 import { readScheduleReport } from "../trigger/store";
 import { createTriggerRunNow, type RunNowSpawn } from "../tui/trigger-run-now";
 import { readScheduleRun, runIdOf } from "./schedule-runs";
-import { dispatchLockPath, providerHasUsableCredential } from "./trigger-dispatch";
+import { defaultCheckCredential, defaultCheckEffort, scheduleEffortLevels } from "./schedule-checks";
+import { dispatchLockPath } from "./trigger-dispatch";
 import {
   SCHEDULE_DESKTOP_MAX_INPUT_BYTES,
   SCHEDULE_DESKTOP_MAX_PROJECTS,
@@ -60,7 +66,7 @@ const RUNS_PER_SCHEDULE = 20;
 const SUMMARY_CHARS = 200;
 
 /** Seams for tests. Production passes none. */
-export interface ScheduleDesktopDeps extends Pick<DraftContext, "host" | "now" | "resolveProgram" | "accountOf" | "checkCredential"> {
+export interface ScheduleDesktopDeps extends Pick<DraftContext, "host" | "now" | "resolveProgram" | "accountOf" | "checkCredential" | "checkEffort"> {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly spawn?: RunNowSpawn;
   readonly modelChoices?: () => Promise<readonly AcpModelChoice[]>;
@@ -111,6 +117,7 @@ const REQUEST_FIELDS_TYPED: Readonly<Record<SameRequest extends true ? keyof Tas
   prompt: (v) => typeof v === "string",
   provider: (v) => typeof v === "string",
   model: (v) => typeof v === "string",
+  effort: (v) => typeof v === "string" && isReasoningEffortLevel(v),
   rates: (v) => isRecord(v) && typeof v["inputUsdPerMTok"] === "number" && typeof v["outputUsdPerMTok"] === "number",
   ceilingUsd: (v) => typeof v === "number",
   maxSeconds: (v) => typeof v === "number",
@@ -212,39 +219,10 @@ async function runRow(root: string, record: TriggerRunRecord): Promise<DesktopSc
   };
 }
 
-/** The request that would create `entry` again: what the editor opens with. */
+/** What the editor opens with. A digest and a review are not edited here, so their own settings stay out. */
 function requestOf(row: ScheduleSummary): TaskRequest {
-  const { action } = row.entry;
-  const { dispatch: d, grants, gate } = action;
-  return {
-    name: row.name,
-    cadence: row.cron,
-    prompt: action.prompt,
-    provider: d.provider,
-    model: d.model,
-    ...(d.rates !== undefined ? { rates: d.rates } : {}),
-    ...(d.ceilingUsd !== undefined ? { ceilingUsd: d.ceilingUsd } : {}),
-    maxSeconds: d.maxSeconds,
-    permissionMode: d.permissionMode,
-    network: grants.network,
-    ...(grants.domains.length > 0 ? { domains: grants.domains } : {}),
-    ...(grants.ports !== undefined ? { ports: grants.ports } : {}),
-    tools: grants.tools,
-    repos: grants.repos,
-    ...(gate !== undefined
-      ? {
-          gate: {
-            ...(gate.script !== undefined
-              ? { script: { text: gate.script, interpreter: path.basename(gate.argv[0] ?? "sh") as "sh" } }
-              : { command: gate.argv }),
-            onlyNew: gate.onlyNew === true,
-            ...(gate.timeoutSeconds !== undefined ? { timeoutSeconds: gate.timeoutSeconds } : {}),
-            ...(gate.fallbackIntervalMinutes !== undefined ? { fallbackIntervalMinutes: gate.fallbackIntervalMinutes } : {}),
-            ...(gate.failOn !== undefined ? { failOn: gate.failOn } : {}),
-          },
-        }
-      : {}),
-  };
+  const { digest: _digest, review: _review, ...request } = scheduleRequestOf(row.entry as StoredSchedule);
+  return request;
 }
 
 async function readProject(root: string, deps: ScheduleDesktopDeps): Promise<DesktopScheduleProject> {
@@ -291,15 +269,6 @@ function knownRates(provider: string, model: string, configDir?: string): Schedu
   }
 }
 
-function effortsOf(provider: string, model: string, configDir?: string): readonly string[] {
-  try {
-    const levels = loadModelCapabilityProfile(provider, model, configDir !== undefined ? { dir: configDir } : {}).reasoning.levels.value;
-    return levels === "unknown" ? [] : levels;
-  } catch {
-    return [];
-  }
-}
-
 async function readModels(deps: ScheduleDesktopDeps): Promise<ScheduleDesktopAnswers["models"]> {
   const saved = loadShellConfig(deps.configDir);
   const current = saved.provider !== undefined && saved.model !== undefined ? { provider: saved.provider, model: saved.model } : null;
@@ -322,7 +291,7 @@ async function readModels(deps: ScheduleDesktopDeps): Promise<ScheduleDesktopAns
       model: choice.modelId,
       providerLabel: choice.description ?? choice.providerId,
       free: choice.free === true,
-      efforts: effortsOf(choice.providerId, choice.modelId, deps.configDir),
+      efforts: scheduleEffortLevels(choice.providerId, choice.modelId, deps.configDir),
       ...(rates !== undefined ? { rates } : {}),
     };
   });
@@ -336,7 +305,8 @@ async function readModels(deps: ScheduleDesktopDeps): Promise<ScheduleDesktopAns
 function draftContext(root: string, deps: ScheduleDesktopDeps): DraftContext {
   return {
     projectRoot: root,
-    checkCredential: deps.checkCredential ?? (async (provider, model) => providerHasUsableCredential({ provider, model })),
+    checkCredential: deps.checkCredential ?? defaultCheckCredential,
+    checkEffort: deps.checkEffort ?? defaultCheckEffort,
     ...(deps.host !== undefined ? { host: deps.host } : {}),
     ...(deps.now !== undefined ? { now: deps.now } : {}),
     ...(deps.resolveProgram !== undefined ? { resolveProgram: deps.resolveProgram } : {}),
@@ -345,18 +315,21 @@ function draftContext(root: string, deps: ScheduleDesktopDeps): DraftContext {
 }
 
 async function draftOf(input: ScheduleDraftInput, deps: ScheduleDesktopDeps): Promise<ScheduleDraft> {
-  // The price only labels the report, so it is filled in rather than asked for.
-  const rates = input.request.rates ?? knownRates(input.request.provider, input.request.model, deps.configDir);
+  const { project: root, replaces } = input;
+  // The price only labels the report, so it is filled in rather than asked for. An edit that keeps the model keeps its price.
+  const stored = replaces !== undefined ? scheduleRequestOf(findSchedule(root, replaces)) : undefined;
+  const sameModel = stored?.provider === input.request.provider && stored.model === input.request.model;
+  const rates = input.request.rates ?? (sameModel ? undefined : knownRates(input.request.provider, input.request.model, deps.configDir));
   const request: ScheduleRequest = { ...input.request, ...(rates !== undefined ? { rates } : {}) };
-  if (input.replaces !== undefined) throw new Refused(["This version of keryx cannot change a schedule."]);
-  const drafted: DraftResult = await draftSchedule(request, draftContext(input.project, deps));
+  const context = draftContext(root, deps);
+  const drafted: DraftResult = await (replaces !== undefined ? draftScheduleEdit(replaces, request, context) : draftSchedule(request, context));
   if (!drafted.ok) throw new Refused(drafted.problems);
   return drafted.draft;
 }
 
 /** Covers what would be stored and installed, and the schedule it replaces. */
 function digestOf(draft: ScheduleDraft): string {
-  return createHash("sha256").update(JSON.stringify([draft.entry, draft.cron])).digest("hex");
+  return createHash("sha256").update(JSON.stringify([draft.entry, draft.cron, draft.edit?.previousHash])).digest("hex");
 }
 
 /** Start one run in the background; it outlives this process. */
@@ -375,9 +348,16 @@ async function confirm(input: Extract<ScheduleDesktopRequest, { action: "confirm
   if (digestOf(draft) !== input.digest) {
     throw new Refused(["Something this task depends on changed after the card was shown. Nothing was saved. Review the new card."]);
   }
-  const stored = await confirmSchedule(root, draft, deps.host ?? {});
-  if (input.trial !== true) return { name: stored.name, paused: false, started: false };
-  await pauseStoredSchedule(root, stored.name, deps.host ?? {});
+  const host = deps.host ?? {};
+  let stored: { readonly name: string; readonly paused: boolean };
+  if (draft.edit !== undefined) {
+    const { name, timer } = await confirmScheduleEdit(root, draft, host);
+    stored = { name, paused: timer === "paused" };
+  } else {
+    stored = { name: (await confirmSchedule(root, draft, host)).name, paused: false };
+  }
+  if (input.trial !== true) return { ...stored, started: false };
+  if (!stored.paused) await pauseStoredSchedule(root, stored.name, host);
   try {
     await startRun(root, stored.name, deps);
     return { name: stored.name, paused: true, started: true };

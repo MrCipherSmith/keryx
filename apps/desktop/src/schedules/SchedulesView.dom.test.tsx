@@ -57,7 +57,7 @@ async function open(props: Partial<React.ComponentProps<typeof SchedulesView>> =
     if (own) return own(r as never);
     switch (r.action) {
       case "list": return { projects };
-      case "models": return { current: { provider: "deepseek", model: "chat" }, models: [{ provider: "deepseek", model: "chat", providerLabel: "DeepSeek", free: false, efforts: [] }] };
+      case "models": return { current: { provider: "deepseek", model: "chat" }, models: [{ provider: "deepseek", model: "chat", providerLabel: "DeepSeek", free: false, efforts: ["low", "high"] }] };
       case "draft": return { card: [`Schedule "${r.request.name}"`, `prompt: ${r.request.prompt}`], digest: "d1" };
       case "confirm": return { name: r.request.name, paused: r.trial === true, started: r.trial === true };
       case "run-detail": return { run: {}, report: { text: "- outcome: ok\n\n## Report\n\nAll **green**.", truncated: false }, log: { text: "", truncated: false, missing: "no log" } };
@@ -158,6 +158,20 @@ test("a test run saves the task paused and stays on it, ready to be turned on", 
   expect(host.textContent).toContain("The test run is done");
   await press("Turn on");
   expect(asked).toContainEqual({ action: "resume", project: ORCHARD, name: "commit-summary" });
+});
+
+test("the effort is chosen with the model and kept with the task", async () => {
+  await open();
+  await press("New task");
+  await type("Name", "deep");
+  await type("What to do", "Think.");
+  const picker = host.querySelector<HTMLButtonElement>(".schedules-model")!;
+  await React.act(async () => picker.click());
+  const high = [...document.querySelectorAll<HTMLButtonElement>('[data-picker-list="effort"] button')].find((b) => b.textContent === "high");
+  await React.act(async () => high!.click());
+  expect(picker.textContent).toContain("effort high");
+  await press("Save");
+  expect(asked.find((r) => r.action === "draft")).toMatchObject({ request: { effort: "high" } });
 });
 
 test("editing names the task it replaces; a refusal is shown and keeps the text", async () => {

@@ -14,7 +14,7 @@ Routing pointers. See [`routing.md`](routing.md) for other intents.
 | lint/type/test/quality status | `keryx health run` |
 | current work state | `keryx flow list` (all flows), `keryx flow status <id>` (one flow) |
 | spend, confirmations, signatures, gate outcomes across flows | `keryx governance report` |
-| put a recurring or one-off unattended agent turn on a schedule | `keryx schedule add/list/show/pause/resume/run/remove` |
+| put a recurring or one-off unattended agent turn on a schedule | `keryx schedule add/edit/list/show/pause/resume/run/remove` |
 | secrets, PII, prompt injection | `keryx security check-output` |
 | implement, review, refactor, plan | `skills/catalog.md` |
 | dispatch unattended work from a flow, or drive one external agent directly | `keryx trigger run/list/status`, `keryx agents external run` |

@@ -3315,8 +3315,8 @@ keryx still runs no daemon of its own. The OS scheduler calls `keryx trigger run
 | cron (elsewhere) | a marked block in your crontab (`# >>> keryx-managed <projecthash> <name> >>>`) | none |
 
 ```
-keryx schedule add --name <name> --every "<cadence>" --prompt "<task>" \
-    --provider <p> --model <m> [--mode ask|trust|auto] [--rates <in>,<out>] [--ceiling <usd>] \
+keryx schedule add --name <name> --every "<cadence>" (--prompt "<task>" | --prompt-file <file>) \
+    --provider <p> --model <m> [--effort <level>] [--mode ask|trust|auto] [--rates <in>,<out>] [--ceiling <usd>] \
     [--max-seconds 600] [--network off|full|allowlist] \
     [--domain example.com]... [--port <n>]... [--tool <id>]... [--repo owner/name]... [--backend systemd|launchd|cron] \
     [--gate <program> [--gate-arg <arg>]... [--gate-timeout <seconds>] [--gate-fallback-minutes N] [--gate-fail-on <regex>]...] \
@@ -3327,6 +3327,8 @@ keryx schedule add --digest --name <name> --every "<cadence>" \
 keryx schedule add --review-pr <pull request URL> --name <name> --every "<cadence>" \
     --provider <p> --model <m> [--rates <in>,<out>] [--ceiling <usd>] \
     [--budget-minutes N] [--budget-tokens N] [--stall-minutes 10] [--max-seconds N] [--yes]
+keryx schedule edit <name> [any flag of "add" except --name] \
+    [--no-gate] [--no-tools] [--no-effort] [--no-rates] [--no-ceiling] [--yes]
 keryx schedule list
 keryx schedule show <name>
 keryx schedule pause <name>
@@ -3338,12 +3340,44 @@ keryx schedule remove <name> [--yes]
 | Subcommand | Description |
 |---|---|
 | `add` | Draft the schedule, print the confirmation card, then store it and install its timer **only after you confirm**: `y` at the prompt, or `--yes`. It needs a terminal on both stdin and stdout; without one it refuses (exit 1), `--yes` included, so a pipe, an agent's shell or an unattended run cannot confirm it. Declining writes nothing and installs nothing. |
+| `edit <name>` | Change a stored schedule. Give only the flags to change; the card shows what changes and asks like `add` does, with the same terminal rule. See [Changing a schedule](#changing-a-schedule). |
 | `list` | Every schedule: cadence, enabled or paused, timer installed or not, next run, last outcome with its cost, and the last report's path. |
 | `show <name>` | The same row plus the prompt, the runner and budget, the grants, the last five runs, and the latest report. |
 | `pause <name>` | Disable the timer and mark the entry disabled. A fire while paused records `no-op`. |
 | `resume <name>` | Re-enable both. No new confirmation is asked, so resume first checks that the entry still carries this machine's signature and that every granted binary still matches its pin, and refuses with the reason otherwise. It reinstalls the keryx recorded when you confirmed the card, never the one running `resume`. |
 | `run <name>` | One pass now (`keryx trigger run --schedule <name>`: local schedules only). |
 | `remove <name>` | After a confirmation, uninstall the timer and delete the entry. keryx deletes only files that carry its `# keryx-managed <projecthash> <name>` header. Anything else found at those paths is left untouched and named. |
+
+**The task text.** `--prompt` and `--prompt-file` store the text exactly as written, line breaks and
+quotes included, up to 20,000 characters. The file is read once and is not needed afterwards. In
+`/schedule`, everything after the bare `--` is the task; one pair of quotes around all of it is
+dropped.
+
+**Reasoning effort.** `--effort` sets how much the model reasons in each run: `off`, `minimal`, `low`,
+`medium`, `high`, `xhigh` or `max`. keryx accepts only the levels it knows this model takes. Without the
+flag the model uses its own default. A digest and a review take no effort.
+
+<a id="changing-a-schedule"></a>
+**Changing a schedule (`edit`).** The card lists each setting that changes, before (`-`) and after
+(`+`), and names the ones that stay. Your yes signs the new version and replaces the old one.
+
+- The run history and reports stay, and a paused schedule stays paused. A schedule cannot be renamed,
+  and a task, a digest and a review do not turn into each other.
+- `--tool`, `--repo`, `--domain` and `--port` replace the whole stored list. `--no-gate`, `--no-tools`,
+  `--no-effort`, `--no-rates` and `--no-ceiling` take a setting away.
+- Another `--provider` or `--model` drops the stored rates and effort, because they belong to the old
+  model.
+- `--gate-timeout`, `--gate-only-new` and the other gate options keep the stored gate program or script.
+- A granted program or gate file that was replaced on disk is pinned again as it is now, and the card
+  says so. If that is all you want, run `edit <name>` with no flags.
+- The timer is rewritten only when the cadence changes, or when the keryx it starts is no longer there.
+  If that fails, the previous version is put back. After a cadence change systemd may start one run
+  right away, to catch up on a time that has already passed.
+- An entry that lost its signature cannot be edited: remove it and create it again. A schedule that
+  changed after the card was shown is not overwritten.
+
+The same edit is in `keryx shell` as `/schedule edit <name> [flags] [-- <new task>]`, in Keryx Desktop
+as **Edit** in the Schedules tab, and for the agent as `schedule_edit`.
 
 Desktop's Schedules screen uses an internal JSON command, `desktop`. It reads one
 versioned request from stdin and returns its result as JSON. It draws the same confirmation card,
@@ -3484,7 +3518,7 @@ allowlist, the network mode) are unchanged. This applies to `agent-task` schedul
 dispatching `flow-next` trigger keeps its ceiling and reservation.
 
 **Drafting checks the credential before the card is even shown.** `add`, `/schedule`
-and the agent's `schedule_create` tool all draft through the same code, which
+and the agent's `schedule_create` and `schedule_edit` tools all draft through the same code, which
 refuses — before anything is written or installed — a provider with no usable
 credential in this environment. It uses the same resolution the scheduled run itself
 would use, so a confirmed card cannot install a timer whose every fire is bound to
@@ -3493,7 +3527,11 @@ refused: its runs report "cost unknown".
 
 **Cadence.** A five-field cron expression, or one of `every N hours` (a divisor of
 24), `every N minutes` (5, 10, 15, 20 or 30), `hourly`, `daily at HH:MM`,
-`weekdays at HH:MM`, `every monday at HH:MM`. The phrase is turned into cron by
+`weekdays at HH:MM`, `every monday and friday at HH:MM`. A repeating phrase can be limited to a
+part of the day, to some days, or both: `every 10 minutes from 09:00 to 21:00 on weekdays`. The
+end time is not included, so this one runs last at 20:50. With minutes the window starts and ends on
+a full hour. A window over midnight (`from 20:00 to 08:00`) works for every day, but not together
+with a list of days. On macOS a cadence may use at most 2,000 calendar entries. The phrase is turned into cron by
 fixed code, never by the model. The card shows the cron and the next three run
 times, so a wrong translation is visible before anything is installed. A cron that
 restricts both day-of-month and day-of-week is refused: cron fires on either,
@@ -3669,23 +3707,24 @@ store or the reports. **No grant lifts any of it.**
     driver around one (`script`, `screen`, `tmux`, `unbuffer`), or typing into a
     running session (`tmux send-keys`, `screen -X stuff`).
 
-  `keryx schedule add|remove|pause|resume|run` also refuse outright inside an agent's
-  shell (`KERYX_TOOL_CALL=1`). So do a nested keryx's `/schedule`, `schedule_create`,
+  `keryx schedule add|edit|remove|pause|resume|run` also refuse outright inside an agent's
+  shell (`KERYX_TOOL_CALL=1`). So do a nested keryx's `/schedule`, `schedule_create`, `schedule_edit`,
   and the `/schedules` pause, resume, run-now and delete keys, because an agent can
   type into a keryx it started through a pseudo-terminal.
 - **Clean cards.** Model-supplied text on the card has ANSI and control characters
-  removed, and newlines are shown as `⏎`.
-- **Operator-only storage.** `schedule_create` stores only the draft whose card the
-  operator confirmed. That draft is bound to a one-time token and dropped when the
+  removed, and newlines are shown as `⏎`. A task of several lines and a gate script are shown
+  line by line, each line marked.
+- **Operator-only storage.** `schedule_create` and `schedule_edit` store only the draft whose
+  card the operator confirmed. That draft is bound to a one-time token and dropped when the
   operator declines.
 - **Isolated runs.** One run cannot read another run's scratch directory. The scratch
   parent is `$XDG_RUNTIME_DIR/keryx-agent-tasks`, or `<tmpdir>/keryx-agent-tasks-<uid>`
   when that variable is unset. It must be a real directory you own with mode 0700, or
   the run is refused.
-- **A terminal is required.** `keryx schedule add`, `resume` and `run` need an
+- **A terminal is required.** `keryx schedule add`, `edit`, `resume` and `run` need an
   interactive terminal on stdin and stdout, `--yes` included. `remove` and `pause` do
   not, because they only reduce what runs. The shell's `/schedule` card and the
-  `schedule_create` tool are the in-shell paths. In `keryx shell` the agent also has
+  `schedule_create` and `schedule_edit` tools are the in-shell paths. In `keryx shell` the agent also has
   `schedule_resume`, `schedule_run`, `schedule_pause` and `schedule_remove`: each shows
   a card and the operator answers it, so nobody opens a terminal (TM-04).
 - **Granted programs run from an empty directory.** Granted programs, `gh auth token`
@@ -3744,7 +3783,8 @@ reservation.
 
 **In `keryx shell`:**
 
-- `/schedule` creates a schedule from the shell, with the same card.
+- `/schedule` creates a schedule from the shell, with the same card; `/schedule edit <name>`
+  changes one.
 - The sidebar's **Schedules** section (after Triggers) shows one compact row per
   schedule: name, next run time (or `paused`, or `not installed` when the timer files
   are gone), and last outcome with its cost (`ok`, `failed`, `refused`; a hand-resolved
@@ -3769,9 +3809,9 @@ reservation.
 - When a scheduled run finishes in the background (another process), the section and
   an open modal update on the next check, without a restart. Each new report is
   announced once in the transcript.
-- The agent's `schedule_create` tool creates a schedule from plain language. It
-  **always asks**, in every permission mode including `auto`, is never remembered,
-  and never offers "always". The model can propose a schedule; only you confirm it.
+- The agent's `schedule_create` tool creates a schedule from plain language, and
+  `schedule_edit` changes one. Both **always ask**, in every permission mode including `auto`, are never remembered,
+  and never offer "always". The model can propose a schedule; only you confirm it.
 
 ### Honest limits
 
@@ -3787,7 +3827,7 @@ reservation.
   report names the sandbox (`sandbox: hardened macOS Seatbelt sandbox, network off`).
 - **Pinned paths.** The installed timer bakes in the absolute interpreter and
   script that created it, and the absolute path of each granted program. After a
-  version-manager switch, remove the schedule and add it again.
+  version-manager switch, run `keryx schedule edit <name>` to pin the programs again.
 - **Report text from third parties.** Granted tools return text anyone can
   write (PR bodies). Under `ask` it cannot cause a write, but it can mislead the
   summary.

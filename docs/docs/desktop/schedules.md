@@ -15,7 +15,7 @@ Click the text of a run to read its report. **Continue in chat** opens a new ses
 1. Choose **New task**, and a template if one fits.
 2. Write **What to do** as you would in a chat. Nobody answers questions during the run, so say what to do when something is unclear.
 3. Choose the days and the time. **Several times** repeats the task inside a time window, for example every 10 minutes from 09:00 to 21:00. **Cron** takes any cron expression.
-4. Choose the provider and the model. The price is shown when keryx knows it.
+4. Choose the provider, the model and, where the model has levels, its reasoning effort. The price is shown when keryx knows it.
 5. Give it the access it needs, and nothing more. A new task reads the project and has no network.
 6. Choose **Test run**. Keryx shows everything that will be stored. After your yes the task is saved **paused** and runs once.
 7. Read the report. **Turn on** starts the timer.
@@ -45,4 +45,6 @@ When the script itself fails, the screen says so and shows its error. Keryx then
 
 ## Pause, change, remove
 
-Open a task to **Pause** it, run it now or **Remove** it. The reports of a removed task stay in the project, under `.metaproject/data/trigger/reports/`. GitHub digests and automatic reviews are listed too; their settings are changed with [`keryx schedule`](../cli-reference.md).
+Open a task and change any field but its name and project. The card then shows only what changes, before and after. A paused task stays paused. **Test run** with unsaved changes saves them, turns the timer off and runs the task once.
+
+**Pause**, **Run now** and **Remove** are in the same place. The reports of a removed task stay in the project, under `.metaproject/data/trigger/reports/`. GitHub digests and automatic reviews are listed too; their settings are changed with [`keryx schedule`](../cli-reference.md).

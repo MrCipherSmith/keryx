@@ -653,7 +653,7 @@ function scheduleSpec(verb: ScheduleVerb, seams: OtherConfirmSeams): OperatorCon
   };
   return {
     name: `schedule_${verb}`,
-    description: `${SCHEDULE_DESCRIPTIONS[verb]}The operator sees the schedule's name, action, cadence, runner and budget. Create schedules with schedule_create.`,
+    description: `${SCHEDULE_DESCRIPTIONS[verb]}The operator sees the schedule's name, action, cadence, runner and budget. Create schedules with schedule_create, change their settings with schedule_edit.`,
     inputSchema: {
       type: "object",
       properties: { name: { type: "string", description: "the schedule name from schedule_list" } },

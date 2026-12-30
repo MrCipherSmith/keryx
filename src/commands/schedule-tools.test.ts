@@ -212,6 +212,42 @@ describe("AC7: schedule_create always asks and shows the card", () => {
   });
 });
 
+describe("schedule_edit: the same floor, only what changes", () => {
+  const editTool = () => {
+    const tools = scheduleTools({
+      projectRoot: root,
+      host: host(),
+      env: {},
+      now: () => new Date(2026, 8, 23, 5, 7, 0),
+      resolveProgram: (p) => fakeProgram(p),
+      accountOf: async () => "MrCipherSmith",
+      checkCredential: async () => ({ ok: true }),
+    });
+    return tools.find((t) => t.definition.name === "schedule_edit")!;
+  };
+
+  test("the card shows the change, the yes stores exactly that, and nothing is stored without it", async () => {
+    await turn("auto", true);
+    const edit = editTool();
+    const input = { name: "check-github", permissionMode: "trust", clear: ["rates"] };
+    const shown = await edit.confirmation!(input);
+    if (!("card" in shown)) throw new Error(JSON.stringify(shown));
+    expect(shown.title).toBe("Change schedule check-github?");
+    expect(shown.card.join("\n")).toContain("unchanged: cadence, prompt, network, granted tools, timer");
+    expect((await edit.invoke(input)).isError).toBe(true);
+    expect((await edit.invoke(input, { confirmationToken: shown.token! })).output).toContain("changed (runner, cost and time limit)");
+    const action = loadTriggersConfig(root).triggers[0]!.action;
+    expect(action.kind === "agent-task" && [action.dispatch.permissionMode, action.dispatch.rates]).toEqual(["trust", undefined]);
+  });
+
+  test("an unknown schedule, an unknown field to clear and an unattended run are refused", async () => {
+    expect(await editTool().confirmation!({ name: "nobody", permissionMode: "ask" })).toMatchObject({ error: expect.stringContaining("no schedule named") });
+    await turn("auto", true);
+    expect(await editTool().confirmation!({ name: "check-github", clear: ["prompt"] })).toMatchObject({ error: expect.stringContaining("must name only") });
+    expect(unattendedRefusal("schedule_edit", {})).toContain("is not offered to an unattended run");
+  });
+});
+
 // --- flow 302: the "Known" gap in 0.2.158's CHANGELOG ------------------------------------
 // Drafting used to accept any provider name, so a confirmed schedule could install a timer
 // whose every fire refused at run time with `dispatch-refused (provider-usage-unknown)`, or
