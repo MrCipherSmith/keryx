@@ -7,7 +7,7 @@ What to check when something does not work, and where the app keeps its files.
 | "Keryx is damaged" or "cannot be opened" | macOS quarantined a downloaded copy. Run the `xattr` command in [From a downloaded dmg](install.md#from-a-downloaded-dmg) |
 | "This keryx is too old for the app", or the status **Incompatible** | Update with `npm i -g @mrciphersmith/keryx@latest`, or choose **Bundled keryx** in **Settings → Desktop**. For a project over SSH, update `keryx` on the host and connect again |
 | The status **Stopped** | `keryx` ended. Choose **Restart keryx** in the command palette (⌘K), then read the log below |
-| The model call fails with a sign-in error | Run `keryx auth login <provider>`, or reconnect the account under **Add or manage providers…**. If you use an API key from `~/.zshrc`, quit and open the app |
+| The model call fails with a sign-in error | Run `keryx auth login <provider>`, or reconnect the account under **Add or manage…** in the model window under the message box. If you use an API key from `~/.zshrc`, quit and open the app |
 | A message shows **No reply** | Choose **Retry**. See [When the model does not answer](sessions.md#when-the-model-does-not-answer) |
 | A session cannot be opened | Another `keryx shell` holds it. Close it there first |
 | "needs the Chromium browser engine" | Install Google Chrome, and check that **Settings → Desktop → Engine** is not **WebKit**. Open the project again |

@@ -40,7 +40,7 @@ The tab needs an open project.
 
 ### Several accounts of one provider
 
-You can connect, for example, two ChatGPT subscriptions or two DeepSeek keys. Choose **Add or manage providers…** in the provider menu under the message box, then **Add another account**, and give it a name. Each account can be renamed, reconnected and disconnected. From a terminal, use `keryx providers add`, `keryx providers rename` and `keryx auth login --new`; see the [CLI reference](../cli-reference.md).
+You can connect, for example, two ChatGPT subscriptions or two DeepSeek keys. Select the model under the message box, choose **Add or manage…**, then **Add another account**, and give it a name. Each account can be renamed, reconnected and disconnected. From a terminal, use `keryx providers add`, `keryx providers rename` and `keryx auth login --new`; see the [CLI reference](../cli-reference.md).
 
 ## Integrations
 

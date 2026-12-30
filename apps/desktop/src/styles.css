@@ -168,6 +168,36 @@ button { font: inherit; }
 .menu-header { padding: 6px var(--sp-2) 2px; font-size: var(--fs-xs); font-weight: 600; color: var(--fg-muted); display: flex; min-width: 0; }
 .menu-footer { padding: 6px var(--sp-2) 4px; margin-top: 4px; border-top: 1px solid var(--border); font-size: var(--fs-xs); color: var(--fg-muted); }
 
+/* Provider, model and effort in one popover above the message box. The body has one height whatever it lists: the
+   popover hangs from its bottom edge, so a shorter list would move the rows away from the pointer. */
+.model-picker {
+  position: fixed; z-index: 70; display: flex; flex-direction: column; max-width: calc(100vw - 16px); overflow: hidden;
+  background: var(--bg-surface); border-radius: var(--r-lg); box-shadow: var(--shadow-pop); animation: pop-in var(--dur-fast) var(--ease-out);
+}
+.model-picker-body { flex: 0 1 280px; min-height: 0; display: flex; }
+.model-picker-providers { flex: 0 0 170px; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border); }
+.model-picker-providers .menu-item { align-items: center; }
+.model-picker-providers .menu-label { flex: 1; min-width: 0; }
+.model-picker-providers .menu-item .icon { flex: none; color: var(--accent-text); }
+.model-picker-providers [aria-pressed="true"], .model-picker-providers [aria-pressed="true"]:hover { background: var(--bg-selected); }
+.model-picker-providers .model-picker-manage {
+  flex: none; width: auto; margin: var(--sp-1); color: var(--fg-muted);
+}
+.model-picker-providers .model-picker-manage.menu-item .icon { color: var(--fg-muted); }
+.model-picker-models { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.model-picker-search { flex: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); padding: var(--sp-2); }
+.model-picker-search .search-field { width: auto; min-width: 0; max-width: none; }
+.model-picker-list { flex: 1; min-height: 0; padding: 0 var(--sp-1) var(--sp-1); overflow-y: auto; }
+.model-picker-models .menu-label { overflow-wrap: anywhere; }
+.model-picker-list [aria-pressed="true"] .menu-icon { color: var(--accent-text); }
+.model-picker-empty { margin: 0; padding: var(--sp-2); color: var(--fg-muted); font-size: var(--fs-sm); }
+.model-picker-effort { flex: none; padding: var(--sp-1) var(--sp-2) var(--sp-2); border-top: 1px solid var(--border); }
+.model-picker-effort .menu-header { padding-inline: 0; }
+.model-picker-effort .segmented { display: flex; flex-wrap: wrap; margin-top: var(--sp-1); }
+.model-picker-effort .segmented button { flex: 1 1 auto; justify-content: center; }
+.model-picker-effort .segmented [aria-pressed="true"] { background: var(--bg-surface); color: var(--fg); box-shadow: var(--shadow-1); }
+.model-picker-note { margin: var(--sp-1) 0 0; color: var(--fg-muted); font-size: var(--fs-xs); }
+
 .overlay-top { align-items: start; padding-top: 12vh; }
 .palette {
   width: 600px; max-width: 100%; display: flex; flex-direction: column; max-height: 60vh;
@@ -533,7 +563,10 @@ button { font: inherit; }
 .context-meter.is-warn .context-meter-bar > span, .context-meter.is-high .context-meter-bar > span { background: var(--warn); }
 .context-meter.is-high { color: var(--danger); }
 .context-meter.is-high .context-meter-bar > span { background: var(--danger); }
-.chip-model { max-width: 150px; min-width: 0; }
+/* A small basis and a strong grow: a long model name truncates in a narrow column before the row wraps. */
+.model-chip { flex: 1000 1 120px; max-width: max-content; }
+.model-chip > .truncate { min-width: 0; max-width: 240px; }
+.model-chip-effort { flex: none; color: var(--fg-subtle); }
 /* The reason sending is off takes the room the row has left and no more: with no width of its own it truncates instead
    of pushing the send button to a second line. */
 .composer-hint { flex: 1 1 0; min-width: 0; text-align: right; font-size: var(--fs-xs); color: var(--fg-subtle); white-space: nowrap; }

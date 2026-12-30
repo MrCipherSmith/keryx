@@ -23,6 +23,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Changed
 
+- Desktop: the message box has one chip for the model instead of three. It opens one window with the providers, their models and the reasoning effort. Choosing a provider there only shows its models; the session switches when you choose a model. The search looks through every provider.
 - Work intake speaks English everywhere: the `/intake` window, the sidebar line, `keryx intake`, and the cards, buttons and replies in Telegram. The last row of a question in the shell is now `Other answer…` (before: `Свой ответ…`), like the button in Telegram. Cards sent before the update keep their old text, and their buttons still work. `--json` output is the same, except for the human-readable texts inside it (`line`, `disabledReason`).
 
 ## [1.0.6] - 2026-12-29
