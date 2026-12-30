@@ -389,7 +389,7 @@ describe("who is asked and who may ask", () => {
 case "$*" in
   "auth token --hostname github.com --user work") echo fixture-account-work ;;
   "api user --jq .login") [ "$GH_TOKEN" = fixture-account-work ] && echo work || echo personal ;;
-  "api graphql"*) printf %s "$GH_TOKEN" > "$(dirname "$0")/used"
+  *graphql*) printf %s "$GH_TOKEN" > "$(dirname "$0")/used"
     echo '{"data":{"viewer":{"login":"work"},"repository":{"id":"R_1"}}}' ;;
 esac
 `);
