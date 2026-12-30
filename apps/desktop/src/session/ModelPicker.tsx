@@ -51,6 +51,11 @@ export function ModelPicker({ anchor, model, thoughtLevel, freeOnly, onFreeOnly,
   // A provider disconnected while the popover is open is no longer a choice.
   const viewed = picked !== null && providers.has(picked) ? picked : currentProvider;
 
+  const [providerQuery, setProviderQuery] = useState("");
+  const providerWords = providerQuery.toLowerCase().split(/\s+/).filter(Boolean);
+  // The id counts too: an account shown as "Work" is still found by its provider's name.
+  const shownProviders = [...providers].filter(([id, label]) => providerWords.every((w) => `${label} ${id}`.toLowerCase().includes(w)));
+
   const [query, setQuery] = useState("");
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const searching = words.length > 0;
@@ -84,9 +89,14 @@ export function ModelPicker({ anchor, model, thoughtLevel, freeOnly, onFreeOnly,
   const placed = pos !== null;
   useLayoutEffect(() => {
     if (!placed) return;
-    ref.current?.querySelector<HTMLElement>("[data-picker-search]")?.focus();
+    ref.current?.querySelector<HTMLElement>('[data-picker-search="models"]')?.focus();
     ref.current?.querySelectorAll('.menu-item[aria-pressed="true"]').forEach((e) => e.scrollIntoView?.({ block: "nearest" }));
   }, [placed]);
+
+  const viewProvider = (id: string) => {
+    setPicked(id);
+    setQuery("");
+  };
 
   const pickModel = (c: ConfigSelectOption) => {
     // The list goes back to one provider when the search is cleared: the one just picked, not the one viewed before.
@@ -104,12 +114,21 @@ export function ModelPicker({ anchor, model, thoughtLevel, freeOnly, onFreeOnly,
       e.preventDefault();
       el.focus();
     };
-    if (target.hasAttribute("data-picker-search")) {
-      if (e.key === "ArrowDown") go(buttons("models")[0]);
+    const field = (list: string | undefined) => ref.current?.querySelector<HTMLElement>(`[data-picker-search="${list}"]`) ?? undefined;
+    const searchOf = target.dataset["pickerSearch"];
+    if (searchOf) {
+      if (e.key === "ArrowDown") go(buttons(searchOf)[0]);
       else if (e.key === "Enter") {
         e.preventDefault();
-        if (searching && shown[0]) pickModel(shown[0]);
-        onClose();
+        if (searchOf === "providers") {
+          const first = shownProviders[0];
+          if (providerWords.length === 0 || !first) return;
+          viewProvider(first[0]);
+          go(field("models"));
+        } else {
+          if (searching && shown[0]) pickModel(shown[0]);
+          onClose();
+        }
       }
       return;
     }
@@ -119,7 +138,7 @@ export function ModelPicker({ anchor, model, thoughtLevel, freeOnly, onFreeOnly,
     const i = all.indexOf(target);
     const [back, next] = list === "effort" ? ["ArrowLeft", "ArrowRight"] : ["ArrowUp", "ArrowDown"];
     if (e.key === next) go(all[i + 1]);
-    else if (e.key === back) go(i > 0 ? all[i - 1] : list === "models" ? ref.current?.querySelector<HTMLElement>("[data-picker-search]") ?? undefined : undefined);
+    else if (e.key === back) go(i > 0 ? all[i - 1] : field(list));
     else if (e.key === "ArrowRight" && list === "providers") go(buttons("models")[0]);
     else if (e.key === "ArrowLeft" && list === "models") {
       const rows = buttons("providers");
@@ -142,15 +161,23 @@ export function ModelPicker({ anchor, model, thoughtLevel, freeOnly, onFreeOnly,
       }}>
       <div className="model-picker-body">
         {providers.size > 0 || onProviders ? (
-          <div className="model-picker-providers" role="group" aria-label="Provider" data-picker-list="providers">
-            <div className="menu-header">Provider</div>
-            {[...providers].map(([id, label]) => (
-              <button key={id} type="button" className="menu-item" aria-pressed={!searching && id === viewed}
-                onClick={() => { setPicked(id); setQuery(""); }}>
-                <span className="menu-label truncate" title={label}>{label}</span>
-                {id === currentProvider ? <Icon name="check" size={14} label="in use" /> : null}
-              </button>
-            ))}
+          <div className="model-picker-providers">
+            <div className="model-picker-search">
+              <label className="search-field">
+                <Icon name="search" size={14} />
+                <input data-picker-search="providers" type="search" aria-label="Filter providers" placeholder="Provider" value={providerQuery}
+                  onChange={(e) => setProviderQuery(e.target.value)} />
+              </label>
+            </div>
+            <div className="model-picker-list" role="group" aria-label="Provider" data-picker-list="providers">
+              {shownProviders.map(([id, label]) => (
+                <button key={id} type="button" className="menu-item" aria-pressed={!searching && id === viewed} onClick={() => viewProvider(id)}>
+                  <span className="menu-label truncate" title={label}>{label}</span>
+                  {id === currentProvider ? <Icon name="check" size={14} label="in use" /> : null}
+                </button>
+              ))}
+              {providers.size > 0 && shownProviders.length === 0 ? <p className="model-picker-empty" role="status">No provider matches.</p> : null}
+            </div>
             {onProviders ? (
               <button type="button" className="menu-item model-picker-manage" onClick={() => { onClose(); onProviders(); }}>
                 <Icon name="plus" size={14} />
@@ -163,7 +190,7 @@ export function ModelPicker({ anchor, model, thoughtLevel, freeOnly, onFreeOnly,
           <div className="model-picker-search">
             <label className="search-field">
               <Icon name="search" size={14} />
-              <input data-picker-search type="search" aria-label="Search models" placeholder="Search all models" value={query}
+              <input data-picker-search="models" type="search" aria-label="Search models" placeholder="Search all models" value={query}
                 onChange={(e) => setQuery(e.target.value)} />
             </label>
             {hasFree ? (
