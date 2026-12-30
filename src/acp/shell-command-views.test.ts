@@ -228,7 +228,7 @@ describe("/schedule form", () => {
 
   test("cadence is a selector whose values are the ones the shell's parser accepts", async () => {
     const form = viewOf(await run(modelHost("claude-x"), "schedule")).form;
-    expect(valuesOf(fieldOf(form, "repeat")?.options)).toEqual(["minutes", "hours", "daily", "weekdays", "cron"]);
+    expect(valuesOf(fieldOf(form, "repeat")?.options)).toEqual(["minutes", "hours", "daily", "weekdays", "once", "cron"]);
     expect(valuesOf(fieldOf(form, "minutes")?.options)).toEqual(["5", "6", "10", "12", "15", "20", "30"]); // what parseCadence accepts (its refusal text lists only 5,10,15,20,30)
     expect(valuesOf(fieldOf(form, "hours")?.options)).toEqual(["1", "2", "3", "4", "6", "8", "12"]);
     expect(fieldOf(form, "minutes")?.showWhen).toEqual({ field: "repeat", equals: ["minutes"] });
@@ -535,7 +535,7 @@ describe("/schedule", () => {
     const host = scheduleHost(root, unitDir);
     const form = viewOf(await run(host, "schedule"));
     expect(form.form?.submit).toContain("/schedule --name {name}");
-    expect(form.form?.fields.map((field) => field.id)).toEqual(["name", "repeat", "minutes", "hours", "at", "cron", "provider", "model:anthropic", "effort:anthropic:0", "mode", "rateIn", "rateOut", "ceiling", "prompt"]);
+    expect(form.form?.fields.map((field) => field.id)).toEqual(["name", "repeat", "minutes", "hours", "at", "when", "cron", "provider", "model:anthropic", "effort:anthropic:0", "mode", "rateIn", "rateOut", "ceiling", "prompt"]);
 
     expect(form.form?.submitLabel).toBe("Create");
 
@@ -566,6 +566,8 @@ describe("/schedule", () => {
       const every = /--every ("[^"]*"|\S+)/.exec(converted.line)?.[1]?.replace(/"/g, "") ?? "";
       expect(parseCadence(every).ok).toBe(true);
     }
+    expect(toShellScheduleLine('--name a --repeat once --when "2027-01-05 10:00" --cron "" -- x')).toEqual({ line: '--name a --every "once 2027-01-05 10:00" -- x' });
+    expect(toShellScheduleLine('--name a --repeat once --when "" --cron "" -- x')).toEqual({ error: "When is required" });
     expect(toShellScheduleLine("--name a --repeat daily -- x")).toEqual({ error: "At (HH:MM) is required" });
     // A hand-typed line, `--cron` included, is the shell's own and is left alone.
     const typed = '--name a --cron "0 9 * * *" --rates 1,2 -- x';
@@ -639,6 +641,14 @@ describe("/schedule", () => {
     expect((await run(host, "schedule", edit.command.replace("/schedule ", ""))).text).toContain('"check" changed (cadence)');
     expect(stored().fire).toEqual({ kind: "schedule", cron: "*/30 * * * *" });
     expect(stored().action).toMatchObject({ prompt });
+    // One time opens as one time, and saving it unchanged is no change.
+    const once = (await run(host, "schedule", `edit check --repeat once --when "in 3 days" -- ${prompt}`)).confirmAction!;
+    await run(host, "schedule", once.command.replace("/schedule ", ""));
+    const fields = viewOf(await run(host, "schedule", "edit check")).form!.fields;
+    const when = fields.find((field) => field.id === "when")?.value;
+    expect(fields.find((field) => field.id === "repeat")?.value).toBe("once");
+    expect(stored().fire).toMatchObject({ once: String(when).replace(" ", "T") });
+    expect((await run(host, "schedule", `edit check --repeat once --when "${when}" --cron "" -- ${prompt}`)).text).toContain("nothing changes");
     expect((await run(host, "schedule", "edit nobody")).refused).toBe(true);
   });
 

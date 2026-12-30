@@ -240,6 +240,21 @@ describe("schedule_edit: the same floor, only what changes", () => {
     expect(action.kind === "agent-task" && [action.dispatch.permissionMode, action.dispatch.rates]).toEqual(["trust", undefined]);
   });
 
+  test("a fallback takes the stored provider, and `clear` takes it away", async () => {
+    await turn("auto", true);
+    const edit = editTool();
+    const apply = async (input: Record<string, unknown>) => {
+      const shown = await edit.confirmation!(input);
+      if (!("card" in shown)) throw new Error(JSON.stringify(shown));
+      expect((await edit.invoke(input, { confirmationToken: shown.token! })).isError).toBe(false);
+      const action = loadTriggersConfig(root).triggers[0]!.action;
+      return action.kind === "agent-task" ? action.dispatch : undefined;
+    };
+    const dispatch = await apply({ name: "check-github", fallback: { model: "spare-model" } });
+    expect(dispatch?.fallback).toEqual({ provider: dispatch!.provider, model: "spare-model" });
+    expect((await apply({ name: "check-github", clear: ["fallback"] }))?.fallback).toBeUndefined();
+  });
+
   test("an unknown schedule, an unknown field to clear and an unattended run are refused", async () => {
     expect(await editTool().confirmation!({ name: "nobody", permissionMode: "ask" })).toMatchObject({ error: expect.stringContaining("no schedule named") });
     await turn("auto", true);

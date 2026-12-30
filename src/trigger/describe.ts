@@ -9,6 +9,7 @@
 
 import type { TriggerAction, TriggerDispatch, TriggerEntry, TriggerFire } from "./config";
 import { isTriggerHookInstalled } from "./hooks";
+import { describeOnce } from "./once";
 import type { OpenReservation, TriggerRunCost, TriggerRunRecord } from "./record";
 
 /**
@@ -26,9 +27,10 @@ export const NETWORK_ON_WARNING =
 export const UNATTENDED_ROSTER_DESCRIPTION =
   "get_cwd, list_dir, read_file, shell_exec, apply_patch — no web, no MCP, no subagents, no ask_user";
 
-/** `event:post-merge` / `schedule:"0 2 * * *"`. */
+/** `event:post-merge` / `schedule:"0 2 * * *"` / `once:"2027-01-05 10:00"`. */
 export function describeFire(fire: TriggerFire): string {
-  return fire.kind === "event" ? `event:${fire.event}` : `schedule:"${fire.cron}"`;
+  if (fire.kind === "event") return `event:${fire.event}`;
+  return fire.once !== undefined ? `once:"${describeOnce(fire.once)}"` : `schedule:"${fire.cron}"`;
 }
 
 /** What a schedule's permission mode means for an unattended run: `ask` is DENY, because nobody answers. */
@@ -64,7 +66,7 @@ export function describeAction(action: TriggerAction): string {
     // Flow 295: a scheduled agent task (the confirmed, signed local schedule).
     const d = action.dispatch;
     return (
-      `${action.digest !== undefined ? "digest" : "agent-task"}(${d.provider}/${d.model}, mode ${d.permissionMode}, ${describeCeiling(d.ceilingUsd, true)}, max ${d.maxSeconds}s, ` +
+      `${action.digest !== undefined ? "digest" : "agent-task"}(${d.provider}/${d.model}${d.fallback !== undefined ? ` (fallback ${d.fallback.provider}/${d.fallback.model})` : ""}, mode ${d.permissionMode}, ${describeCeiling(d.ceilingUsd, true)}, max ${d.maxSeconds}s, ` +
       `granted: ${action.grants.tools.length > 0 ? action.grants.tools.join(",") : "none"}` +
       (action.grants.network === "full" ? `, NETWORK ON — ${NETWORK_ON_WARNING}` : ", network off") +
       ")"

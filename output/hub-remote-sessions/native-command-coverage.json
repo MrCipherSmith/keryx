@@ -3258,7 +3258,7 @@
         },
         {
           "path": "src/tui/schedule-command.ts",
-          "sha256": "02c50564279564690519700f29190e48e4e34bb3c1d2ebb7fb9139fe963bd457",
+          "sha256": "34a8a1212af6ebb7c6ff3ce1809906b067631c8536e42b2c504a6281067c490c",
           "anchor": "line:1"
         },
         {
@@ -3312,7 +3312,7 @@
         },
         {
           "path": "src/tui/schedules-inspector.ts",
-          "sha256": "8d5b72842871e558a5d1cfe24856b47f5782d6643dec11d6bc7b99b9e88797dc",
+          "sha256": "b42d08ad1f9d5c96e70ed425bf18fffceae0eaaac1e98736823b42a5bd14cef1",
           "anchor": "line:1"
         },
         {
@@ -13695,7 +13695,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "e97c049b330e1e1b01c26b2029364e9461439ea5b7aad4c023742c4fde37a092"
+      "receiptDigest": "e7c477072368a6b2f056b901d0876c12196042160dd3528fd428f2a3774c4e49"
     },
     {
       "variantId": "intake.list",
@@ -13703,7 +13703,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "d82fd2272baf92660fff8118fdfdab4fc86321798237220de5c67fb4c7a8869f"
+      "receiptDigest": "31ce826d064bbdd6915e73d12d0718811861655d723f9734462dc5105caf8a68"
     },
     {
       "variantId": "intake.pause",
@@ -13951,7 +13951,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "69dbc83d459c9765c598000a73daa1425a13d6897c19d794b6853802a3e2b7f5"
+      "receiptDigest": "08ec09fe36533043b353465793942bc7b16d4a8a46f5f363accae9b8c47c2033"
     },
     {
       "variantId": "schedules.list",
@@ -13959,7 +13959,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "3473de3f32296c852f6d12ddf07d584e1c4f56def0c72828060a93ce6c506294"
+      "receiptDigest": "e24042b3f19e5b099ff5cd929ed1126083751d72e3611c82de69331658a26dff"
     },
     {
       "variantId": "schedules.pause",
@@ -13967,7 +13967,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "fa71775ef6c1fb3d20d9283df5ae16a9eed17c62b161ca5300c6f1a20e5ddb4d"
+      "receiptDigest": "f0cdaee5f46b5f76c59af0a005234d57fae3290cf84249799fa6f8a8ce8e77d9"
     },
     {
       "variantId": "schedules.resume",
@@ -13975,7 +13975,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "cc67f023cc52085ee2c107a8f4a79aceda6e12280efd4849a5e5ee26d795e7c3"
+      "receiptDigest": "b6e46d6b5e8102ba09898999faa26bf65195c107a8a58491d4cc65933450a449"
     },
     {
       "variantId": "schedules.run",
@@ -13983,7 +13983,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "2a7d1ac2d6799429fa8e3cde8980ac45fa2d1816fe81f0b53ee35102135e5321"
+      "receiptDigest": "8ba37ad730acd0c81e214aba564db4ceaa515f1f22be3f945730b20895a63dff"
     },
     {
       "variantId": "schedules.delete",
@@ -13991,7 +13991,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "d3254ada5e41ddaccff5179ca797f82420d8f7f79e5d29bbca9fcbe01717d081"
+      "receiptDigest": "59d0996fe706cceacb2d7ff0faedac2afcc88cab66334bb4e409dbecf3d960ca"
     },
     {
       "variantId": "autoreview.list",
@@ -15279,7 +15279,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "95e9f2d4d4e090d2a8ff3e4fd24003b825bea5e4c14756ffa821b7fd8888bf95"
+      "receiptDigest": "2cf6d27688fef1f84ff76fe6b706df5ff53f07bdae4fe8c25e957ac7166501a6"
     },
     {
       "variantId": "autoreview.navigate",
@@ -15335,7 +15335,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "807c4de21d13839287c16653634a48712e94ec1f3834bab2f3489ccf33e2f3b4"
+      "receiptDigest": "4131b0b00dce93b4b8e7aa0ec2f44135f78fac195a4f56b40a8f114c521bdce0"
     },
     {
       "variantId": "add-ref.folder",

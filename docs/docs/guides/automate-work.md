@@ -32,6 +32,20 @@ keryx shows a **confirmation card** with the next run times, the prompt, the mod
 
 Use `every 15 minutes`, `every 4 hours`, `hourly`, `daily at 09:30`, `weekdays at 08:00`, `every monday at 10:00`, or a five-field cron expression. Minutes must divide an hour evenly and hours a day.
 
+For one run, name one time: `tomorrow at 10:00`, `in 2 hours`, `next friday at 10:00` or `2027-01-05 10:00`. keryx removes the timer after the run and keeps the report.
+
+### When a run fails
+
+keryx tells you once, with a notification on this machine and, when Telegram is connected and `keryx serve` runs, a message there. It stays quiet until the schedule works again or fails for another kind of reason. `keryx schedule list` shows `FAILING` in the meantime.
+
+To keep the work going when a provider is down or a key is refused, add a second model:
+
+```bash
+keryx schedule add ... --fallback-model <model> --fallback-provider <provider>
+```
+
+The run starts again on that model, and the report says which one did the work. More in the [CLI reference](../cli-reference.md#schedule).
+
 ### What an unattended run may do
 
 Nobody is there to answer a question, so choose the mode with that in mind:

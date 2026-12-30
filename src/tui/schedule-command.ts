@@ -33,9 +33,9 @@ export const scheduleEditQuestion = (name: string): string => `Change schedule $
 
 export const SCHEDULE_SLASH_USAGE = [
   "usage: /schedule --name <name> --every \"<cadence>\" [--mode ask|trust|auto] [--rates <in>,<out>] [--ceiling <usd>] [--tool <id>]... [--repo owner/name]...",
-  "       [--network off|full] [--max-seconds N] [--provider P --model M] [--effort <level>] -- <what the agent should do, kept exactly as written>",
+  "       [--network off|full] [--max-seconds N] [--provider P --model M] [--effort <level>] [--fallback-model M [--fallback-provider P]] -- <what the agent should do, kept exactly as written>",
   "change one: /schedule edit <name> [the same flags] [-- <new task>]  (the card shows only what changes; the run history stays)",
-  'cadence: cron, "every N hours", "every N minutes", "every 10 minutes from 09:00 to 21:00 on weekdays", "daily at HH:MM", "every monday and friday at HH:MM"; tools: gh.pr.list, gh.pr.view, gh.pr.checks, gh.issue.list, gh.issue.view, gh.run.list, gh.pr.review-requested, gh.run.failed',
+  'cadence: cron, "every N hours", "every N minutes", "every 10 minutes from 09:00 to 21:00 on weekdays", "daily at HH:MM", "every monday and friday at HH:MM"; one run: "tomorrow at HH:MM", "in 2 hours", "YYYY-MM-DD HH:MM"; tools: gh.pr.list, gh.pr.view, gh.pr.checks, gh.issue.list, gh.issue.view, gh.run.list, gh.pr.review-requested, gh.run.failed',
   "digest: /schedule --digest --name <name> --every \"daily at 08:00\" [--rates <in>,<out>] [--ceiling <usd>] [--repo owner/name]... [--topic <name>]  (read-only GitHub + board digest, run by `keryx serve`)",
   "or just ask the agent: \"schedule a task every 4 hours to check my open PRs\" — it proposes one, you confirm the same card.",
 ];
@@ -154,7 +154,7 @@ export async function runScheduleSlashCommand(raw: string, deps: ScheduleSlashDe
         deps.print("/schedule: not confirmed — nothing was changed.", "dim");
         return false;
       }
-      deps.print(`/schedule: ${editResultLine(await confirmScheduleEdit(deps.cwd, edited.draft, deps.host ?? {}))}`, "ok");
+      deps.print(`/schedule: ${editResultLine(await confirmScheduleEdit(deps.cwd, edited.draft, deps.host ?? {}, deps.now?.()))}`, "ok");
       return true;
     } catch (error) {
       return refused(error);
@@ -179,7 +179,7 @@ export async function runScheduleSlashCommand(raw: string, deps: ScheduleSlashDe
     return false;
   }
   try {
-    const created = await confirmSchedule(deps.cwd, drafted.draft, deps.host ?? {});
+    const created = await confirmSchedule(deps.cwd, drafted.draft, deps.host ?? {}, deps.now?.());
     deps.print(
       request.digest !== undefined
         ? `/schedule: digest "${created.name}" stored. \`keryx serve\` runs it on its schedule (no OS timer); the first run is a baseline.`

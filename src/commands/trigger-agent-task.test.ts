@@ -763,3 +763,159 @@ describe("routing: scheduled agent task", () => {
     expect(record.detail).toContain("provider-scope-conflict");
   });
 });
+
+describe("the fallback model", () => {
+  const withFallback = (overrides: Parameters<typeof entry>[0] = {}): Record<string, unknown> => {
+    const e = entry(overrides) as { action: { dispatch: Record<string, unknown> } };
+    e.action.dispatch["fallback"] = { provider: "spare", model: "s" };
+    return e as unknown as Record<string, unknown>;
+  };
+  const DOWN: Round = [USAGE, { kind: "provider_error", error: { kind: "unavailable", retryable: false, message: "upstream down" } }];
+  type Built = ProviderPort | { error: string };
+  let told: string[] = [];
+  beforeEach(() => {
+    told = [];
+  });
+  async function runWith(own: Built, spare: Built, extra: Record<string, unknown> = {}): Promise<TriggerRunRecord> {
+    await runTriggerOnce(root, "check-github", {
+      agentTask: { planSandbox: () => INERT_SANDBOX, makeProvider: (d: { provider: string }) => (d.provider === "spare" ? spare : own) as ProviderPort, ...extra },
+      failureNotice: { desktop: async (title, body) => (told.push(`${title} | ${body}`), true), telegramConfigured: () => false },
+    });
+    return await lastRecord();
+  }
+
+  test("the own model works: the fallback is never called", async () => {
+    await addConfirmedSchedule(root, withFallback());
+    const spare = scripted([]);
+    const record = await runWith(scripted([finalText("done")]), spare);
+    expect(record.outcome).toBe("ok");
+    expect(record.agentTask?.fallback).toBeUndefined();
+    expect(spare.calls()).toBe(0);
+    expect(told).toEqual([]);
+  });
+
+  test("the own model does not answer: the fallback does the run, the report and the notice say so", async () => {
+    await addConfirmedSchedule(root, withFallback());
+    const spare = scripted([finalText("Two PRs wait for you.")]);
+    const record = await runWith(scripted([DOWN]), spare);
+    expect(record.outcome).toBe("ok");
+    expect(record.agentTask?.fallback).toMatchObject({ provider: "spare", model: "s", reason: expect.stringContaining("model-unavailable") });
+    expect(record.cost).toMatchObject({ recorded: false, tokens: { input: 2000, output: 400 } });
+    // It starts from the task, not from what the first model left.
+    expect(JSON.stringify(spare.requests[0])).toContain("Check open PRs on MrCipherSmith/keryx");
+    const report = await readFile(path.join(root, record.agentTask!.reportPath!), "utf8");
+    expect(report).toContain("- runner: spare/s (the fallback model)");
+    expect(report).toContain("- own model: scripted/m could not do the run");
+    expect(report).toContain("Two PRs wait for you.");
+    expect(told).toHaveLength(1);
+    expect(told[0]).toContain("used its fallback model");
+    expect(record.agentTask?.failureNotice).toMatchObject({ status: "told", kind: "fallback-used" });
+  });
+
+  test("the fallback runs without the effort level, which belongs to the own model", async () => {
+    const e = withFallback() as { action: { dispatch: Record<string, unknown> } };
+    e.action.dispatch["effort"] = "high";
+    await addConfirmedSchedule(root, e as unknown as Record<string, unknown>);
+    const [own, spare] = [scripted([DOWN]), scripted([finalText("done")])];
+    expect((await runWith(own, spare)).outcome).toBe("ok");
+    expect([own.requests[0]?.options?.reasoning, spare.requests[0]?.options?.reasoning]).toEqual(["high", undefined]);
+  });
+
+  test("a missing key of the own model: the fallback does the run", async () => {
+    await addConfirmedSchedule(root, withFallback());
+    const record = await runWith({ error: "no API key for scripted" }, scripted([finalText("done")]));
+    expect(record.outcome).toBe("ok");
+    expect(record.agentTask?.fallback?.reason).toContain("no API key");
+  });
+
+  test("both fail: the run fails, and the reason names both", async () => {
+    await addConfirmedSchedule(root, withFallback());
+    const record = await runWith(scripted([DOWN]), scripted([[USAGE, { kind: "provider_error", error: { kind: "unavailable", retryable: false, message: "spare down" } }]]));
+    expect(record.outcome).toBe("failed");
+    const report = await readFile(path.join(root, record.agentTask!.reportPath!), "utf8");
+    // Routing names the reason, not the provider's own words.
+    expect(report).toContain("- outcome: failed — scripted/m: provider error: [error] routing execution stopped: model-unavailable; then the fallback model spare/s: provider error");
+    expect(told).toHaveLength(1);
+  });
+
+  test("neither has a key: the run fails before any model is called", async () => {
+    await addConfirmedSchedule(root, withFallback());
+    const record = await runWith({ error: "no API key for scripted" }, { error: "no API key for spare" });
+    expect(record.outcome).toBe("failed");
+    expect(record.detail).toContain("no API key for scripted");
+    expect(record.detail).toContain("no API key for spare");
+    expect(record.agentTask?.failureNotice?.kind).toBe("credential");
+  });
+
+  test("a policy that forbids the own model is not worked around", async () => {
+    await addConfirmedSchedule(root, withFallback());
+    const spare = scripted([]);
+    const record = await runWith(scripted([]), spare, {
+      loadRouting: () => activeRoutingConfig("allowlist"),
+      routingConfigDir: path.join(keyHome, "routing-test-config"),
+      routingSnapshot: currentRoutingSnapshot,
+    });
+    expect(record.agentTask?.refusal).toBe("routing-blocked");
+    expect(spare.calls()).toBe(0);
+  });
+
+  test("a run that already used the shell with the network on is not repeated", async () => {
+    await addConfirmedSchedule(root, withFallback({ mode: "auto", network: "full" }));
+    const spare = scripted([]);
+    const record = await runWith(scripted([toolCall("shell_exec", { command: "ls" }, "c1"), DOWN]), spare);
+    expect(record.outcome).toBe("failed");
+    expect(spare.calls()).toBe(0);
+  });
+
+  test("without a fallback the failure is told once over two runs", async () => {
+    await addConfirmedSchedule(root, entry());
+    expect((await runWith(scripted([DOWN]), scripted([]))).agentTask?.failureNotice).toMatchObject({ status: "told", kind: "provider" });
+    expect((await runWith(scripted([DOWN]), scripted([]))).agentTask?.failureNotice).toMatchObject({ status: "already-told", kind: "provider" });
+    expect(told).toHaveLength(1);
+  });
+});
+
+describe("a one-time schedule", () => {
+  const ONCE = "2027-01-05T10:00";
+  let calls: string[] = [];
+  let unitDir = "";
+  const host = (): Record<string, unknown> => ({
+    backend: "systemd",
+    unitDir,
+    user: "someone",
+    run: async (command: string, args: readonly string[]) => (calls.push([command, ...args].join(" ")), { code: 0, stdout: "", stderr: "" }),
+  });
+  beforeEach(async () => {
+    calls = [];
+    unitDir = await mkdtemp(path.join(tmpdir(), "keryx-once-units-"));
+    const e = entry() as { on: Record<string, unknown> };
+    e.on = { kind: "schedule", cron: "0 10 5 1 *", once: ONCE };
+    await addConfirmedSchedule(root, e as unknown as Record<string, unknown>);
+  });
+  afterEach(() => rm(unitDir, { recursive: true, force: true }));
+  async function runAt(now: Date): Promise<{ record: TriggerRunRecord; modelCalls: number }> {
+    const provider = scripted([finalText("done")]);
+    await runTriggerOnce(root, "check-github", { agentTask: { makeProvider: () => provider, planSandbox: () => INERT_SANDBOX }, host: host(), now: () => now });
+    return { record: await lastRecord(), modelCalls: provider.calls() };
+  }
+  const stopped = (): boolean => calls.some((c) => c.includes("disable --now"));
+
+  test("a trial run before the time keeps the timer", async () => {
+    expect((await runAt(new Date(2027, 0, 4, 10, 0))).record.outcome).toBe("ok");
+    expect(stopped()).toBe(false);
+  });
+
+  test("the run at its time takes the timer down and keeps the entry", async () => {
+    expect((await runAt(new Date(2027, 0, 5, 10, 0, 1))).record.outcome).toBe("ok");
+    expect(stopped()).toBe(true);
+    expect((await readScheduleStore(root)).length).toBe(1);
+  });
+
+  test("a year later it is refused without calling the model", async () => {
+    const { record, modelCalls } = await runAt(new Date(2028, 0, 5, 10, 0, 1));
+    expect(record.outcome).toBe("dispatch-refused");
+    expect(record.agentTask?.refusal).toBe("one-time-passed");
+    expect(modelCalls).toBe(0);
+    expect(stopped()).toBe(true);
+  });
+});
