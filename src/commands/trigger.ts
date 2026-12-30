@@ -105,7 +105,7 @@ export async function runTriggerOnce(
   projectRoot: string,
   name: string,
   overrides: TriggerRunOverrides = {},
-  options: { readonly scheduleOnly?: boolean } = {},
+  options: { readonly scheduleOnly?: boolean; readonly evenIfPaused?: boolean } = {},
 ): Promise<void> {
   await runTrigger(projectRoot, name, overrides, options);
 }
@@ -166,13 +166,20 @@ async function runSubcommand(args: string[]): Promise<void> {
   }
   // Flow 295 (F4): `--schedule` resolves only the per-machine schedule store.
   const scheduleOnly = args.includes("--schedule");
-  const name = args.slice(1).find((a) => a !== "--schedule");
+  // One run of a paused schedule that the operator asked for. An installed timer never passes it.
+  const evenIfPaused = args.includes("--even-if-paused");
+  const name = args.slice(1).find((a) => a !== "--schedule" && a !== "--even-if-paused");
+  if (evenIfPaused && !scheduleOnly) {
+    console.error("keryx trigger run: --even-if-paused belongs to a local schedule: add --schedule");
+    process.exitCode = 1;
+    return;
+  }
   if (!name) {
     console.error("Usage: keryx trigger run <name>   (or: keryx trigger run --schedule <name>)");
     process.exitCode = 1;
     return;
   }
-  await runTrigger(process.cwd(), name, {}, { scheduleOnly });
+  await runTrigger(process.cwd(), name, {}, { scheduleOnly, evenIfPaused });
 }
 
 /**
@@ -189,7 +196,7 @@ async function runTrigger(
   projectRoot: string,
   name: string,
   overrides: TriggerRunOverrides = {},
-  options: { readonly scheduleOnly?: boolean } = {},
+  options: { readonly scheduleOnly?: boolean; readonly evenIfPaused?: boolean } = {},
 ): Promise<void> {
   const resolution = resolveTriggerForRun(projectRoot, name, options);
 
@@ -1002,6 +1009,7 @@ Usage:
   keryx trigger run <name>        Perform exactly one pass of <name>'s action
   keryx trigger run --schedule <name>
                                   The same, resolving only a local schedule (\`keryx schedule add\`)
+                                  (--even-if-paused runs a paused one once; its timer stays off)
   keryx trigger install           Install a git hook block for every event-fired entry
   keryx trigger uninstall         Remove those hook blocks (other managed blocks are untouched)
   keryx trigger list              List declared entries: enabled state, fire, action, hook status

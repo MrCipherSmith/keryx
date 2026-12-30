@@ -1,0 +1,51 @@
+# Schedules
+
+A scheduled task is a prompt that runs on a timer: a morning overview of your pull requests, a look at failed CI, a check of the docs against the code. **Schedules**, at the bottom of the rail, shows the tasks of every local project on this computer. Projects over SSH are not listed.
+
+A task belongs to its project and runs without the app: the timer of your operating system starts `keryx`. The computer must be awake and you must be logged in.
+
+## Read the list
+
+Each row shows when the task runs, its model, and the last run that had something to say. **New report** marks a report you have not opened in this app. Checks that found nothing since then are counted in one line. **Fix** instead of **Open** means the last run failed.
+
+Click the text of a run to read its report. **Continue in chat** opens a new session of that project with the report named in the message box; nothing is sent until you send it. **Run history** lists the runs of all projects together.
+
+## Make a task
+
+1. Choose **New task**, and a template if one fits.
+2. Write **What to do** as you would in a chat. Nobody answers questions during the run, so say what to do when something is unclear.
+3. Choose the days and the time. **Several times** repeats the task inside a time window, for example every 10 minutes from 09:00 to 21:00. **Once** runs the task a single time on a date; its report stays in the list, and a new date runs it again. **Cron** takes any cron expression.
+4. Choose the provider, the model and, where the model has levels, its reasoning effort. The price is shown when keryx knows it. **If it does not answer** names a second model, which then does the task from the start.
+5. Give it the access it needs, and nothing more. A new task reads the project and has no network.
+6. Choose **Test run**. Keryx shows everything that will be stored. After your yes the task is saved **paused** and runs once.
+7. Read the report. **Turn on** starts the timer.
+
+**Save** stores the task with its timer on, without a test run. Both ways end in the same card, and nothing is stored before you confirm it.
+
+## What a task may do
+
+| Field | What it decides |
+|---|---|
+| **Commands** | *Read the project only* refuses every command that would need your approval. The other two run commands in a sandbox that cannot change the project |
+| **Network for commands** | None, only the sites you name, or all |
+| **Read from GitHub** | Pull requests, issues or CI runs of the repositories you name, read with your GitHub account |
+| **Stop a run after** | A run that takes longer is stopped. Keep it below the time between two runs: a run that is still going makes the next one skip |
+
+## Start the model only when there is work
+
+Turn on **Check first if there is work** and write a short script. It runs before the model. When it prints nothing, the model is not started and the run costs nothing. With **Start only for lines it has not printed before**, a condition that lasts starts the model once.
+
+The script starts in an empty folder, outside the sandbox, as you and with your network. Because of that it may not name the project's own path: an agent can edit files there. Ask the remote instead:
+
+```bash
+gh pr list --repo owner/name --search "review-requested:@me" --json number,title \
+  --jq '.[] | "#\(.number) \(.title)"'
+```
+
+When the script itself fails, the screen says so and shows its error. Keryx then still runs the model from time to time, so that a broken check does not hide work.
+
+## Pause, change, remove
+
+Open a task and change any field but its name and project. The card then shows only what changes, before and after. A paused task stays paused. **Test run** with unsaved changes saves them, turns the timer off and runs the task once.
+
+**Pause**, **Run now** and **Remove** are in the same place. The reports of a removed task stay in the project, under `.metaproject/data/trigger/reports/`. GitHub digests and automatic reviews are listed too; their settings are changed with [`keryx schedule`](../cli-reference.md).

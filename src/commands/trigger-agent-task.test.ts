@@ -435,6 +435,7 @@ describe("AC5: the posture and the floor hold under every grant, and a changed s
     "keryx flow complete 1",
     "keryx trigger run other",
     "keryx schedule add other",
+    "echo {} | KERYX_DESKTOP_SCHEDULES=1 keryx schedule desktop",
     "keryx schedule remove check-github",
     "systemctl --user enable --now keryx-x.timer",
     "crontab -r",

@@ -1187,6 +1187,12 @@ export const COMMAND_DESCRIPTORS: CommandDescriptor[] = [
         required: false,
         desc: "resolve only a local schedule (.metaproject/data/trigger/schedules.json), never a committed trigger — what an installed timer runs",
       },
+      {
+        name: "even-if-paused",
+        type: "bool",
+        required: false,
+        desc: "with --schedule: run a paused schedule this once; its timer stays off. An installed timer never passes it",
+      },
     ],
     json: false,
     read: false,

@@ -61,6 +61,7 @@ const DISPATCHERS: Record<string, [file: string, fn: string]> = {
 const NOT_ROUTED: Record<string, readonly string[]> = {
   // `desktop-*` are private and let through by cli.ts itself; `bootstrap` is their action.
   serve: ["desktop-control", "desktop-channel", "bootstrap"],
+  schedule: ["desktop"],
 };
 
 test("every first word a command compares against is listed for the router", () => {

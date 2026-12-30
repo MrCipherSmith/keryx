@@ -1,0 +1,268 @@
+import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import type { Root } from "react-dom/client";
+import type { DesktopScheduleProject, ScheduleDesktopRequest } from "../platform/schedules";
+import { registerDom, unregisterDom } from "../test/dom";
+
+let root: Root;
+let host: HTMLElement;
+let React: typeof import("react");
+let SchedulesView: typeof import("./SchedulesView").SchedulesView;
+let ToastProvider: typeof import("../components/Toasts").ToastProvider;
+let ScheduleRefusal: typeof import("../platform/schedules").ScheduleRefusal;
+
+beforeAll(async () => {
+  registerDom();
+  React = await import("react");
+  SchedulesView = (await import("./SchedulesView")).SchedulesView;
+  ToastProvider = (await import("../components/Toasts")).ToastProvider;
+  ScheduleRefusal = (await import("../platform/schedules")).ScheduleRefusal;
+  host = document.createElement("div");
+  document.body.append(host);
+  root = (await import("react-dom/client")).createRoot(host);
+});
+afterAll(async () => {
+  await React.act(() => root.unmount());
+  await unregisterDom();
+});
+beforeEach(() => localStorage.clear());
+
+const ORCHARD = "/work/orchard";
+const run = (at: string, outcome: string, more: object = {}) => ({ id: at, at, outcome, summary: `${outcome} at ${at}`, ...more });
+function data(): DesktopScheduleProject[] {
+  const request = { name: "overview", cadence: "0 9 * * 1-5", prompt: "Look.", provider: "deepseek", model: "chat", maxSeconds: 600 };
+  return [
+    { path: ORCHARD, repos: ["octocat/orchard"], schedules: [{
+      name: "overview", kind: "task", cron: "0 9 * * 1-5", enabled: true, installed: true, running: false, request,
+      runs: [run("2026-01-03T09:00:00Z", "skipped-no-work"), run("2026-01-02T09:00:00Z", "ok", { usd: 0.04, reportPath: "reports/r2.md", summary: "Two need you" })],
+    }] },
+    { path: "/work/greenhouse", repos: [], schedules: [
+      { name: "deps", kind: "task", cron: "0 10 * * 1", enabled: true, installed: true, running: false, request: { ...request, name: "deps" }, runs: [run("2026-01-01T09:00:00Z", "failed")] },
+      { name: "digest", kind: "digest", cron: "0 8 * * *", enabled: false, installed: false, running: false, request: { ...request, name: "digest" }, runs: [] },
+    ] },
+    { path: "/work/broken", repos: [], schedules: [], error: "the schedule store is damaged" },
+  ];
+}
+
+let asked: ScheduleDesktopRequest[] = [];
+let projects: DesktopScheduleProject[] = [];
+let answers: Partial<Record<ScheduleDesktopRequest["action"], (request: never) => unknown>> = {};
+let continued: [string, string][] = [];
+
+async function open(props: Partial<React.ComponentProps<typeof SchedulesView>> = {}) {
+  asked = [];
+  continued = [];
+  const request = (async (r: ScheduleDesktopRequest) => {
+    asked.push(r);
+    const own = answers[r.action];
+    if (own) return own(r as never);
+    switch (r.action) {
+      case "list": return { projects };
+      case "models": return { current: { provider: "deepseek", model: "chat" }, models: [{ provider: "deepseek", model: "chat", providerLabel: "DeepSeek", free: false, efforts: ["low", "high"] }, { provider: "deepseek", model: "spare", providerLabel: "DeepSeek", free: false, efforts: [] }] };
+      case "draft": return { card: [`Schedule "${r.request.name}"`, `prompt: ${r.request.prompt}`], digest: "d1" };
+      case "confirm": return { name: r.request.name, paused: r.trial === true, started: r.trial === true };
+      case "run-detail": return { run: {}, report: { text: "- outcome: ok\n\n## Report\n\nAll **green**.", truncated: false }, log: { text: "", truncated: false, missing: "no log" } };
+      default: return { name: r.name };
+    }
+  }) as never;
+  await React.act(async () => root.render(null));
+  await React.act(async () => root.render(
+    <ToastProvider>
+      <SchedulesView visible projects={[ORCHARD, "/work/greenhouse", "/work/broken"]} projectNames={new Map([["/work/greenhouse", "Glasshouse"]])} current={ORCHARD}
+        onContinue={(project, text) => continued.push([project, text])} request={request} {...props} />
+    </ToastProvider>,
+  ));
+}
+beforeEach(() => { projects = data(); answers = {}; });
+
+const buttons = (name: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].filter((b) => (b.getAttribute("aria-label") ?? b.textContent) === name);
+async function press(name: string, index = 0) {
+  const button = buttons(name)[index];
+  if (!button) throw new Error(`no button "${name}"`);
+  if (button.disabled) throw new Error(`"${name}" is disabled`);
+  await React.act(async () => button.click());
+}
+const field = (label: string) => {
+  const found = [...host.querySelectorAll("label.field")].find((l) => l.querySelector(".field-label")?.textContent === label)?.querySelector<HTMLInputElement>("input, textarea, select");
+  if (!found) throw new Error(`no field "${label}"`);
+  return found;
+};
+async function type(label: string, value: string) {
+  const el = field(label);
+  await React.act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
+    el.dispatchEvent(new Event(el.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
+  });
+}
+const row = (name: string) => host.querySelector(`[data-task="${name}"]`)?.textContent ?? "";
+const dialog = () => host.querySelector('[role="dialog"]')?.textContent ?? "";
+const actions = () => asked.map((r) => r.action).filter((a) => a !== "list" && a !== "models");
+
+test("lists the tasks of every project; one that cannot be read does not hide the others", async () => {
+  await open();
+  expect(asked[0]).toEqual({ action: "list", projects: [ORCHARD, "/work/greenhouse", "/work/broken"] });
+  expect(row("overview")).toContain("Weekdays at 09:00");
+  expect(row("overview")).toContain("new report");
+  expect(row("overview")).toContain("Two need you");
+  expect(row("overview")).toContain("1 check since found nothing new");
+  expect(row("deps")).toContain("Glasshouse");
+  expect(row("deps")).toContain("failed");
+  expect(row("deps")).toContain("Fix");
+  expect(row("digest")).toContain("paused");
+  expect(row("digest")).not.toContain("timer missing");
+  expect(host.textContent).toContain("broken: the schedule store is damaged");
+});
+
+test("an opened report is no longer new, and can be continued in a chat of its project", async () => {
+  await open();
+  await press("Two need you");
+  expect(dialog()).toContain("All green.");
+  await press("Continue in chat");
+  expect(continued[0]?.[0]).toBe(ORCHARD);
+  expect(continued[0]?.[1]).toContain("reports/r2.md");
+  expect(row("overview")).not.toContain("new report");
+  expect(row("overview")).toContain("done");
+});
+
+test("a task is drafted, shown and stored only after a yes", async () => {
+  await open();
+  await press("New task");
+  await press("Save");
+  expect(actions()).toEqual([]);
+  expect(host.textContent).toContain("Say what to do.");
+
+  await type("Name", "my watch");
+  await type("What to do", "Line one\n\n\"two\"");
+  await press("Save");
+  expect(dialog()).toContain('Schedule "my-watch"');
+  await press("Cancel");
+  expect(actions()).toEqual(["draft"]);
+
+  await press("Save");
+  await press("Save", 1);
+  const confirm = asked.find((r) => r.action === "confirm");
+  expect(confirm).toMatchObject({ project: ORCHARD, digest: "d1", trial: false, request: { name: "my-watch", prompt: "Line one\n\n\"two\"", provider: "deepseek", model: "chat" } });
+  expect(host.querySelector("[data-schedules]")?.getAttribute("data-schedules")).toBe("list");
+});
+
+test("a test run saves the task paused and stays on it, ready to be turned on", async () => {
+  await open();
+  await press("New task");
+  await press("Commit summary");
+  await press("Test run");
+  expect(dialog()).toContain("The timer stays off");
+  const saved = { ...projects[0]!.schedules[0]!, name: "commit-summary", enabled: false, installed: false, runs: [run("2026-01-04T09:00:00Z", "ok", { reportPath: "r" })] };
+  projects = [{ ...projects[0]!, schedules: [saved] }];
+  await press("Save and run once");
+  expect(asked.find((r) => r.action === "confirm")).toMatchObject({ trial: true });
+  expect(host.querySelector("h1")?.textContent).toBe("commit-summary");
+  expect(host.textContent).toContain("The test run is done");
+  await press("Turn on");
+  expect(asked).toContainEqual({ action: "resume", project: ORCHARD, name: "commit-summary" });
+});
+
+test("the effort is chosen with the model and kept with the task", async () => {
+  await open();
+  await press("New task");
+  await type("Name", "deep");
+  await type("What to do", "Think.");
+  const picker = host.querySelector<HTMLButtonElement>(".schedules-model")!;
+  await React.act(async () => picker.click());
+  const high = [...document.querySelectorAll<HTMLButtonElement>('[data-picker-list="effort"] button')].find((b) => b.textContent === "high");
+  await React.act(async () => high!.click());
+  expect(picker.textContent).toContain("effort high");
+  await press("Save");
+  expect(asked.find((r) => r.action === "draft")).toMatchObject({ request: { effort: "high" } });
+});
+
+test("editing names the task it replaces; a refusal is shown and keeps the text", async () => {
+  await open();
+  await press("Open");
+  expect(field("What to do").value).toBe("Look.");
+  expect(buttons("Save")[0]?.disabled).toBe(true);
+  await type("What to do", "Look again.");
+  answers.draft = () => { throw new ScheduleRefusal(["the model has no key", "the repository is not yours"]); };
+  await press("Save");
+  expect(asked.find((r) => r.action === "draft")).toMatchObject({ replaces: "overview", request: { prompt: "Look again." } });
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("the repository is not yours");
+  expect(field("What to do").value).toBe("Look again.");
+  await press("Back to schedules");
+  expect(dialog()).toContain("Leave without saving?");
+  await press("Discard changes");
+  expect(row("overview")).not.toBe("");
+});
+
+test("a run whose check script did not work says so", async () => {
+  const task = projects[0]!.schedules[0]!;
+  projects = [{ ...projects[0]!, schedules: [{ ...task, enabled: false, runs: [run("2026-01-04T09:00:00Z", "ok", { reportPath: "r", checkFailed: "exit 128" })] }] }];
+  await open();
+  expect(row("overview")).toContain("The check script does not work");
+  await press("Open");
+  expect(host.textContent).toContain("The test run is done, but the check script does not work: exit 128");
+});
+
+test("a finished one-time task has no timer to pause, and asks for a new time", async () => {
+  const task = projects[0]!.schedules[0]!;
+  projects = [{ ...projects[0]!, schedules: [{ ...task, once: "done", installed: false, request: { ...task.request, cadence: "2026-01-02T09:00" } }] }];
+  await open();
+  expect(row("overview")).toContain("finished");
+  expect(row("overview")).not.toContain("timer missing");
+  await press("Open");
+  expect(buttons("Pause").length + buttons("Turn on").length).toBe(0);
+  expect(host.textContent).toContain("This time has passed.");
+  await type("What to do", "Again.");
+  await press("Save");
+  expect(actions()).toEqual([]);
+});
+
+test("a second model is chosen and taken away", async () => {
+  await open();
+  await press("New task");
+  await type("Name", "two");
+  await type("What to do", "Look.");
+  const picker = host.querySelectorAll<HTMLButtonElement>(".schedules-model")[1]!;
+  await React.act(async () => picker.click());
+  expect(document.querySelector(".model-picker-effort")).toBeNull();
+  const row = [...document.querySelectorAll<HTMLButtonElement>('[data-picker-list="models"] button')].find((b) => b.textContent?.includes("spare"))!;
+  await React.act(async () => row.click());
+  await press("Save");
+  expect(asked.find((r) => r.action === "draft")).toMatchObject({ request: { model: "chat", fallback: { provider: "deepseek", model: "spare" } } });
+  await press("Cancel");
+  await press("Use no second model");
+  await press("Save");
+  expect((asked.filter((r) => r.action === "draft")[1] as { request: object }).request).not.toMatchObject({ fallback: {} });
+});
+
+test("removing asks first; an unchanged task runs without being saved again", async () => {
+  await open();
+  await press("Open");
+  await press("Run now");
+  await press("Remove");
+  expect(actions()).toEqual(["run"]);
+  await press("Remove", 1);
+  expect(actions()).toEqual(["run", "remove"]);
+});
+
+test("a digest has no form here, only its runs and controls", async () => {
+  await open();
+  await press("digest");
+  expect(host.querySelector("textarea")).toBeNull();
+  expect(host.textContent).toContain("This is a GitHub digest");
+  expect(buttons("Save").length).toBe(0);
+  expect(buttons("Turn on").length).toBe(1);
+});
+
+test("an older keryx is named instead of an empty list", async () => {
+  answers.list = () => { throw new Error("The selected Keryx CLI does not support the Schedules screen."); };
+  await open();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("does not support");
+  expect(host.textContent).not.toContain("No tasks yet");
+  expect(buttons("New task")[0]?.disabled).toBe(true);
+});
+
+test("nothing is asked while the screen is hidden or the projects are not known", async () => {
+  await open({ visible: false });
+  expect(asked).toEqual([]);
+  await open({ projects: "failed" });
+  expect(asked).toEqual([]);
+  expect(host.textContent).toContain("could not read its list of projects");
+});
