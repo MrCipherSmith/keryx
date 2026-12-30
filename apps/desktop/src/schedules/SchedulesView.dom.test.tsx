@@ -200,6 +200,16 @@ test("a run whose check script did not work says so", async () => {
   expect(host.textContent).toContain("The test run is done, but the check script does not work: exit 128");
 });
 
+test("a run the second model did says so, in the list and in its report", async () => {
+  const task = projects[0]!.schedules[0]!;
+  const fallback = { model: "spare/s", reason: "the model did not answer" };
+  projects = [{ ...projects[0]!, schedules: [{ ...task, runs: [run("2026-01-04T09:00:00Z", "ok", { reportPath: "r", summary: "All is well.", fallback })] }] }];
+  await open();
+  expect(row("overview")).toContain("Done by the second model, spare/s");
+  await press("All is well.");
+  expect(dialog()).toContain("Done by the second model, spare/s. The task's own model did not do the run: the model did not answer");
+});
+
 test("a finished one-time task has no timer to pause, and asks for a new time", async () => {
   const task = projects[0]!.schedules[0]!;
   projects = [{ ...projects[0]!, schedules: [{ ...task, once: "done", installed: false, request: { ...task.request, cadence: "2026-01-02T09:00" } }] }];

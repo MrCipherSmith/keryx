@@ -219,6 +219,7 @@ function TaskRow({ schedule, projectName, isNew, onOpen, onReport }: {
             ? <button type="button" className="schedules-summary" title="Open the report" onClick={() => onReport(run)}>{run.summary}</button>
             : <span className="schedules-summary">{run.summary}</span>
         ) : null}
+        {run?.fallback && !label?.problem ? <span className="schedules-sub">Done by the second model, {run.fallback.model}</span> : null}
         {run?.checkFailed ? <span className="field-error">The check script does not work</span> : null}
         {nothingSince > 0 ? <span className="schedules-sub">{nothingSince === 1 ? "1 check" : `${nothingSince} checks`} since found nothing new</span> : null}
       </div>

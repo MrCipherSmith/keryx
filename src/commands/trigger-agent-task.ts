@@ -735,6 +735,26 @@ async function runLocked(
 /** Failures of a model that a fallback model can make up for: it, or the key for it, is not there. */
 const UNANSWERED_ROUTING: ReadonlySet<string> = new Set(["auth-failed", "credentials-missing", "model-unavailable", "cooldown", "attempts-exhausted"]);
 
+/** What a stopped model call means for the operator; routing names only a bare reason. */
+const MODEL_STOPPED: Readonly<Record<string, string>> = {
+  "auth-failed": "the provider refused the saved key or sign-in; connect it again with /connect in `keryx shell`",
+  "credentials-missing": "no key or sign-in is saved for the provider; connect it with /connect in `keryx shell`",
+  "model-unavailable": "the model did not answer: the provider is down or cannot be reached, or it does not offer this model",
+  "attempts-exhausted": "the model did not answer: every attempt failed",
+  cooldown: "the provider limits how often it can be called; a later run may work",
+};
+
+/** The kind and the reason of a failed model call. The routing reason stays in the text: it is what the log and the docs name. */
+function modelCallFailure(shown: string, errorKind: string | undefined): { readonly kind: ScheduleProblemKind; readonly why: string } {
+  const reason = /routing execution stopped: ([a-z-]+)/.exec(shown)?.[1];
+  const words = reason === undefined ? undefined : MODEL_STOPPED[reason];
+  return {
+    // A refused key needs the operator, an outage does not: they are told as two different problems.
+    kind: errorKind === "authentication" ? "credential" : "provider",
+    why: words === undefined ? `provider error: ${shown}` : `${words} (${reason})`,
+  };
+}
+
 interface PreparedModel {
   readonly ok: true;
   readonly dispatch: TriggerDispatch;
@@ -870,6 +890,7 @@ async function runModelTurn(
   let providerError: string | undefined;
   let terminal: string | undefined;
   let finishReason: string | undefined;
+  let errorKind: string | undefined;
   let crashed: string | undefined;
   let answered = false;
   let unanswered = false;
@@ -949,6 +970,7 @@ async function runModelTurn(
     };
     const result = await runAgentTurn(io, agentDeps, history, taskPrompt, { signal: controller.signal, automaticReview: false });
     finishReason = result.finishReason;
+    errorKind = result.providerError?.kind;
     // Any failed model call but one the task itself caused: a prompt too long for the model is not an outage.
     unanswered = result.providerError !== undefined && result.finishReason !== "no-progress" && !["context_overflow", "cancelled"].includes(result.providerError.kind ?? "");
     if (result.caughtToolErrors !== undefined && result.caughtToolErrors.length > 0) {
@@ -969,7 +991,10 @@ async function runModelTurn(
   const failed = (kind: ScheduleProblemKind, why: string, unanswered = false): ModelTurn => ({ history, cost, failure: { why, kind, unanswered } });
   if (timedOut) return failed("timeout", `timed out after ${dispatch.maxSeconds}s`, !answered && !history.some((message) => message.role === "assistant"));
   if (crashed !== undefined) return failed("crash", `the agent run threw: ${crashed}`);
-  if (providerError !== undefined) return failed("provider", `provider error: ${providerError}`, unanswered);
+  if (providerError !== undefined) {
+    const { kind, why } = modelCallFailure(providerError, errorKind);
+    return failed(kind, why, unanswered);
+  }
   if (terminal !== undefined) return failed("cut-short", `the turn stopped unattended (${terminal})`);
   if (finishReason !== undefined) return failed("cut-short", `the turn was cut short (${finishReason})`);
   return { history, cost };

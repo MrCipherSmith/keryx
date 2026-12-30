@@ -46,7 +46,7 @@ import {
 import { GATE_SCRIPT_INTERPRETERS, type GateScriptInterpreter } from "../trigger/config";
 import { isReasoningEffortLevel, REASONING_EFFORT_LEVELS } from "../lib/reasoning-effort";
 import { cardSafe } from "../lib/card-safe";
-import { describeOnce, ONCE_HINT, ONCE_LATE_LIMIT_DAYS } from "../trigger/once";
+import { describeOnce, localTime, ONCE_HINT, ONCE_LATE_LIMIT_DAYS } from "../trigger/once";
 import { GRANTED_TOOL_CATALOGUE } from "../trigger/granted-tools";
 import { workCardLines, workPermissionLines, type WorkPermission, type WorkSource } from "../trigger/work-config";
 import { digestStatus, digestStatusLines } from "../scheduler/digest-status";
@@ -571,14 +571,14 @@ function formatSummary(s: ScheduleSummary): string {
   const last =
     s.last === undefined
       ? "never ran"
-      : `${s.last.outcome}${s.last.refusal !== undefined ? ` (${s.last.refusal})` : ""} at ${s.last.at}${s.last.usd !== undefined ? `, $${s.last.usd.toFixed(4)}` : ""}`;
+      : `${s.last.outcome}${s.last.refusal !== undefined ? ` (${s.last.refusal})` : ""} at ${localTime(new Date(s.last.at))}${s.last.usd !== undefined ? `, $${s.last.usd.toFixed(4)}` : ""}`;
   const once = s.once;
   const timer = digest ? "runs in keryx serve" : s.installed ? "installed" : once !== undefined && once.state !== "waiting" ? "timer removed" : "NOT installed";
   const failing =
-    s.failing === undefined ? "" : s.failing.runs > 0 ? `  FAILING since ${s.failing.since} (${s.failing.runs} run(s), ${s.failing.kind})` : `  on its FALLBACK model since ${s.failing.since}`;
+    s.failing === undefined ? "" : s.failing.runs > 0 ? `  FAILING since ${localTime(new Date(s.failing.since))} (${s.failing.runs} run(s), ${s.failing.kind})` : `  on its FALLBACK model since ${localTime(new Date(s.failing.since))}`;
   return (
     `  - ${s.name}${digest ? " (digest)" : ""}${review !== undefined ? ` (review ${review.ref})` : ""}${work !== undefined ? ` (work ${work.sources.join(",")})` : ""}  [${s.enabled ? "enabled" : "paused"}]  ${once !== undefined ? `once at ${describeOnce(once.at)}` : `cron "${s.cron}"`}  ${timer}` +
-    `  next: ${s.nextRun?.toISOString() ?? (once !== undefined ? once.state : "—")}  last: ${last}${failing}  report: ${s.reportPath ?? "none yet"}`
+    `  next: ${s.nextRun !== undefined ? localTime(s.nextRun) : (once !== undefined ? once.state : "—")}  last: ${last}${failing}  report: ${s.reportPath ?? "none yet"}`
   );
 }
 

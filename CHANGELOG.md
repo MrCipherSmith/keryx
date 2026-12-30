@@ -21,8 +21,8 @@ All notable changes to `keryx` are documented here. The format follows
 - `--effort` sets how much the model reasons in a scheduled run. keryx accepts only the levels the model takes.
 - Schedules can run in a part of the day and on some days: `every 10 minutes from 09:00 to 21:00 on weekdays`, `every monday and friday at 10:00`.
 - `--prompt-file` reads a schedule's task from a file. A task may now have 20,000 characters (before: 4,000).
-- A scheduled run that fails tells you once, with a notification on this machine and in Telegram when it is connected (`keryx serve` sends it). It stays quiet until the schedule works again or fails for another kind of reason. `keryx schedule list` shows `FAILING`.
-- A fallback model for a schedule: `--fallback-model`, with `--fallback-provider` for another provider. It does the run when the first model does not answer or its key is refused, and the report says so.
+- A scheduled run that fails tells you once, with a notification on this machine and in Telegram when it is connected (`keryx serve` sends it). It stays quiet until the schedule works again or fails for another kind of reason, such as a refused key after an outage, and it says in plain words what is wrong. `keryx schedule list` shows `FAILING`.
+- A fallback model for a schedule: `--fallback-model`, with `--fallback-provider` for another provider. It does the run when the first model does not answer or its key is refused, and the report, the notification and the Schedules screen say so.
 - One-time schedules: "tomorrow at 10:00", "in 2 hours", "next friday at 10:00", "2027-01-05 10:00". The timer is removed after the run; the report stays. In Keryx Desktop's form, choose **once** under Repeat.
 
 ### Fixed
@@ -35,6 +35,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Changed
 
+- The confirmation card of a schedule and `keryx schedule list` show times in local time. They were in UTC, so a task for 09:00 showed another hour.
 - Desktop: the message box has one chip for the model instead of three. It opens one window with the providers, their models and the reasoning effort. Choosing a provider there only shows its models; the session switches when you choose a model. The search looks through every provider.
 - Work intake speaks English everywhere: the `/intake` window, the sidebar line, `keryx intake`, and the cards, buttons and replies in Telegram. The last row of a question in the shell is now `Other answer…` (before: `Свой ответ…`), like the button in Telegram. Cards sent before the update keep their old text, and their buttons still work. `--json` output is the same, except for the human-readable texts inside it (`line`, `disabledReason`).
 

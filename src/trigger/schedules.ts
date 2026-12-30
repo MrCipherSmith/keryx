@@ -51,7 +51,7 @@ import {
   type InstallPlan,
   type ScheduleHost,
 } from "./install";
-import { describeOnce, nextFireRuns, onceIsDue, onceState, ONCE_HINT, ONCE_LATE_LIMIT_DAYS, parseOnce, parseOnceValue, type OnceState } from "./once";
+import { describeOnce, localTime, nextFireRuns, onceIsDue, onceState, ONCE_HINT, ONCE_LATE_LIMIT_DAYS, parseOnce, parseOnceValue, type OnceState } from "./once";
 import { latestRunByTrigger, readTriggerRuns, type TriggerRunRecord } from "./record";
 import { anchorDigest, markDigestResumed } from "./digest-state";
 import { REVIEW_STALL_MINUTES_DEFAULT } from "./review-config";
@@ -693,7 +693,7 @@ function cardSections(input: CardInput): CardSection[] {
         input.once !== undefined
           ? `cadence: once, at ${describeOnce(input.once)} local time${input.phrase !== input.once ? ` (${input.phrase})` : ""}; after that run the timer is removed. It may start up to ${ONCE_LATE_LIMIT_DAYS} days late, never later`
           : `cadence: ${input.cron}${input.phrase !== input.cron ? ` (${input.phrase})` : ""}`,
-        `next runs: ${input.nextRuns.map((d) => d.toISOString()).join(", ") || "none within a year"}`,
+        `next runs: ${input.nextRuns.length === 0 ? "none within a year" : `${input.nextRuns.map(localTime).join(", ")} (local time)`}`,
       ],
       compare: [input.cron, input.once],
     },
