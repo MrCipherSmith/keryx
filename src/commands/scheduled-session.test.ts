@@ -38,6 +38,7 @@ const NEVER = [
   // Another program runs it.
   "find . -exec git push origin main \\;", "find . -execdir gh pr merge 3 {} +", "find . -exec sh -c 'gh pr merge 3' \\;", "find . -exec $G push origin main \\;", "fd x -x gh pr merge 3", "ls | xargs gh pr merge",
   "parallel gh pr merge ::: 1 2", "parallel -j2 'gh pr merge {}' ::: 1 2", "watch 'git push origin main'",
+  "env -S 'git push origin main'", "env -iS'gh pr merge 3'", "/usr/bin/env --split-string='gh pr merge 3'",
   // Settings that rename a command or move a remote.
   "git config alias.p push && git p origin main", "git p origin main", "git config set alias.p push", "git config --global --add alias.p push", "git config remote.origin.pushurl https://x", "git config --edit",
   "git remote set-url origin https://x", "git remote add other https://x",

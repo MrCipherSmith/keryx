@@ -217,7 +217,9 @@ export function scheduledShellRefusal(command: string, session: ScheduledSession
   if (depth > 4) return "the command is nested too deep to be checked";
   if (depth === 0 && touchesFolioSharing(command)) return `sharing a folio: ${NEVER}`;
   if (depth === 0 && touchesReviewPublish(command)) return `publishing a review package needs the operator; ${session.allow.includes("post-comments") ? "post the review with `gh pr review --comment`" : COMMENT}`;
-  for (const { words, expanded, inner } of readSimpleCommands(command)) {
+  for (const { words, expanded, rawWords, inner } of readSimpleCommands(command)) {
+    const env = rawWords.findIndex((word) => baseName(word) === "env");
+    if (env >= 0 && rawWords.slice(env + 1).some((word) => /^(-[iv0]*S|--split-string)/.test(word))) return "`env -S` hides the command it runs in one word; write the command out";
     if (inner !== undefined) {
       const refused = scheduledShellRefusal(inner, session, depth + 1);
       if (refused !== undefined) return refused;

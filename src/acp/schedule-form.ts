@@ -18,11 +18,10 @@
 // before the shell's own parser sees the line, so the shell's CLI flags are unchanged.
 
 import { loadModelProfiles, profileKey } from "../harness/routing/model-profile";
-import { parseCadence } from "../commands/schedule-cadence";
+import { parseCadence, SESSION_PERMISSIONS } from "../commands/schedule-cadence";
 import { scheduleEffortLevels } from "../commands/schedule-checks";
 import { storedScheduleRequest } from "../commands/schedule";
 import { promptStart, tokenizeArgs, SCHEDULE_SLASH_USAGE } from "../tui/schedule-command";
-import { SESSION_PERMISSIONS } from "../trigger/session-config";
 import type { AcpModelChoice } from "./models";
 import type { ShellCommandHost } from "./shell-command-runners";
 import type { ShellView, ShellViewField } from "./shell-views";
