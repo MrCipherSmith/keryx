@@ -2,7 +2,7 @@
 
 A session is one conversation with the agent in one project. This page covers opening a project, writing to the agent, choosing the model, and keeping several sessions in order.
 
-![A session: the session list on the left, the request, the agent's steps and its answer in the middle, and the message box with the permission mode, provider and model](../images/desktop/sessions-chat.png)
+![A session: the session list on the left, the request, the agent's steps and its answer in the middle, and the message box with the permission mode and model](../images/desktop/sessions-chat.png)
 
 ## Open a project
 
