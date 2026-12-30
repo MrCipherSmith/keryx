@@ -42,6 +42,7 @@ export function RunReport({ open, request, onClose, onContinue }: { open: OpenRu
       <p className="schedules-badges"><Badge tone={label.tone}>{label.text}</Badge><span className="schedules-sub">{costText(run.usd)}</span></p>
       {!path || label.problem ? <p>{run.summary}</p> : null}
       {run.checkFailed ? <Banner tone="warn">The check script does not work, so the model was started without it: {run.checkFailed}</Banner> : null}
+      {run.fallback ? <Banner tone="warn">{label.problem ? "The second model" : "Done by the second model"}, {run.fallback.model}{label.problem ? ", was tried too" : ""}. The task's own model did not do the run: {run.fallback.reason}</Banner> : null}
       {error ? <Banner tone="danger" role="alert">{error}</Banner> : null}
       {!detail && !error ? <Spinner label="Reading the report" /> : null}
       {detail && path && detail.report.missing ? <p className="field-hint">{detail.report.missing}</p> : null}

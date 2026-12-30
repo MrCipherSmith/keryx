@@ -2,7 +2,7 @@
 
 import { describe, expect, test } from "bun:test";
 import type { TriggerFire } from "./config";
-import { nextFireRuns, onceCron, onceIsDue, oncePassedReason, onceState, parseOnce, parseOnceValue } from "./once";
+import { localTime, nextFireRuns, onceCron, onceIsDue, oncePassedReason, onceState, parseOnce, parseOnceValue } from "./once";
 
 // A Wednesday.
 const NOW = new Date(2026, 11, 30, 9, 0, 20);
@@ -56,6 +56,10 @@ describe("parseOnce", () => {
 describe("a one-time schedule through its life", () => {
   const fire: Extract<TriggerFire, { kind: "schedule" }> = { kind: "schedule", cron: "0 10 5 1 *", once: "2027-01-05T10:00" };
   const at = (day: number, hour: number): Date => new Date(2027, 0, day, hour, 0, 5);
+
+  test("the time of a run is written on this machine's clock", () => {
+    expect(localTime(new Date(2027, 0, 5, 9, 0))).toBe("2027-01-05 09:00");
+  });
 
   test("it has one next run, and none a year later", () => {
     expect(nextFireRuns(fire, NOW, 3)).toEqual([new Date(2027, 0, 5, 10, 0)]);

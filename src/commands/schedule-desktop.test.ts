@@ -296,7 +296,8 @@ describe("the list", () => {
     const failedPath = reportPath.replace("r1.md", "r2.md");
     const record = { trigger: "pr-digest", firedBy: { kind: "schedule", cron: "0 9 * * *" }, action: { kind: "agent-task" }, cost: { recorded: false, reason: "none" } };
     await appendTriggerRunRecord(root, { ...record, at: "2026-12-30T08:00:00.000Z", outcome: "ok", detail: `report written → ${reportPath} [sandbox: off]`, agentTask: { runId: "r1", reportPath, gate: { result: "failed", failure: "exit", items: 0, reason: "exit 128: not a git repository", durationMs: 1, fallbackAt: "2026-12-30T08:00:00.000Z" } } } as never);
-    await appendTriggerRunRecord(root, { ...record, at: "2026-12-30T09:00:00.000Z", outcome: "failed", detail: `run failed: no key → ${failedPath} [sandbox: off]`, agentTask: { runId: "r2", reportPath: failedPath } } as never);
+    await appendTriggerRunRecord(root, { ...record, at: "2026-12-30T09:00:00.000Z", outcome: "failed", detail: `run failed: no key → ${failedPath} [sandbox: off]`, agentTask: { runId: "r2", reportPath: failedPath, fallback: { provider: "spare", model: "s", reason: "the model did not answer" } } } as never);
+    expect((await list()).schedules[0]?.runs.map((run) => run.fallback)).toEqual([{ model: "spare/s", reason: "the model did not answer" }, undefined]);
     expect((await list()).schedules[0]?.runs.map((run) => run.summary)).toEqual(["run failed: no key", "Two pull requests wait for you."]);
     // The run was good, its check was not: that is said, or the model starts on every fallback unnoticed.
     expect((await list()).schedules[0]?.runs.map((run) => run.checkFailed)).toEqual([undefined, "exit 128: not a git repository"]);

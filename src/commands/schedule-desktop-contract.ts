@@ -61,6 +61,8 @@ export interface DesktopScheduleRun {
   readonly summary: string;
   /** Why the check script failed in a run that called the model all the same (the periodic full run of a broken check). */
   readonly checkFailed?: string;
+  /** The second model, `provider/model`, when it did the run or tried to, and why the task's own model did not. */
+  readonly fallback?: { readonly model: string; readonly reason: string };
   /** Absent when the cost is not known. */
   readonly usd?: number;
   /** Project-relative path of the report file, when the run wrote one. */

@@ -835,8 +835,19 @@ describe("the fallback model", () => {
     expect(record.outcome).toBe("failed");
     const report = await readFile(path.join(root, record.agentTask!.reportPath!), "utf8");
     // Routing names the reason, not the provider's own words.
-    expect(report).toContain("- outcome: failed — scripted/m: provider error: [error] routing execution stopped: model-unavailable; then the fallback model spare/s: provider error");
+    expect(report).toContain("- outcome: failed — scripted/m: the model did not answer: the provider is down or cannot be reached, or it does not offer this model (model-unavailable); then the fallback model spare/s: the model did not answer");
     expect(told).toHaveLength(1);
+  });
+
+  test("a refused key is told as a key problem, also after an outage was told", async () => {
+    await addConfirmedSchedule(root, entry());
+    expect((await runWith(scripted([DOWN]), scripted([]))).agentTask?.failureNotice).toMatchObject({ status: "told", kind: "provider" });
+    const REFUSED: Round = [USAGE, { kind: "provider_error", error: { kind: "authentication", retryable: false, message: "invalid key" } }];
+    const record = await runWith(scripted([REFUSED]), scripted([]));
+    expect(record.agentTask?.failureNotice).toMatchObject({ status: "told", kind: "credential" });
+    expect(told).toHaveLength(2);
+    expect(told[1]).toContain("the provider refused the saved key or sign-in");
+    expect(told[1]).not.toContain("routing execution stopped");
   });
 
   test("neither has a key: the run fails before any model is called", async () => {

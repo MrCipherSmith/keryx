@@ -55,6 +55,11 @@ export function describeOnce(value: string): string {
   return value.replace("T", " ");
 }
 
+/** `2027-01-05 10:00`, on this machine's clock: how a run's time is written for a person. */
+export function localTime(at: Date): string {
+  return describeOnce(formatOnceValue(at));
+}
+
 export type OnceParse =
   | { readonly ok: true; readonly once: string; readonly cron: string; readonly phrase: string }
   | { readonly ok: false; readonly reason: string };
