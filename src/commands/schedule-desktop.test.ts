@@ -199,6 +199,31 @@ describe("an edit", () => {
   });
 });
 
+describe("one run and a second model", () => {
+  const ONCE = { ...REQUEST, cadence: "2027-01-05T10:00", fallback: { provider: "fake", model: "spare" } };
+
+  test("both come back as they were asked for, and an edit of something else keeps them", async () => {
+    await save(ONCE);
+    const [task] = (await list()).schedules;
+    expect(task).toMatchObject({ once: "waiting", nextRun: new Date(2027, 0, 5, 10).toISOString(), request: { cadence: ONCE.cadence, fallback: ONCE.fallback } });
+    const input = { project: root, replaces: "pr-digest", request: { ...task!.request, prompt: "Look again." } };
+    const { digest } = await good({ action: "draft", ...input });
+    await good({ action: "confirm", ...input, digest });
+    expect((await list()).schedules[0]?.request).toMatchObject({ prompt: "Look again.", cadence: ONCE.cadence, fallback: ONCE.fallback });
+  });
+
+  test("after its time it is no longer waiting, and takes a new time", async () => {
+    await save(ONCE);
+    const later = { now: () => new Date(2027, 0, 20, 9, 0) };
+    expect((await good({ action: "list", projects: [root] }, later)).projects[0]!.schedules[0]?.once).toBe("missed");
+    expect((await ask({ action: "draft", project: root, replaces: "pr-digest", request: ONCE }, later)).problems?.join()).toContain("passed");
+    const input = { project: root, replaces: "pr-digest", request: { ...ONCE, cadence: "2027-01-21T10:00" } };
+    const { digest } = await good({ action: "draft", ...input }, later);
+    await good({ action: "confirm", ...input, digest }, later);
+    expect((await good({ action: "list", projects: [root] }, later)).projects[0]!.schedules[0]?.once).toBe("waiting");
+  });
+});
+
 describe("a test run", () => {
   test("stores the schedule with its timer off and starts one run", async () => {
     const stored = await save(REQUEST, { trial: true });

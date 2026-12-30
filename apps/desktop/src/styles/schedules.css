@@ -55,6 +55,7 @@ button:is(.schedules-name, .schedules-summary):focus-visible { outline: 2px soli
 .schedules-window select { padding-block: 0; }
 .schedules-card legend { margin-bottom: var(--sp-1); }
 .field .schedules-cron, .field .schedules-script { font-family: var(--mono); font-size: var(--fs-sm); }
+.field .schedules-at { width: auto; }
 .field .schedules-short { width: 96px; }
 .schedules-model {
   display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); width: 100%; min-width: 0; min-height: 30px; padding: 0 var(--sp-2);

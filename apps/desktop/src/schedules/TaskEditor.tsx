@@ -60,15 +60,15 @@ const NETWORK = [
   { value: "full", label: "Full network" },
 ] as const;
 
-const modelOption = (models: readonly DesktopScheduleModel[], form: TaskForm): ConfigOption => ({
+const modelOption = (models: readonly DesktopScheduleModel[], form: { provider: string; model: string }): ConfigOption => ({
   id: "model", name: "Model", type: "select", currentValue: `${form.provider}/${form.model}`,
   options: models.map((m) => ({ value: `${m.provider}/${m.model}`, name: m.model, description: m.providerLabel, _meta: { keryx: { free: m.free } } })),
 });
 
 /** The model's own default, beside the levels it accepts. */
 const DEFAULT_EFFORT = "default";
-const effortOption = (efforts: readonly string[], form: TaskForm): ConfigOption => ({
-  id: "effort", name: "Reasoning effort", type: "select", currentValue: form.effort ?? DEFAULT_EFFORT,
+const effortOption = (efforts: readonly string[], effort: TaskForm["effort"]): ConfigOption => ({
+  id: "effort", name: "Reasoning effort", type: "select", currentValue: effort ?? DEFAULT_EFFORT,
   options: [DEFAULT_EFFORT, ...efforts].map((value) => ({ value, name: value })),
 });
 
@@ -164,10 +164,12 @@ export function TaskEditor(props: Props) {
   };
 
   const isTask = !editing || editing.schedule.kind === "task";
+  // A one-time task that ran, or whose time passed, has no timer left to pause or turn on.
+  const over = editing?.schedule.once === "done" || editing?.schedule.once === "missed";
   const paused = editing !== undefined && !editing.schedule.enabled;
   const runs: TaskRun[] = editing?.schedule.runs.map((run) => ({ ...run, project: editing.project.path, task: editing.schedule.name })) ?? [];
   // After a test run that finished well, turning the timer on is the next step.
-  const tested = paused && !dirty && runs[0]?.outcome === "ok";
+  const tested = paused && !over && !dirty && runs[0]?.outcome === "ok";
   const problemCount = Object.keys(shown).length;
 
   return (
@@ -175,7 +177,7 @@ export function TaskEditor(props: Props) {
       <header className="schedules-head">
         <IconButton label="Back to schedules" title="Back" onClick={() => (dirty && isTask ? setAsk("leave") : props.onBack())}><Icon name="arrowLeft" size={16} /></IconButton>
         <h1 className="truncate">{editing ? editing.schedule.name : "New task"}</h1>
-        {editing ? <Badge tone={paused ? "warn" : "ok"}>{paused ? "paused" : "on"}</Badge> : null}
+        {editing ? <Badge tone={over ? "neutral" : paused ? "warn" : "ok"}>{over ? (editing.schedule.once === "done" ? "finished" : "missed") : paused ? "paused" : "on"}</Badge> : null}
         {editing?.schedule.running ? <Badge tone="info">running</Badge> : null}
         {editing ? <span className="schedules-head-note truncate">{nameOf(editing.project.path)}</span> : null}
         <span className="grow" />
@@ -183,9 +185,11 @@ export function TaskEditor(props: Props) {
         {editing ? (
           <>
             <Button variant="ghost" disabled={busy !== null} onClick={() => setAsk("remove")}>Remove</Button>
-            <Button disabled={busy !== null || (paused && dirty)} title={paused && dirty ? "Save or test your changes first" : undefined} onClick={() => change(paused ? "resume" : "pause")}>
-              {paused ? "Turn on" : "Pause"}
-            </Button>
+            {over ? null : (
+              <Button disabled={busy !== null || (paused && dirty)} title={paused && dirty ? "Save or test your changes first" : undefined} onClick={() => change(paused ? "resume" : "pause")}>
+                {paused ? "Turn on" : "Pause"}
+              </Button>
+            )}
           </>
         ) : null}
         <Button disabled={busy !== null || editing?.schedule.running === true} onClick={testRun}>{editing && !dirty ? "Run now" : "Test run"}</Button>
@@ -252,7 +256,7 @@ export function TaskEditor(props: Props) {
             ) : (
               <Banner>
                 {editing?.schedule.kind === "digest" ? "This is a GitHub digest" : "This is an automatic review of one pull request"}
-                {" "}({timingPhrase(editing?.schedule.cron ?? "")}). Its settings are changed with <code>keryx schedule</code> in a terminal; here you can run, pause and remove it.
+                {" "}({timingPhrase(editing?.schedule.request.cadence ?? "")}). Its settings are changed with <code>keryx schedule</code> in a terminal; here you can run, pause and remove it.
               </Banner>
             )}
             {editing ? (
@@ -269,7 +273,13 @@ export function TaskEditor(props: Props) {
                 <TimingFields timing={form.timing} error={shown.when} onChange={(timing) => set({ timing })} />
               </section>
               <section className="schedules-card" aria-label="Model">
-                <ModelField form={form} models={models?.models} error={shown.model} loadError={props.modelsError} onRetry={props.onRetryModels} onPick={set} />
+                <ModelField label="Provider and model" value={form} empty="Choose a model" effort={form.effort} withEffort models={models?.models} error={shown.model}
+                  loadError={props.modelsError} onRetry={props.onRetryModels}
+                  // Levels belong to a model: another one starts with its own default.
+                  onPick={(provider, model) => set({ provider, model, effort: undefined })} onEffort={(effort) => set({ effort })} />
+                <ModelField label="If it does not answer" value={form.fallback ?? { provider: "", model: "" }} empty="No second model" models={models?.models} error={shown.fallback}
+                  hint={form.fallback ? "Starts the task again, with the same time limit." : undefined}
+                  onPick={(provider, model) => set({ fallback: { provider, model } })} onClear={() => set({ fallback: undefined })} />
                 <SettingsField label="Stop a run after, minutes" error={shown.maxMinutes} hint={overlapNote(form)}>
                   {(control) => <input {...control} type="number" min={1} step={1} className="schedules-short" value={form.maxMinutes} onChange={(e) => set({ maxMinutes: e.target.value })} />}
                 </SettingsField>
@@ -311,35 +321,54 @@ export function TaskEditor(props: Props) {
   );
 }
 
-function ModelField({ form, models, error, loadError, onRetry, onPick }: {
-  form: TaskForm; models: readonly DesktopScheduleModel[] | undefined; error?: string | undefined; loadError: string | null; onRetry: () => void; onPick: (change: Partial<TaskForm>) => void;
-}) {
+interface ModelFieldProps {
+  label: string;
+  /** What is chosen now; an empty model is none. */
+  value: { provider: string; model: string };
+  empty: string;
+  effort?: TaskForm["effort"];
+  /** This choice has a reasoning effort. */
+  withEffort?: boolean;
+  hint?: string;
+  models: readonly DesktopScheduleModel[] | undefined;
+  error?: string | undefined;
+  /** The choice is not the same model with another effort. */
+  onPick: (provider: string, model: string) => void;
+  onEffort?: (effort: TaskForm["effort"]) => void;
+  onClear?: () => void;
+  loadError?: string | null;
+  onRetry?: () => void;
+}
+
+function ModelField({ label, value, empty, effort, withEffort, hint, models, error, onPick, onEffort, onClear, loadError, onRetry }: ModelFieldProps) {
   const [open, setOpen] = useState(false);
   const [freeOnly, setFreeOnly] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const id = useId();
-  const note = modelNote(models, form);
-  const efforts = models?.find((m) => m.provider === form.provider && m.model === form.model)?.efforts ?? [];
+  const note = modelNote(models, value);
+  const efforts = models?.find((m) => m.provider === value.provider && m.model === value.model)?.efforts ?? [];
   return (
     <>
       <div className="field">
-        <span className="field-label" id={`${id}-label`}>Provider and model</span>
+        <span className="field-label" id={`${id}-label`}>{label}</span>
         <button ref={button} type="button" className="schedules-model" aria-labelledby={`${id}-label ${id}-value`} aria-haspopup="dialog" aria-expanded={open}
           disabled={!models} onClick={() => setOpen((on) => !on)}>
-          <span id={`${id}-value`} className="truncate">{form.model ? <><strong>{form.model}</strong> <span className="schedules-sub">{form.provider}{form.effort ? ` · effort ${form.effort}` : ""}</span></> : "Choose a model"}</span>
+          <span id={`${id}-value`} className="truncate">{value.model ? <><strong>{value.model}</strong> <span className="schedules-sub">{value.provider}{effort ? ` · effort ${effort}` : ""}</span></> : empty}</span>
           {models || loadError ? <Icon name="chevronDown" size={12} /> : <Spinner size={12} />}
         </button>
         {note ? <span className={note.found ? "field-hint" : "field-error"}>{note.text}</span> : null}
+        {hint ? <span className="field-hint">{hint}</span> : null}
+        {onClear && value.model ? <span><Button size="sm" onClick={onClear}>Use no second model</Button></span> : null}
         {error ? <span className="field-error" role="alert">{error}</span> : null}
         {loadError ? <span className="field-error" role="alert">{loadError} <Button size="sm" onClick={onRetry}>Try again</Button></span> : null}
       </div>
       {open && models ? (
-        <ModelPicker anchor={button.current} model={modelOption(models, form)} thoughtLevel={efforts.length > 0 ? effortOption(efforts, form) : undefined} effortNote="For the runs of this task." freeOnly={freeOnly} onFreeOnly={setFreeOnly} placement="below"
-          onPick={(id, value) => {
-            if (id === "effort") return onPick({ effort: efforts.find((level) => level === value) });
-            const slash = value.indexOf("/");
-            // Levels belong to a model: another one starts with its own default.
-            onPick({ provider: value.slice(0, slash), model: value.slice(slash + 1), effort: undefined });
+        <ModelPicker anchor={button.current} model={modelOption(models, value)} thoughtLevel={!withEffort ? null : efforts.length > 0 ? effortOption(efforts, effort) : undefined}
+          effortNote="For the runs of this task." freeOnly={freeOnly} onFreeOnly={setFreeOnly} placement="below"
+          onPick={(option, picked) => {
+            if (option === "effort") return onEffort?.(efforts.find((level) => level === picked));
+            const slash = picked.indexOf("/");
+            onPick(picked.slice(0, slash), picked.slice(slash + 1));
           }}
           onClose={() => setOpen(false)} />
       ) : null}

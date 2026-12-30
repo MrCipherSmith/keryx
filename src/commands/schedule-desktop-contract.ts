@@ -14,12 +14,15 @@ export const SCHEDULE_DESKTOP_MAX_INPUT_BYTES = 256 * 1024;
  */
 export interface DesktopTaskRequest {
   readonly name: string;
+  /** Five cron fields, or for one run its local time, `2027-01-05T10:00`. */
   readonly cadence: string;
   readonly prompt: string;
   readonly provider: string;
   readonly model: string;
   /** Absent: the model's own default. */
   readonly effort?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+  /** Does the task when the first model does not answer or its key is not accepted. */
+  readonly fallback?: { readonly provider: string; readonly model: string };
   readonly rates?: { readonly inputUsdPerMTok: number; readonly outputUsdPerMTok: number };
   readonly ceilingUsd?: number;
   readonly maxSeconds?: number;
@@ -68,6 +71,8 @@ export interface DesktopSchedule {
   /** A run is in progress now. */
   readonly running: boolean;
   readonly nextRun?: string;
+  /** Where a one-time schedule stands. Once it is `done` or `missed` its timer is gone, and it needs a new time to run again. */
+  readonly once?: "waiting" | "due" | "done" | "missed";
   /** What the editor opens with. */
   readonly request: DesktopTaskRequest;
   readonly runs: readonly DesktopScheduleRun[];

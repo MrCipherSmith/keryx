@@ -57,7 +57,7 @@ async function open(props: Partial<React.ComponentProps<typeof SchedulesView>> =
     if (own) return own(r as never);
     switch (r.action) {
       case "list": return { projects };
-      case "models": return { current: { provider: "deepseek", model: "chat" }, models: [{ provider: "deepseek", model: "chat", providerLabel: "DeepSeek", free: false, efforts: ["low", "high"] }] };
+      case "models": return { current: { provider: "deepseek", model: "chat" }, models: [{ provider: "deepseek", model: "chat", providerLabel: "DeepSeek", free: false, efforts: ["low", "high"] }, { provider: "deepseek", model: "spare", providerLabel: "DeepSeek", free: false, efforts: [] }] };
       case "draft": return { card: [`Schedule "${r.request.name}"`, `prompt: ${r.request.prompt}`], digest: "d1" };
       case "confirm": return { name: r.request.name, paused: r.trial === true, started: r.trial === true };
       case "run-detail": return { run: {}, report: { text: "- outcome: ok\n\n## Report\n\nAll **green**.", truncated: false }, log: { text: "", truncated: false, missing: "no log" } };
@@ -198,6 +198,38 @@ test("a run whose check script did not work says so", async () => {
   expect(row("overview")).toContain("The check script does not work");
   await press("Open");
   expect(host.textContent).toContain("The test run is done, but the check script does not work: exit 128");
+});
+
+test("a finished one-time task has no timer to pause, and asks for a new time", async () => {
+  const task = projects[0]!.schedules[0]!;
+  projects = [{ ...projects[0]!, schedules: [{ ...task, once: "done", installed: false, request: { ...task.request, cadence: "2026-01-02T09:00" } }] }];
+  await open();
+  expect(row("overview")).toContain("finished");
+  expect(row("overview")).not.toContain("timer missing");
+  await press("Open");
+  expect(buttons("Pause").length + buttons("Turn on").length).toBe(0);
+  expect(host.textContent).toContain("This time has passed.");
+  await type("What to do", "Again.");
+  await press("Save");
+  expect(actions()).toEqual([]);
+});
+
+test("a second model is chosen and taken away", async () => {
+  await open();
+  await press("New task");
+  await type("Name", "two");
+  await type("What to do", "Look.");
+  const picker = host.querySelectorAll<HTMLButtonElement>(".schedules-model")[1]!;
+  await React.act(async () => picker.click());
+  expect(document.querySelector(".model-picker-effort")).toBeNull();
+  const row = [...document.querySelectorAll<HTMLButtonElement>('[data-picker-list="models"] button')].find((b) => b.textContent?.includes("spare"))!;
+  await React.act(async () => row.click());
+  await press("Save");
+  expect(asked.find((r) => r.action === "draft")).toMatchObject({ request: { model: "chat", fallback: { provider: "deepseek", model: "spare" } } });
+  await press("Cancel");
+  await press("Use no second model");
+  await press("Save");
+  expect((asked.filter((r) => r.action === "draft")[1] as { request: object }).request).not.toMatchObject({ fallback: {} });
 });
 
 test("removing asks first; an unchanged task runs without being saved again", async () => {

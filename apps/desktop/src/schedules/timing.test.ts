@@ -1,16 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_TIMING, crossesMidnight, momentText, momentsText, timingOf, timingPhrase, timingPreview, timingToCron, type Timing } from "./timing";
+import { DEFAULT_TIMING, crossesMidnight, momentText, momentsText, timingOf, timingPhrase, timingPreview, timingToCadence, tomorrowMorning, type Timing } from "./timing";
 
-const cronOf = (part: Partial<Timing>) => timingToCron({ ...DEFAULT_TIMING, ...part });
+const cronOf = (part: Partial<Timing>) => timingToCadence({ ...DEFAULT_TIMING, ...part });
 
 describe("the form to cron", () => {
   test("one time, chosen days, windows and steps", () => {
-    expect(cronOf({ time: "09:05" })).toEqual({ cron: "5 9 * * *" });
-    expect(cronOf({ mode: "days", time: "10:00", days: [1] })).toEqual({ cron: "0 10 * * 1" });
-    expect(cronOf({ mode: "days", repeat: true, every: 10, from: 9, to: 21 })).toEqual({ cron: "*/10 9-20 * * 1-5" });
-    expect(cronOf({ repeat: true, every: 120, from: 9, to: 18 })).toEqual({ cron: "0 9,11,13,15,17 * * *" });
-    expect(cronOf({ repeat: true, every: 30, from: 0, to: 24 })).toEqual({ cron: "*/30 * * * *" });
-    expect(cronOf({ repeat: true, every: 60, from: 22, to: 3 })).toEqual({ cron: "0 0-2,22,23 * * *" });
+    expect(cronOf({ time: "09:05" })).toEqual({ cadence: "5 9 * * *" });
+    expect(cronOf({ mode: "days", time: "10:00", days: [1] })).toEqual({ cadence: "0 10 * * 1" });
+    expect(cronOf({ mode: "days", repeat: true, every: 10, from: 9, to: 21 })).toEqual({ cadence: "*/10 9-20 * * 1-5" });
+    expect(cronOf({ repeat: true, every: 120, from: 9, to: 18 })).toEqual({ cadence: "0 9,11,13,15,17 * * *" });
+    expect(cronOf({ repeat: true, every: 30, from: 0, to: 24 })).toEqual({ cadence: "*/30 * * * *" });
+    expect(cronOf({ repeat: true, every: 60, from: 22, to: 3 })).toEqual({ cadence: "0 0-2,22,23 * * *" });
   });
 
   test("says what is missing", () => {
@@ -26,10 +26,10 @@ describe("cron to the form", () => {
     "0 9 * * *", "5 9 * * 1-5", "*/10 9-20 * * 1-5", "*/30 * * * *", "0 * * * *", "0 */4 * * *", "0 22-23,0-5 * * *", "*/15 23 * * 6,0",
     "0 9,11,13,15,17 * * *", "0 1,7,13,19 * * *", "7 */2 * * *", "0 9 1 * *", "0 9,10,14 * * *", "*/7 * * * *", "0 9 * 1 *", "*/10 8,12 * * *", "0,30 9 * * *", "0 0,12 * * *",
   ]) test(`${cron} keeps its times`, () => {
-    const back = timingToCron(timingOf(cron));
-    if (!("cron" in back)) throw new Error(back.problem);
+    const back = timingToCadence(timingOf(cron));
+    if (!("cadence" in back)) throw new Error(back.problem);
     const from = new Date(2026, 0, 1);
-    expect(timingPreview(back.cron, from)).toEqual(timingPreview(cron, from));
+    expect(timingPreview(back.cadence, from)).toEqual(timingPreview(cron, from));
   });
 
   test("a pattern the form cannot show opens as cron", () => {
@@ -44,6 +44,18 @@ describe("cron to the form", () => {
     expect(timingPhrase("0 */4 * * *")).toBe("Every 4 hours, every day");
     expect(timingPhrase("0 9 1 * *")).toBe("0 9 1 * *");
   });
+});
+
+test("one run on a date", () => {
+  const now = new Date(2026, 11, 30, 12, 0);
+  const at = "2027-01-05T10:00";
+  expect(timingOf(at)).toMatchObject({ mode: "once", at });
+  expect(timingToCadence(timingOf(at), now)).toEqual({ cadence: at });
+  expect(timingToCadence(timingOf(at), new Date(2027, 0, 6))).toEqual({ problem: "This time has passed. Choose a new one." });
+  expect("problem" in timingToCadence({ ...DEFAULT_TIMING, mode: "once" }, now)).toBe(true);
+  expect(timingPhrase(at, now)).toBe("Once: 5 Jan 2027, 10:00");
+  expect(timingPreview(at, now)).toEqual({ perDay: 1, next: [new Date(2027, 0, 5, 10)], closest: undefined });
+  expect(tomorrowMorning(now)).toBe("2026-12-31T09:00");
 });
 
 test("the preview counts a day's runs and finds the closest two", () => {

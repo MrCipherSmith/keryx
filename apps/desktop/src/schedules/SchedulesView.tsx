@@ -184,6 +184,8 @@ function TaskRow({ schedule, projectName, isNew, onOpen, onReport }: {
   const { request } = schedule;
   const run = lastTelling(schedule.runs);
   const label = run ? runLabel(run) : undefined;
+  // Its timer is gone on purpose.
+  const over = schedule.once === "done" || schedule.once === "missed";
   const nothingSince = run && schedule.runs[0] !== run ? schedule.runs.indexOf(run) : 0;
   return (
     <li className="schedules-row" data-task={schedule.name}>
@@ -192,9 +194,9 @@ function TaskRow({ schedule, projectName, isNew, onOpen, onReport }: {
         <span className="schedules-sub">{projectName}</span>
       </div>
       <div className="schedules-cell">
-        <span>{timingPhrase(schedule.cron)}</span>
+        <span>{timingPhrase(schedule.request.cadence)}</span>
         <span className="schedules-sub">
-          {!schedule.enabled ? "paused" : schedule.nextRun ? `next: ${momentText(schedule.nextRun)}` : "no next run"}
+          {schedule.once === "done" ? "finished" : schedule.once === "missed" ? "missed" : !schedule.enabled ? "paused" : schedule.once === "due" ? "due now" : schedule.nextRun ? `next: ${momentText(schedule.nextRun)}` : "no next run"}
         </span>
       </div>
       <div className="schedules-cell">
@@ -204,7 +206,7 @@ function TaskRow({ schedule, projectName, isNew, onOpen, onReport }: {
       <div className="schedules-cell">
         <span className="schedules-badges">
           {schedule.running ? <Badge tone="info">running</Badge> : null}
-          {!schedule.enabled ? <Badge tone="warn">paused</Badge> : !schedule.installed && schedule.kind !== "digest" ? <Badge tone="danger">timer missing</Badge> : null}
+          {over ? null : !schedule.enabled ? <Badge tone="warn">paused</Badge> : !schedule.installed && schedule.kind !== "digest" ? <Badge tone="danger">timer missing</Badge> : null}
           {run && label ? (
             <>
               {isNew && run.reportPath && !label.problem ? <Badge tone="info">new report</Badge> : <Badge tone={label.tone}>{label.text}</Badge>}

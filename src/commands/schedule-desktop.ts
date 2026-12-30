@@ -118,6 +118,7 @@ const REQUEST_FIELDS_TYPED: Readonly<Record<SameRequest extends true ? keyof Tas
   provider: (v) => typeof v === "string",
   model: (v) => typeof v === "string",
   effort: (v) => typeof v === "string" && isReasoningEffortLevel(v),
+  fallback: (v) => isRecord(v) && typeof v["provider"] === "string" && typeof v["model"] === "string",
   rates: (v) => isRecord(v) && typeof v["inputUsdPerMTok"] === "number" && typeof v["outputUsdPerMTok"] === "number",
   ceilingUsd: (v) => typeof v === "number",
   maxSeconds: (v) => typeof v === "number",
@@ -247,6 +248,7 @@ async function readProject(root: string, deps: ScheduleDesktopDeps): Promise<Des
         installed: row.installed,
         running,
         ...(row.nextRun !== undefined ? { nextRun: row.nextRun.toISOString() } : {}),
+        ...(row.once !== undefined ? { once: row.once.state } : {}),
         request: requestOf(row),
         runs: await Promise.all(records.filter((r) => r.trigger === row.name).slice(-RUNS_PER_SCHEDULE).reverse().map((r) => runRow(root, r))),
       };
@@ -349,12 +351,13 @@ async function confirm(input: Extract<ScheduleDesktopRequest, { action: "confirm
     throw new Refused(["Something this task depends on changed after the card was shown. Nothing was saved. Review the new card."]);
   }
   const host = deps.host ?? {};
+  const now = deps.now?.();
   let stored: { readonly name: string; readonly paused: boolean };
   if (draft.edit !== undefined) {
-    const { name, timer } = await confirmScheduleEdit(root, draft, host);
+    const { name, timer } = await confirmScheduleEdit(root, draft, host, now);
     stored = { name, paused: timer === "paused" };
   } else {
-    stored = { name: (await confirmSchedule(root, draft, host)).name, paused: false };
+    stored = { name: (await confirmSchedule(root, draft, host, now)).name, paused: false };
   }
   if (input.trial !== true) return { ...stored, started: false };
   if (!stored.paused) await pauseStoredSchedule(root, stored.name, host);
@@ -392,7 +395,7 @@ export async function runScheduleDesktop(request: ScheduleDesktopRequest, deps: 
       await pauseStoredSchedule(request.project, request.name, host);
       return { name: request.name };
     case "resume":
-      await resumeStoredSchedule(request.project, request.name, host);
+      await resumeStoredSchedule(request.project, request.name, host, deps.now?.());
       return { name: request.name };
     case "remove":
       await removeSchedule(request.project, request.name, host);

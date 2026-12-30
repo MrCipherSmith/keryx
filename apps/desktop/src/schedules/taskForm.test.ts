@@ -30,6 +30,15 @@ test("another model drops the old model's price, and access that was turned off 
   expect(Object.keys(next).filter((field) => ["rates", "tools", "repos", "gate"].includes(field))).toEqual([]);
 });
 
+test("one run and a second model survive opening and saving", () => {
+  const request: DesktopTaskRequest = { ...requestOf(filled), cadence: "2099-01-05T10:00", fallback: { provider: "spare", model: "m" } };
+  const form = formOf(project, stored(request));
+  expect(requestOf(form, request)).toEqual(request);
+  expect(requestOf({ ...form, fallback: undefined }, request)).not.toEqual(request);
+  expect(formErrors({ ...form, fallback: { provider: form.provider, model: form.model } }).fallback).toContain("another model");
+  expect(formErrors(formOf(project, stored({ ...request, cadence: "2020-01-05T10:00" }))).when).toContain("passed");
+});
+
 test("every field that needs work is named", () => {
   const errors = formErrors({ ...newForm(undefined, null), name: "two words", maxMinutes: "0", network: "allowlist", tools: ["gh.pr.list"], repos: "orchard", check: true });
   expect(Object.keys(errors).sort()).toEqual(["check", "domains", "maxMinutes", "model", "name", "project", "prompt", "repos"]);
@@ -49,6 +58,8 @@ test("says when a run can last into the next one", () => {
   const often: TaskForm = { ...filled, timing: { ...filled.timing, repeat: true, every: 10 } };
   expect(overlapNote(often)).toContain("10 min");
   expect(overlapNote({ ...often, maxMinutes: "9" })).toBeUndefined();
+  // A second model starts again, so the two together take twice as long.
+  expect(overlapNote({ ...often, maxMinutes: "9", fallback: { provider: "p", model: "m" } })).toContain("18 min");
 });
 
 test("the price is the model's, and a model that is not connected is said to be so", () => {
