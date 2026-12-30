@@ -61,12 +61,12 @@ describe("AC2: the palette's navigation items (spec §6.2)", () => {
   test("R1-m3: Settings follows the four modules directly, ahead of the Side panel and GitHub groups", () => {
     for (const connected of [false, true]) {
       const { items, run } = palette(connected);
-      expect(labels(items).slice(0, 6)).toEqual(["Go to Sessions", "Go to Flows", "Go to Reviews", "Go to Metaproject", "Settings", "Assistant"]);
+      expect(labels(items).slice(0, 7)).toEqual(["Go to Sessions", "Go to Flows", "Go to Reviews", "Go to Metaproject", "Settings", "Assistant", "Schedules"]);
       const settings = items[4]!; // five labels asserted above
       expect(settings).toMatchObject({ id: "v-settings", group: "Go to", icon: "settings", hint: `${MOD},` });
       expect(run("Settings")).toEqual([["go", "settings"]]);
       // Every later item belongs to the Side panel or GitHub group.
-      expect(items.slice(6).every(item => item.group === "Side panel" || item.group === "GitHub")).toBe(true);
+      expect(items.slice(7).every(item => item.group === "Side panel" || item.group === "GitHub")).toBe(true);
     }
   });
 
@@ -74,6 +74,10 @@ describe("AC2: the palette's navigation items (spec §6.2)", () => {
     const { items, run } = palette(false);
     expect(items[5]).toMatchObject({ id: "v-assistant", group: "Go to", label: "Assistant", icon: "keryx" });
     expect(run("Assistant")).toEqual([["go", "assistant"]]);
+  });
+
+  test("Schedules opens the screen with the tasks of every project", () => {
+    expect(palette(false).run("Schedules")).toEqual([["go", "schedules"]]);
   });
 
   test("Show session panel and Show changed files are always offered and open the Session group and Code · Changes", () => {
@@ -87,8 +91,8 @@ describe("AC2: the palette's navigation items (spec §6.2)", () => {
   test("while GitHub is not connected, no GitHub item is offered", () => {
     const { items } = palette(false);
     for (const label of GITHUB_ITEMS) expect(labels(items)).not.toContain(label);
-    // Four modules, Settings, Assistant, and the two side-panel items.
-    expect(items).toHaveLength(8);
+    // Four modules, Settings, Assistant, Schedules, and the two side-panel items.
+    expect(items).toHaveLength(9);
   });
 
   test("while GitHub is connected, the lists open the GitHub group on their sub-tab and the boards open the board modal", () => {

@@ -1201,6 +1201,16 @@ async function handle(ws: ServerWebSocket<Conn>, cmd: string, args: Json): Promi
       argv.push("--json");
       return runReviewCli(await projectCwd(ws.data, cwd), argv, action === "list");
     }
+    case "schedules_request": {
+      // As src-tauri/src/schedules.rs: one JSON request on stdin, one JSON answer on stdout.
+      const child = Bun.spawn([...KERYX_CMD, "schedule", "desktop"], {
+        cwd: homedir(), env: { ...process.env, KERYX_DESKTOP_SCHEDULES: "1" },
+        stdin: new Blob([JSON.stringify(args.request)]), stdout: "pipe", stderr: "pipe", signal: AbortSignal.timeout(90_000),
+      });
+      const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+      if (code !== 0) throw new Error(stderr.trim() || `keryx exited with ${code}`);
+      return JSON.parse(stdout);
+    }
     case "github_login":
       throw new Error("In browser dev mode, run `gh auth login --hostname github.com --web` in a terminal, then refresh accounts.");
     case "metaproject_request": {

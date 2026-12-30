@@ -17,6 +17,7 @@ import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { runTriggerOnce } from "./trigger";
+import { scheduleDesktopCommand } from "./schedule-desktop";
 import { providerHasUsableCredential } from "./trigger-dispatch";
 import { readTriggerRuns } from "../trigger/record";
 import type { ScheduleBackend, ScheduleHost } from "../trigger/install";
@@ -224,6 +225,8 @@ export async function scheduleCommand(args: string[], deps: ScheduleCommandDeps 
       case "-h":
         console.log(USAGE);
         return;
+      case "desktop":
+        return await scheduleDesktopCommand();
       case "add":
         return await addSubcommand(cwd, args.slice(1), deps);
       case "list":

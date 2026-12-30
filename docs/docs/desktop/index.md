@@ -28,7 +28,7 @@ Status: **preview.** The app is ad-hoc signed and not notarized by Apple. macOS 
 
 | Part | What is there |
 |---|---|
-| Rail on the left | One tile per open project, **+** to add one, and **Assistant** and **Settings** at the bottom |
+| Rail on the left | One tile per open project, **+** to add one, and **Schedules**, **Assistant** and **Settings** at the bottom |
 | Tabs of the project | **Sessions** (⌘1), **Flows** (⌘2), **Reviews** (⌘3), **Metaproject** (⌘4) |
 | Line under the tabs | What waits for you, such as "1 review waits for you · 1 flow is blocked". Click a part to go there. It is hidden when nothing waits |
 | Middle | The chat, or the board of the tab you opened |
@@ -49,6 +49,7 @@ Status: **preview.** The app is ad-hoc signed and not notarized by Apple. macOS 
 | Review pull requests, by hand or on a schedule | [Reviews](reviews.md) |
 | Follow planned work, or start it from an issue | [Flows and issues](flows-and-issues.md) |
 | Explore the code graph, the wiki and the specs | [Metaproject explorer](../guides/desktop-metaproject.md) |
+| Run a prompt on a timer and read its reports | [Schedules](schedules.md) |
 | Run several projects from one chat, or answer from a phone | [Assistant and Telegram](assistant-and-telegram.md) |
 | Dictate messages and hear replies | [Voice](voice.md) |
 | Change the theme, models, accounts and defaults | [Settings](settings.md) |

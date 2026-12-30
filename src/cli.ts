@@ -173,8 +173,9 @@ export async function main(): Promise<void> {
     // undefined below, unaffected.
     const known = knownSubcommandsFor(command);
     const sub = args[1];
-    const privateServeCommand = command === "serve" && (sub === "desktop-control" || sub === "desktop-channel");
-    if (known !== undefined && sub !== undefined && !sub.startsWith("-") && !known.includes(sub) && !privateServeCommand) {
+    const privateDesktopCommand =
+      (command === "serve" && (sub === "desktop-control" || sub === "desktop-channel")) || (command === "schedule" && sub === "desktop");
+    if (known !== undefined && sub !== undefined && !sub.startsWith("-") && !known.includes(sub) && !privateDesktopCommand) {
       console.error(formatUnknownCommandMessage(sub, known, `keryx ${command} --help`));
       process.exitCode = 1;
       return;

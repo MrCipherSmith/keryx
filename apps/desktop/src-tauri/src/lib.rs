@@ -27,6 +27,7 @@ pub mod review_window;
 pub mod pty;
 pub mod settings;
 pub mod telegram_serve;
+pub mod schedules;
 pub mod telegram_channel;
 pub mod assistant;
 pub mod assistant_chat;
@@ -250,6 +251,7 @@ pub fn run() {
             issues::issues_request,
             issues::issues_transfer,
             issues::issues_take_transfer,
+            schedules::schedules_request,
             review::review_board,
             review::review_run,
             review::review_publish,

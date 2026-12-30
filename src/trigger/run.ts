@@ -58,7 +58,7 @@ export type TriggerResolution =
 export function resolveTriggerForRun(
   projectRoot: string,
   name: string,
-  options: { readonly scheduleOnly?: boolean } = {},
+  options: { readonly scheduleOnly?: boolean; readonly evenIfPaused?: boolean } = {},
 ): TriggerResolution {
   const all = loadTriggersConfig(projectRoot);
   // Flow 295 (F4): an installed schedule timer runs `trigger run --schedule <name>`,
@@ -81,7 +81,7 @@ export function resolveTriggerForRun(
 
   const entry = loaded.triggers.find((candidate) => candidate.name === name);
   if (entry !== undefined) {
-    return entry.enabled ? { kind: "ready", entry } : { kind: "disabled", entry };
+    return entry.enabled || (options.scheduleOnly === true && options.evenIfPaused === true) ? { kind: "ready", entry } : { kind: "disabled", entry };
   }
 
   const rejected = loaded.rejected.find((candidate) => candidate.name === name);

@@ -3345,6 +3345,12 @@ keryx schedule remove <name> [--yes]
 | `run <name>` | One pass now (`keryx trigger run --schedule <name>`: local schedules only). |
 | `remove <name>` | After a confirmation, uninstall the timer and delete the entry. keryx deletes only files that carry its `# keryx-managed <projecthash> <name>` header. Anything else found at those paths is left untouched and named. |
 
+Desktop's Schedules screen uses an internal JSON command, `desktop`. It reads one
+versioned request from stdin and returns its result as JSON. It draws the same confirmation card,
+stores nothing before the operator accepts it, and is refused inside an agent's shell. A test run
+from that screen saves the schedule paused and starts one pass with
+`keryx trigger run --schedule --even-if-paused <name>`; the timer stays off until you resume it.
+
 **Digest (`add --digest`).** A digest is a schedule that reads GitHub and the flow board and
 sends you what changed, what is stuck, what needs your decision and every "PR merged, flow
 closed, effect not checked" chain, in Telegram. See the guide

@@ -1,0 +1,73 @@
+/* ---------------- the Schedules view: the task list, the run history and the task editor ---------------- */
+.schedules-view { height: 100%; min-width: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); container-type: inline-size; }
+.schedules-head { display: flex; align-items: center; gap: var(--sp-2); min-height: 52px; padding: var(--sp-2) var(--sp-5); background: var(--bg-surface); border-bottom: 1px solid var(--border); }
+.schedules-head h1 { flex: 0 1 auto; min-width: 0; font-size: var(--fs-lg); font-weight: 650; }
+.schedules-head > :is(.btn, .icon-btn, .badge) { flex: none; }
+.schedules-head-note { min-width: 0; color: var(--fg-muted); font-size: var(--fs-sm); }
+.schedules-head .grow { flex: 1; }
+.schedules-body { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--sp-4); padding: var(--sp-5); overflow-y: auto; }
+.schedules-loading { display: grid; place-items: center; padding: var(--sp-7); color: var(--fg-muted); }
+.schedules-problems { margin: 0; padding-inline-start: var(--sp-4); }
+.schedules-sub { color: var(--fg-muted); font-size: var(--fs-sm); }
+
+.schedules-list, .schedules-runs { list-style: none; margin: 0; padding: 0; }
+.schedules-list, .schedules-body > .schedules-runs, .schedules-card { background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--r-lg); }
+.schedules-list { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 3.4fr) minmax(0, 2.6fr) minmax(0, 5fr) auto; column-gap: var(--sp-4); }
+.schedules-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; gap: var(--sp-2) var(--sp-4); padding: var(--sp-3) var(--sp-4); }
+.schedules-row + .schedules-row, .schedules-run + .schedules-run { border-top: 1px solid var(--border); }
+.schedules-cell { display: grid; gap: var(--sp-1); min-width: 0; overflow-wrap: anywhere; }
+.schedules-name, .schedules-summary { min-width: 0; padding: 0; color: var(--fg); background: none; border: 0; font: inherit; text-align: start; overflow-wrap: anywhere; }
+.schedules-name { font-weight: 600; }
+.schedules-summary { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+button:is(.schedules-name, .schedules-summary) { cursor: pointer; border-radius: var(--r-sm); }
+button:is(.schedules-name, .schedules-summary):hover { text-decoration: underline; }
+button:is(.schedules-name, .schedules-summary):focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.schedules-badges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); margin: 0; }
+
+.schedules-run { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) 0; }
+.schedules-body > .schedules-runs > .schedules-run { padding: var(--sp-2) var(--sp-4); }
+.schedules-run > :is(.btn, .badge) { flex: none; }
+.schedules-run > .badge { min-width: 80px; justify-content: center; }
+.schedules-run-text { flex: 1; display: grid; min-width: 0; overflow-wrap: anywhere; }
+
+.schedules-editor { display: grid; grid-template-columns: minmax(0, 1fr) 340px; align-items: start; gap: var(--sp-4); }
+.schedules-main, .schedules-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); min-width: 0; }
+.schedules-editor > .schedules-main:only-child { grid-column: 1 / -1; }
+.schedules-card { min-width: 0; padding: var(--sp-4); }
+.schedules-card h2 { margin-bottom: var(--sp-2); font-size: var(--fs-md); font-weight: 600; }
+.schedules-card > :last-child { margin-bottom: 0; }
+.schedules-card .field-check input { flex: none; width: auto; margin: 0; padding: 0; accent-color: var(--accent); }
+.schedules-templates { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); }
+.schedules-prompt { min-height: 280px; line-height: var(--lh); }
+.schedules-count { display: flex; justify-content: space-between; gap: var(--sp-3); }
+.schedules-count > :last-child { flex: none; font-variant-numeric: tabular-nums; }
+.schedules-count [data-over] { color: var(--danger); font-weight: 600; }
+.schedules-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); }
+.schedules-pair .field { margin: 0; align-content: start; }
+.schedules-when { justify-items: start; gap: var(--sp-2); }
+.schedules-when .segmented { max-width: 100%; }
+.schedules-when .segmented [aria-pressed="true"] { background: var(--bg-surface); color: var(--fg); box-shadow: inset 0 -2px var(--accent-text), var(--shadow-1); }
+.schedules-window { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.schedules-window label { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.schedules-window :is(select, input) { width: auto; }
+.schedules-window select { padding-block: 0; }
+.schedules-card legend { margin-bottom: var(--sp-1); }
+.field .schedules-cron, .field .schedules-script { font-family: var(--mono); font-size: var(--fs-sm); }
+.field .schedules-short { width: 96px; }
+.schedules-model {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); width: 100%; min-width: 0; min-height: 30px; padding: 0 var(--sp-2);
+  color: var(--fg); background: var(--bg-surface); border: 1px solid var(--border-strong); border-radius: var(--r-md); font: inherit; text-align: start;
+}
+.schedules-model:hover:not(:disabled) { background: var(--bg-sunken); }
+.schedules-model:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.schedules-confirm { max-height: 50vh; margin: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.schedules-log { margin-top: var(--sp-4); }
+.schedules-log > summary { cursor: pointer; color: var(--fg-muted); font-size: var(--fs-sm); }
+
+@container (max-width: 860px) {
+  .schedules-list { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+  .schedules-row > :nth-child(3) { grid-column: 1; }
+  .schedules-row > :nth-child(4) { grid-column: 2; }
+  .schedules-row > .btn { grid-column: 3; grid-row: 1; }
+  .schedules-editor { grid-template-columns: minmax(0, 1fr); }
+}
