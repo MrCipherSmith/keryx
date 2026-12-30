@@ -19,6 +19,7 @@ import "./styles/feed.css";
 import "@xterm/xterm/css/xterm.css";
 import "./styles/panels.css";
 import "./styles/assistant.css";
+import "./styles/schedules.css";
 
 // Secondary windows are told apart by their label: a menu decision, a detached change review, else a project view.
 const label = isTauri() ? getCurrentWebview().label : "";

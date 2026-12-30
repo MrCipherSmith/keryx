@@ -1,0 +1,70 @@
+import { expect, test } from "bun:test";
+import type { DesktopSchedule, DesktopScheduleProject, DesktopTaskRequest } from "../platform/schedules";
+import { TEMPLATES, formErrors, formOf, modelNote, newForm, overlapNote, requestOf, withTemplate, type TaskForm } from "./taskForm";
+
+const project: DesktopScheduleProject = { path: "/work/orchard", repos: ["octocat/orchard", "fork/orchard"], schedules: [] };
+const filled: TaskForm = { ...newForm(project, { provider: "deepseek", model: "chat" }), name: "daily", prompt: "Look.\n\n- \"quoted\"\tand don't trim\n" };
+const stored = (request: DesktopTaskRequest): DesktopSchedule => ({ name: request.name, kind: "task", cron: request.cadence, enabled: true, installed: true, running: false, request, runs: [] });
+
+test("a new task asks for nothing beyond reading the project, and its prompt is sent as typed", () => {
+  expect(formErrors(filled)).toEqual({});
+  expect(requestOf(filled)).toEqual({
+    name: "daily", cadence: "0 9 * * 1-5", prompt: filled.prompt, provider: "deepseek", model: "chat", maxSeconds: 600, permissionMode: "ask", network: "off",
+  });
+});
+
+test("opening a stored task and saving it unchanged asks for the same task", () => {
+  const request: DesktopTaskRequest = {
+    name: "watch", cadence: "*/10 9-20 * * 1-5", prompt: "Watch.", provider: "p", model: "m", effort: "high", rates: { inputUsdPerMTok: 1, outputUsdPerMTok: 2 }, ceilingUsd: 0.5, maxSeconds: 90,
+    permissionMode: "trust", network: "allowlist", domains: ["api.example.com"], ports: [8443], tools: ["gh.pr.list"], repos: ["octocat/orchard"],
+    gate: { script: { text: "echo\n", interpreter: "bash" }, onlyNew: false, timeoutSeconds: 30, failOn: ["^ERROR"] },
+  };
+  expect(requestOf(formOf(project, stored(request)), request)).toEqual(request);
+  const program: DesktopTaskRequest = { ...request, gate: { command: ["/usr/local/bin/check", "--all"], onlyNew: true } };
+  expect(requestOf(formOf(project, stored(program)), program)).toEqual(program);
+});
+
+test("another model drops the old model's price, and access that was turned off is not carried over", () => {
+  const request: DesktopTaskRequest = { ...requestOf(filled), rates: { inputUsdPerMTok: 1, outputUsdPerMTok: 2 }, tools: ["gh.pr.list"], repos: ["octocat/orchard"], gate: { script: { text: "echo" } } };
+  const next = requestOf({ ...formOf(project, stored(request)), model: "other", tools: [], check: false }, request);
+  expect(Object.keys(next).filter((field) => ["rates", "tools", "repos", "gate"].includes(field))).toEqual([]);
+});
+
+test("one run and a second model survive opening and saving", () => {
+  const request: DesktopTaskRequest = { ...requestOf(filled), cadence: "2099-01-05T10:00", fallback: { provider: "spare", model: "m" } };
+  const form = formOf(project, stored(request));
+  expect(requestOf(form, request)).toEqual(request);
+  expect(requestOf({ ...form, fallback: undefined }, request)).not.toEqual(request);
+  expect(formErrors({ ...form, fallback: { provider: form.provider, model: form.model } }).fallback).toContain("another model");
+  expect(formErrors(formOf(project, stored({ ...request, cadence: "2020-01-05T10:00" }))).when).toContain("passed");
+});
+
+test("every field that needs work is named", () => {
+  const errors = formErrors({ ...newForm(undefined, null), name: "two words", maxMinutes: "0", network: "allowlist", tools: ["gh.pr.list"], repos: "orchard", check: true });
+  expect(Object.keys(errors).sort()).toEqual(["check", "domains", "maxMinutes", "model", "name", "project", "prompt", "repos"]);
+  expect(formErrors(filled, ["daily"]).name).toContain("already");
+  expect(formErrors({ ...filled, prompt: "x".repeat(20_001) }).prompt).toContain("20,000");
+});
+
+test("a template fills the prompt, the time and the access, and keeps a name that was typed", () => {
+  const pulls = TEMPLATES.find((template) => template.id === "pulls")!;
+  const form = withTemplate(filled, pulls);
+  expect(form).toMatchObject({ name: "daily", prompt: pulls.prompt, repos: "octocat/orchard" });
+  expect(form.tools).toContain("gh.pr.review-requested");
+  for (const template of TEMPLATES) expect(formErrors(withTemplate({ ...filled, name: "" }, template))).toEqual({});
+});
+
+test("says when a run can last into the next one", () => {
+  const often: TaskForm = { ...filled, timing: { ...filled.timing, repeat: true, every: 10 } };
+  expect(overlapNote(often)).toContain("10 min");
+  expect(overlapNote({ ...often, maxMinutes: "9" })).toBeUndefined();
+  // A second model starts again, so the two together take twice as long.
+  expect(overlapNote({ ...often, maxMinutes: "9", fallback: { provider: "p", model: "m" } })).toContain("18 min");
+});
+
+test("the price is the model's, and a model that is not connected is said to be so", () => {
+  const models = [{ provider: "deepseek", model: "chat", providerLabel: "DeepSeek", free: false, efforts: [], rates: { inputUsdPerMTok: 3, outputUsdPerMTok: 15 } }];
+  expect(modelNote(models, filled)).toEqual({ found: true, text: "Connected · $3 in / $15 out per 1M tokens" });
+  expect(modelNote(models, { ...filled, model: "gone" })?.found).toBe(false);
+  expect(modelNote(undefined, filled)).toBeUndefined();
+});

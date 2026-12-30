@@ -33,6 +33,8 @@ import { Welcome } from "./shell/Welcome";
 import { AddProject } from "./shell/AddProject";
 import { projectConfigs, projectTarget, rememberProject, showRecentProject, watchProjectConfigs, type ProjectConfig } from "./shell/projectConfig";
 import { UpdateBanner } from "./shell/UpdateBanner";
+import { SchedulesView } from "./schedules/SchedulesView";
+import { leaveChatText, watchChatText } from "./schedules/chatIntent";
 import { ProjectReviewBoard } from "./review/ReviewBoard";
 import type { ReviewIntent } from "./review/ReviewWorkspace";
 import type { FixFindingsFlow } from "./reviews/model";
@@ -328,13 +330,13 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const settingsReturn = useRef<Exclude<View, "settings">>("session");
   // A project switch to this window shows its sessions, never an Assistant view left selected from before.
   useEffect(() => watchNativeShowSessions(() => {
-    if (settingsReturn.current === "assistant") settingsReturn.current = "session";
+    if (isGlobalView(settingsReturn.current)) settingsReturn.current = "session";
     setView(current => leaveAssistant(current));
   }), []);
   // The Assistant screen has no side panel: a Run click in its chat leaves it for the session view, where the terminal
   // tab the run opened is shown (the run itself is not tracked back to the assistant chat).
   useEffect(() => onRunRequested(() => {
-    if (settingsReturn.current === "assistant") settingsReturn.current = "session";
+    if (isGlobalView(settingsReturn.current)) settingsReturn.current = "session";
     setView(current => leaveAssistant(current));
   }), []);
   const settingsFocus = useRef<HTMLElement | null>(null);
@@ -545,6 +547,30 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     if (id && s.isShown(id)) fillComposer(reference, id);
     return id;
   }, [s, fillComposer]);
+
+  /** A scheduled task's report in a new chat of its project: the text waits in the message box, it is never sent. */
+  const continueInChat = useCallback((project: string, text: string) => {
+    if (project === identity) {
+      showView("session");
+      void openSessionWith(text);
+      return;
+    }
+    const takeBack = leaveChatText(project, text);
+    void projectSwitch(project).then((done) => {
+      if (done) showRecentProject(project);
+      else onOpenProject(project);
+    }).catch((e: unknown) => {
+      takeBack();
+      s.notify("error", `Could not open ${basename(project)}: ${errMessage(e)}`);
+    });
+  }, [identity, onOpenProject, openSessionWith, s, showView]);
+  const takeChatText = useRef(openSessionWith);
+  takeChatText.current = openSessionWith;
+  // Before keryx is ready no session can be opened, so the text waits in storage until then.
+  useEffect(() => state.phase === "ready" && !host ? watchChatText(identity, (text) => {
+    showView("session");
+    void takeChatText.current(text);
+  }) : undefined, [state.phase, host, identity, showView]);
 
   /** The sessions the cards see: the stored list plus Subject bindings keryx has not stored yet. */
   const subjectSessions = useMemo(() => withPendingSubjects(state.sessions, s.pendingSubjects), [state.sessions, s.pendingSubjects]);
@@ -1115,7 +1141,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const sessionTitle = state.sessionId === null ? "No session open" :
     reviewSessionTitle(state.title?.trim(), sessionReviews.at(-1)) ||
     state.sessions.find(session => session.sessionId === state.sessionId)?.title?.trim() || "New session";
-  const viewTitle = view === "session" ? sessionTitle : view === "assistant" ? "Assistant" : PROJECT_VIEWS.find(item => item.id === view)?.label ?? "Settings";
+  const viewTitle = view === "session" ? sessionTitle : view === "assistant" ? "Assistant" : view === "schedules" ? "Schedules" : PROJECT_VIEWS.find(item => item.id === view)?.label ?? "Settings";
   const windowTitle = `${viewTitle} — ${projectName}${host ? ` (SSH: ${host})` : ""}`;
   useEffect(() => { void setWindowTitle(windowTitle); }, [windowTitle]);
   const leasedSessionId = s.fatal?.kind === "leased" ? s.fatal.sessionId : undefined;
@@ -1176,7 +1202,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       onOpenFlow={openFlow}
       onProjectSettings={openProjectSettings}
       onManageProjects={() => openSettings("projects")}
-      title={<span className="truncate">{view === "session" || view === "settings" || view === "assistant" ? viewTitle : `${projectName} · ${viewTitle}`}</span>}
+      title={<span className="truncate">{view === "session" || isGlobalView(view) ? viewTitle : `${projectName} · ${viewTitle}`}</span>}
       titleLinks={showSshGitHub ? <ProjectGitHubAccountButton host={host}
         account={{ configured: true, login: reviewViewer ?? null }} onOpen={openProjectSettings} />
         : view === "session" && <SessionSubjectLinks subject={shownSubject} flow={shownFlow}
@@ -1264,6 +1290,10 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
           hidden, before any visit, when this window attaches to the background chat. */}
       <RetainedView active={view === "assistant" || backgroundAttach} visible={view === "assistant"}>
         <AssistantView visible={view === "assistant"} onOpenSettings={() => openSettings("assistant")} onOpenSession={openAssistantSession} />
+      </RetainedView>
+      {/* Kept mounted after its first visit, so a task being written survives a look at another view. */}
+      <RetainedView active={view === "schedules"} visible={view === "schedules"}>
+        <SchedulesView visible={view === "schedules"} projects={desktopProjects} projectNames={projectNames} current={host ? undefined : identity} onContinue={continueInChat} />
       </RetainedView>
       {view === "settings" ? (
         <div className="view">

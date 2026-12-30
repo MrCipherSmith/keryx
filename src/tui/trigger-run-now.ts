@@ -77,13 +77,20 @@ export type RunNowSpawn = (command: string, args: readonly string[], options: Ru
 const defaultSpawn: RunNowSpawn = (command, args, options) =>
   nodeSpawn(command, [...args], { cwd: options.cwd, env: options.env, detached: true, stdio: [...options.stdio] });
 
+export interface RunNowOptions {
+  /** Flow 295's `--schedule`: only a local schedule. */
+  readonly schedule?: boolean;
+  /** `--even-if-paused`: the operator asked for this one run of a schedule whose timer is off. */
+  readonly evenIfPaused?: boolean;
+}
+
 /**
  * The exact argv run-now executes for `name`. Flow 295: `schedule: true` adds
  * `--schedule`, which resolves ONLY a local schedule (never a committed trigger
  * of the same name), exactly what the installed timer runs.
  */
-export function triggerRunArgv(name: string, invocation: KeryxInvocation = resolveKeryxInvocation(), options: { schedule?: boolean } = {}): string[] {
-  return [...invocationArgv(invocation), "trigger", "run", ...(options.schedule === true ? ["--schedule"] : []), name];
+export function triggerRunArgv(name: string, invocation: KeryxInvocation = resolveKeryxInvocation(), options: RunNowOptions = {}): string[] {
+  return [...invocationArgv(invocation), "trigger", "run", ...(options.schedule === true ? ["--schedule"] : []), ...(options.evenIfPaused === true ? ["--even-if-paused"] : []), name];
 }
 
 /** The environment a run-now child gets: this one, minus every `KERYX_SESSION_*` key. */
@@ -231,8 +238,8 @@ export interface InFlightRun {
 }
 
 export interface TriggerRunNow {
-  /** Start `name`. `undefined` when that trigger is already running from this shell. `schedule`: flow 295's `--schedule`. */
-  run(name: string, options?: { schedule?: boolean }): Promise<TriggerRunNowResult> | undefined;
+  /** Start `name`. `undefined` when that trigger is already running from this shell. */
+  run(name: string, options?: RunNowOptions): Promise<TriggerRunNowResult> | undefined;
   /** Names with a child in flight. */
   running(): ReadonlySet<string>;
   /** The runs in flight RIGHT NOW, with their logs — read live, never cached (review N6). */

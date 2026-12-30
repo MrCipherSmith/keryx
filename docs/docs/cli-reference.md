@@ -3383,6 +3383,12 @@ flag the model uses its own default. A digest and a review take no effort.
 The same edit is in `keryx shell` as `/schedule edit <name> [flags] [-- <new task>]`, in Keryx Desktop
 as **Edit** in the Schedules tab, and for the agent as `schedule_edit`.
 
+Desktop's Schedules screen uses an internal JSON command, `desktop`. It reads one
+versioned request from stdin and returns its result as JSON. It draws the same confirmation card,
+stores nothing before the operator accepts it, and is refused inside an agent's shell. A test run
+from that screen saves the schedule paused and starts one pass with
+`keryx trigger run --schedule --even-if-paused <name>`; the timer stays off until you resume it.
+
 **Digest (`add --digest`).** A digest is a schedule that reads GitHub and the flow board and
 sends you what changed, what is stuck, what needs your decision and every "PR merged, flow
 closed, effect not checked" chain, in Telegram. See the guide

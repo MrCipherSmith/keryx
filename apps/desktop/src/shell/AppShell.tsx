@@ -21,16 +21,16 @@ import type { ReviewsTabIndicator } from "../reviews/ReviewsView";
 import { WhatWaitsLine } from "./WhatWaitsLine";
 import type { WaitClause, WaitTarget } from "./whatWaits";
 
-/** `assistant` is global like `settings`: the operator assistant belongs to no project, so the project menu is not drawn there. */
-export type View = "session" | "flows" | "reviews" | "metaproject" | "assistant" | "settings";
-/** The view a project switch lands on: the Assistant is opened only from its rail button, every other view is kept. */
+/** `assistant` and `schedules` are global like `settings`: they belong to no project, so the project menu is not drawn there. */
+export type View = "session" | "flows" | "reviews" | "metaproject" | "assistant" | "schedules" | "settings";
+/** The view a project switch lands on: the Assistant and Schedules are opened only from their rail buttons, every other view is kept. */
 export function leaveAssistant(view: View): View {
-  return view === "assistant" ? "session" : view;
+  return view === "assistant" || view === "schedules" ? "session" : view;
 }
 
 /** Views that belong to no project: no rail, no project menu and no project side panel. */
 export function isGlobalView(view: View | undefined): boolean {
-  return view === "assistant" || view === "settings";
+  return view === "assistant" || view === "schedules" || view === "settings";
 }
 
 /**
@@ -393,6 +393,11 @@ export function ProjectRail(p: RailProps) {
       </div>
       {menu ? <Menu anchor={menu.anchor} items={items} onClose={() => setMenu(null)} label="Project" width={300} /> : null}
       <div className="grow" />
+      {onView && <button className={`rail-btn${view === "schedules" ? " is-active" : ""}`} onClick={() => onView("schedules")}
+        aria-current={view === "schedules" ? "page" : undefined} title="Schedules">
+        <Icon name="clock" size={18} />
+        <span className="rail-label">Schedules</span>
+      </button>}
       {onView && <button className={`rail-btn${view === "assistant" ? " is-active" : ""}`} onClick={() => onView("assistant")}
         aria-current={view === "assistant" ? "page" : undefined} title={assistantNote ? `Assistant · ${assistantNote}` : "Assistant"}
         aria-label={assistantNote ? `Assistant, ${assistantNote}` : undefined}>

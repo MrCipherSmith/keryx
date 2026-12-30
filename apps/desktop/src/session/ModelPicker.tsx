@@ -8,7 +8,8 @@ import { currentModelChoice, isFreeChoice, modelChoices, providerLabelOf, provid
 interface Props {
   anchor: HTMLElement | null;
   model: ConfigOption;
-  thoughtLevel?: ConfigOption | undefined;
+  /** `null` where a model is chosen without an effort: the section is left out. */
+  thoughtLevel?: ConfigOption | null | undefined;
   /** The free filter is a preference: it outlives the popover, the search text does not. */
   freeOnly: boolean;
   onFreeOnly: (on: boolean) => void;
@@ -66,7 +67,7 @@ export function ModelPicker({ anchor, model, thoughtLevel, freeOnly, onFreeOnly,
     .filter((c) => !(freeOnly && hasFree) || isFreeChoice(c))
     .filter((c) => words.every((w) => `${c.name} ${c.value} ${c.description ?? ""}`.toLowerCase().includes(w)));
 
-  const levels = useMemo(() => modelChoices(thoughtLevel), [thoughtLevel]);
+  const levels = useMemo(() => modelChoices(thoughtLevel ?? undefined), [thoughtLevel]);
 
   const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; maxHeight: number } | null>(null);
   useLayoutEffect(() => {
@@ -215,20 +216,22 @@ export function ModelPicker({ anchor, model, thoughtLevel, freeOnly, onFreeOnly,
           </div>
         </div>
       </div>
-      <div className="model-picker-effort">
-        <div className="menu-header">Reasoning effort</div>
-        {thoughtLevel && levels.length > 0 ? (
-          <div className="segmented" role="group" aria-label="Reasoning effort" data-picker-list="effort">
-            {levels.map((l) => (
-              <button key={l.value} type="button" aria-pressed={l.value === thoughtLevel.currentValue} title={l.description ?? undefined}
-                onClick={() => l.value !== thoughtLevel.currentValue && onPick(thoughtLevel.id, l.value)}>{l.name}</button>
-            ))}
-          </div>
-        ) : null}
-        <p className="model-picker-note">
-          {thoughtLevel && levels.length > 0 ? effortNote : "No effort levels for this model."}
-        </p>
-      </div>
+      {thoughtLevel === null ? null : (
+        <div className="model-picker-effort">
+          <div className="menu-header">Reasoning effort</div>
+          {thoughtLevel && levels.length > 0 ? (
+            <div className="segmented" role="group" aria-label="Reasoning effort" data-picker-list="effort">
+              {levels.map((l) => (
+                <button key={l.value} type="button" aria-pressed={l.value === thoughtLevel.currentValue} title={l.description ?? undefined}
+                  onClick={() => l.value !== thoughtLevel.currentValue && onPick(thoughtLevel.id, l.value)}>{l.name}</button>
+              ))}
+            </div>
+          ) : null}
+          <p className="model-picker-note">
+            {thoughtLevel && levels.length > 0 ? effortNote : "No effort levels for this model."}
+          </p>
+        </div>
+      )}
     </div>
   );
 }
