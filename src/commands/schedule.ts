@@ -92,6 +92,8 @@ const NO_TERMINAL_REASON =
   "an MCP or ACP client, or an unattended run (--yes included). Inside keryx shell, call the " +
   "schedule_create / schedule_resume / schedule_run tool: the operator answers it as a card. Outside keryx shell, run this command in a terminal.";
 
+const DECIDE_ELSEWHERE = "Only the operator decides about a result: run this command in your own terminal, or type /schedules proposals in Keryx Desktop.";
+
 function flagValues(args: readonly string[], flag: string): string[] {
   const out: string[] = [];
   args.forEach((arg, i) => {
@@ -224,6 +226,11 @@ export async function scheduleCommand(args: string[], deps: ScheduleCommandDeps 
   // created or changed only by the operator, at a terminal or through the shell's
   // card. `--yes` from an agent's shell would skip that card, so it is refused.
   if (sub !== undefined && OPERATOR_ONLY.has(sub) && (deps.env ?? process.env)["KERYX_TOOL_CALL"] === "1") {
+    if (sub === "publish" || sub === "discard") {
+      console.error(`keryx schedule ${sub}: refused inside an agent's shell (KERYX_TOOL_CALL=1). ${DECIDE_ELSEWHERE}`);
+      process.exitCode = 1;
+      return;
+    }
     console.error(
       `keryx schedule ${sub}: refused inside an agent's shell (KERYX_TOOL_CALL=1). A schedule is created or changed only by ` +
         "the operator. Inside keryx shell, call the schedule_create / schedule_resume / schedule_run / schedule_pause / schedule_remove tool: the operator answers it as a card. Outside keryx shell, run this command in a terminal.",
@@ -234,7 +241,7 @@ export async function scheduleCommand(args: string[], deps: ScheduleCommandDeps 
   if (sub !== undefined && NEEDS_TERMINAL.has(sub) && !args.includes("--help")) {
     const terminal = deps.isTerminal ?? (process.stdin.isTTY === true && process.stdout.isTTY === true);
     if (!terminal) {
-      console.error(`keryx schedule ${sub}: ${NO_TERMINAL_REASON}`);
+      console.error(`keryx schedule ${sub}: ${sub === "publish" ? `needs an interactive terminal on both stdin and stdout. ${DECIDE_ELSEWHERE}` : NO_TERMINAL_REASON}`);
       process.exitCode = 1;
       return;
     }
