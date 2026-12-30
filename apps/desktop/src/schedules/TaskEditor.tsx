@@ -15,7 +15,7 @@ import type { ChatTask } from "./discuss";
 import { RunRows, type TaskRun } from "./RunRows";
 import type { ScheduleRequester } from "./SchedulesView";
 import {
-  CHECK_MAX, GITHUB_ACCESS, INTERPRETERS, PROMPT_MAX, TEMPLATES, formErrors, formOf, modelNote, newForm, overlapNote, requestOf, withTemplate, type FieldErrors, type TaskForm,
+  CHECK_MAX, GITHUB_ACCESS, INTERPRETERS, PROMPT_MAX, TEMPLATES, WORK_KINDS, formErrors, formOf, modelNote, newForm, overlapNote, requestOf, withSource, withTemplate, withWork, type FieldErrors, type TaskForm,
 } from "./taskForm";
 import { TimingFields } from "./TimingFields";
 import { timingPhrase } from "./timing";
@@ -115,7 +115,7 @@ export function TaskEditor(props: Props) {
     setForm((current) => ({ ...current, ...change }));
     setShown((errors) => {
       const left = { ...errors };
-      for (const key of Object.keys(change)) delete left[({ timing: "when", model: "model", effort: "model", tools: "repos", network: "domains", checkScript: "check" } as Record<string, keyof FieldErrors>)[key] ?? (key as keyof FieldErrors)];
+      for (const key of Object.keys(change)) delete left[({ timing: "when", model: "model", effort: "model", tools: "repos", network: "domains", checkScript: "check", workSources: "work" } as Record<string, keyof FieldErrors>)[key] ?? (key as keyof FieldErrors)];
       return left;
     });
   };
@@ -136,7 +136,7 @@ export function TaskEditor(props: Props) {
 
   const draft = (trial: boolean) => {
     const taken = projects.find((entry) => entry.path === form.project)?.schedules.map((entry) => entry.name) ?? [];
-    const errors = formErrors(form, editing ? [] : taken, base);
+    const errors = formErrors(form, editing ? [] : taken);
     setShown(errors);
     if (Object.keys(errors).length > 0) return;
     void act(trial ? "test" : "save", async () => {
@@ -234,6 +234,12 @@ export function TaskEditor(props: Props) {
           <div className="schedules-main">
             {isTask ? (
               <section className="schedules-card" aria-label="What to do">
+                <div className="segmented schedules-kind" role="group" aria-label="Kind of task">
+                  {([[false, "Write a report"], [true, "Work on code"]] as const).map(([work, label]) => (
+                    <button key={label} type="button" aria-pressed={form.work === work} onClick={() => set(withWork(form, work, projects.find((entry) => entry.path === form.project)))}>{label}</button>
+                  ))}
+                </div>
+                {form.work ? <WorkFields form={form} errors={shown} set={set} /> : (
                 <div className="schedules-templates" role="group" aria-label="Start from a template">
                   <span className="field-hint">Start from a template</span>
                   {TEMPLATES.map((template) => (
@@ -244,11 +250,12 @@ export function TaskEditor(props: Props) {
                     }}>{template.label}</Button>
                   ))}
                 </div>
-                <SettingsField label="What to do" error={shown.prompt}
+                )}
+                <SettingsField label={form.work ? "Notes for the agent (optional)" : "What to do"} error={shown.prompt}
                   hint={<span className="schedules-count"><span>Write as you would in a chat: paragraphs, lists and quotes are kept.</span>
                     <span data-over={form.prompt.length > PROMPT_MAX || undefined}>{form.prompt.length.toLocaleString("en-US")} / {PROMPT_MAX.toLocaleString("en-US")}</span></span>}>
-                  {(control) => <textarea {...control} className="schedules-prompt" rows={14} value={form.prompt} spellCheck
-                    placeholder="Look at the open pull requests and tell me which ones wait for me." onChange={(e) => set({ prompt: e.target.value })} />}
+                  {(control) => <textarea {...control} className="schedules-prompt" rows={form.work ? 5 : 14} value={form.prompt} spellCheck data-notes={form.work || undefined}
+                    placeholder={form.work ? "Run the tests before you finish. Do not touch the generated files." : "Look at the open pull requests and tell me which ones wait for me."} onChange={(e) => set({ prompt: e.target.value })} />}
                 </SettingsField>
                 {editing ? null : (
                   <div className="schedules-pair">
@@ -296,19 +303,19 @@ export function TaskEditor(props: Props) {
                   loadError={props.modelsError} onRetry={props.onRetryModels}
                   // Levels belong to a model: another one starts with its own default.
                   onPick={(provider, model) => set({ provider, model, effort: undefined })} onEffort={(effort) => set({ effort })} />
-                <ModelField label="If it does not answer" value={form.fallback ?? { provider: "", model: "" }} empty="No second model" models={models?.models} error={shown.fallback}
+                {form.work ? null : <ModelField label="If it does not answer" value={form.fallback ?? { provider: "", model: "" }} empty="No second model" models={models?.models} error={shown.fallback}
                   hint={form.fallback ? "Starts the task again, with the same time limit." : undefined}
-                  onPick={(provider, model) => set({ fallback: { provider, model } })} onClear={() => set({ fallback: undefined })} />
-                <SettingsField label="Stop a run after, minutes" error={shown.maxMinutes} hint={overlapNote(form)}>
+                  onPick={(provider, model) => set({ fallback: { provider, model } })} onClear={() => set({ fallback: undefined })} />}
+                <SettingsField label={form.work ? "Stop work on one item after, minutes" : "Stop a run after, minutes"} error={shown.maxMinutes} hint={overlapNote(form)}>
                   {(control) => <input {...control} type="number" min={1} step={1} className="schedules-short" value={form.maxMinutes} onChange={(e) => set({ maxMinutes: e.target.value })} />}
                 </SettingsField>
               </section>
               <section className="schedules-card" aria-label="Access">
                 <AccessFields form={form} errors={shown} set={set} />
               </section>
-              <section className="schedules-card" aria-label="Check first">
+              {form.work ? null : <section className="schedules-card" aria-label="Check first">
                 <CheckFields form={form} program={editing?.schedule.request.gate?.command} error={shown.check} set={set} />
-              </section>
+              </section>}
             </div>
           ) : null}
         </div>
@@ -402,10 +409,15 @@ function AccessFields({ form, errors, set }: { form: TaskForm; errors: FieldErro
       <SettingsField label="Commands" hint={commands.help}>
         {(control) => (
           <select {...control} value={form.commands} onChange={(e) => set({ commands: e.target.value as TaskForm["commands"] })}>
-            {COMMANDS.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
+            {COMMANDS.filter((entry) => !form.work || entry.value !== "ask").map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
           </select>
         )}
       </SettingsField>
+      {form.work ? 
+        <SettingsField label="Repository" error={errors.repos} hint="Where the task looks for work, with your GitHub account. Its commands have no network.">
+          {(control) => <input {...control} type="text" value={form.repos} placeholder="owner/name" spellCheck={false} onChange={(e) => set({ repos: e.target.value })} />}
+        </SettingsField>
+       : <>
       <SettingsField label="Network for commands">
         {(control) => (
           <select {...control} value={form.network} onChange={(e) => set({ network: e.target.value as TaskForm["network"] })}>
@@ -439,6 +451,46 @@ function AccessFields({ form, errors, set }: { form: TaskForm; errors: FieldErro
           {(control) => <input {...control} type="text" value={form.repos} placeholder="owner/name" spellCheck={false} onChange={(e) => set({ repos: e.target.value })} />}
         </SettingsField>
       ) : null}
+      </>}
+    </>
+  );
+}
+
+/** What a task that works on code looks for, and what it may send by itself. */
+function WorkFields({ form, errors, set }: { form: TaskForm; errors: FieldErrors; set: (change: Partial<TaskForm>) => void }) {
+  return (
+    <>
+      <fieldset className="field">
+        <legend className="field-label">What to work on</legend>
+        {WORK_KINDS.map(({ source, label }) => (
+          <label key={source} className="field-check">
+            <input type="checkbox" checked={form.workSources.includes(source)} onChange={(e) => set(withSource(form, source, e.target.checked))} />
+            {label}
+          </label>
+        ))}
+        {errors.work ? <span className="field-error" role="alert">{errors.work}</span> : null}
+      </fieldset>
+      <div className="schedules-pair">
+        <SettingsField label="Items in one run" error={errors.workMax} hint="When nothing is new, the model is not started.">
+          {(control) => <input {...control} type="number" min={1} max={10} step={1} className="schedules-short" value={form.workMax} onChange={(e) => set({ workMax: e.target.value })} />}
+        </SettingsField>
+        {form.workSources.includes("issues") ? (
+          <SettingsField label="Only issues with the label" hint="Empty for all issues assigned to you.">
+            {(control) => <input {...control} type="text" value={form.workLabel} spellCheck={false} onChange={(e) => set({ workLabel: e.target.value })} />}
+          </SettingsField>
+        ) : null}
+      </div>
+      <fieldset className="field schedules-allow">
+        <legend className="field-label">May do without asking me</legend>
+        {WORK_KINDS.map(({ source, permission }) => permission ? (
+          <label key={permission.id} className="field-check">
+            <input type="checkbox" disabled={!form.workSources.includes(source)} checked={form.workAllow.includes(permission.id)}
+              onChange={(e) => set({ workAllow: e.target.checked ? [...form.workAllow, permission.id] : form.workAllow.filter((id) => id !== permission.id) })} />
+            {permission.label}
+          </label>
+        ) : null)}
+        <span className="field-hint">Everything else waits for you on the Schedules screen. The task never merges, never pushes to the default branch, and never opens a pull request without you.</span>
+      </fieldset>
     </>
   );
 }

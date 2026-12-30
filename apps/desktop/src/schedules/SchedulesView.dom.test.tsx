@@ -61,7 +61,7 @@ async function open(props: Partial<React.ComponentProps<typeof SchedulesView>> =
       case "draft": return { card: [`Schedule "${r.request.name}"`, `prompt: ${r.request.prompt}`], digest: "d1" };
       case "confirm": return { name: r.request.name, paused: r.trial === true, started: r.trial === true };
       case "run-detail": return { run: {}, report: { text: "- outcome: ok\n\n## Report\n\nAll **green**.", truncated: false }, log: { text: "", truncated: false, missing: "no log" } };
-      default: return { name: r.name };
+      default: return { name: "name" in r ? r.name : "" };
     }
   }) as never;
   await React.act(async () => root.render(null));
@@ -332,4 +332,66 @@ test("a project Desktop does not know yet is read for the chat's task", async ()
   await open({ chatTask: { ...task, draft: { ...task.draft, project: "/work/new" } } });
   expect(host.querySelector('[data-schedules="opening"]')).not.toBeNull();
   expect(asked.filter((r) => r.action === "list").at(-1)).toMatchObject({ projects: ["/work/new", ORCHARD, "/work/greenhouse", "/work/broken"] });
+});
+
+async function check(label: string) {
+  const box = [...host.querySelectorAll("label.field-check")].find((l) => l.textContent?.trim() === label)?.querySelector("input");
+  if (!box) throw new Error(`no checkbox "${label}"`);
+  if (box.disabled) throw new Error(`"${label}" is disabled`);
+  await React.act(async () => box.click());
+}
+
+test("a task that works on code asks for what it may send, and starts with nothing allowed", async () => {
+  await open();
+  await press("New task");
+  await press("Work on code");
+  expect(host.textContent).not.toContain("Network for commands");
+  expect(host.querySelectorAll(".schedules-allow input:disabled").length).toBe(2);
+  await check("Repair my open pull requests: conflicts, failed CI, review comments");
+  await check("Review pull requests that ask for my review");
+  await check("Publish reviews as comments in my name");
+  await type("Name", "my-prs");
+  await press("Save");
+  const draft = asked.find((r) => r.action === "draft");
+  expect(draft).toMatchObject({ request: { name: "my-prs", prompt: "", permissionMode: "trust", network: "off", work: { sources: ["prs", "reviews"], maxItems: 3, allow: ["publish-reviews"] } } });
+});
+
+const waiting = { id: "r1", schedule: "my-prs", kind: "pr-fix" as const, number: 12, title: "Prune early", url: "https://github.com/octocat/orchard/pull/12", reason: "CI failed", summary: "Fixed the lint error", at: "2026-01-03T10:00:00Z" };
+
+test("a waiting result is shown whole and sent only by its button, with the digest that was shown", async () => {
+  // Also for a project that has no tasks any more.
+  projects = [{ ...data()[0]!, schedules: [], results: [waiting] }];
+  answers = { "result-card": () => ({ title: "Push the fix to #12", card: ["branch: early", "+ the whole diff"], digest: "c1" }), "result-publish": () => { projects = [{ ...projects[0]!, results: [] }]; return {}; } };
+  await open();
+  expect(host.textContent).toContain("#12 Prune early");
+  await press("Review");
+  expect(dialog()).toContain("+ the whole diff");
+  expect(actions()).toEqual(["result-card"]);
+  await press("Push the fix");
+  expect(asked.find((r) => r.action === "result-publish")).toEqual({ action: "result-publish", project: ORCHARD, id: "r1", digest: "c1" });
+  expect(dialog()).toBe("");
+  expect(host.textContent).not.toContain("#12 Prune early");
+});
+
+test("a result that can no longer be sent says why and can only be dropped, after a yes", async () => {
+  projects = [{ ...data()[0]!, results: [waiting] }];
+  answers = { "result-card": () => { throw new ScheduleRefusal(["The pull request has new commits."]); } };
+  await open();
+  await press("Review");
+  expect(dialog()).toContain("The pull request has new commits.");
+  expect(buttons("Push the fix")[0]!.disabled).toBe(true);
+  await press("Drop");
+  expect(actions()).toEqual(["result-card"]);
+  await press("Drop it");
+  expect(actions()).toEqual(["result-card", "result-discard"]);
+});
+
+test("a refused send takes the card away: it has to be read again", async () => {
+  projects = [{ ...data()[0]!, results: [waiting] }];
+  answers = { "result-card": () => ({ title: "Push", card: ["diff"], digest: "c1" }), "result-publish": () => { throw new ScheduleRefusal(["It changed since it was shown."]); } };
+  await open();
+  await press("Review");
+  await press("Push the fix");
+  expect(dialog()).toContain("It changed since it was shown.");
+  expect(buttons("Push the fix")[0]!.disabled).toBe(true);
 });

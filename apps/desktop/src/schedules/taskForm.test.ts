@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { DesktopSchedule, DesktopScheduleProject, DesktopTaskRequest } from "../platform/schedules";
-import { TEMPLATES, formErrors, formOf, modelNote, newForm, overlapNote, requestOf, withTemplate, type TaskForm } from "./taskForm";
+import { TEMPLATES, formErrors, formOf, modelNote, newForm, overlapNote, requestOf, withSource, withTemplate, withWork, type TaskForm } from "./taskForm";
 
 const project: DesktopScheduleProject = { path: "/work/orchard", repos: ["octocat/orchard", "fork/orchard"], schedules: [] };
 const filled: TaskForm = { ...newForm(project, { provider: "deepseek", model: "chat" }), name: "daily", prompt: "Look.\n\n- \"quoted\"\tand don't trim\n" };
@@ -46,11 +46,30 @@ test("every field that needs work is named", () => {
   expect(formErrors({ ...filled, prompt: "x".repeat(20_001) }).prompt).toContain("20,000");
 });
 
-test("a schedule that works on code keeps what it may send, and needs no notes", () => {
-  const work = { sources: ["prs"], maxItems: 3, allow: ["push-fixes"] } as const;
-  const base = { ...requestOf(filled), prompt: "", work };
-  expect(formErrors({ ...filled, prompt: "" }, [], base).prompt).toBeUndefined();
-  expect(requestOf({ ...filled, prompt: "" }, base)).toMatchObject({ prompt: "", work });
+test("a task that works on code survives opening and saving, and needs no notes", () => {
+  const base: DesktopTaskRequest = {
+    ...requestOf(filled), prompt: "", permissionMode: "trust", tools: ["gh.pr.view"], repos: ["octocat/orchard"],
+    work: { sources: ["prs", "issues"], issueLabel: "agent", maxItems: 4, allow: ["push-fixes"] },
+  };
+  const form = formOf(project, stored(base));
+  expect(formErrors(form)).toEqual({});
+  expect(requestOf(form, base)).toEqual(base);
+  expect(Object.keys(formErrors({ ...form, workSources: [], workMax: "11" })).sort()).toEqual(["work", "workMax"]);
+  // The label belongs to issues, and a second model to reports.
+  expect(requestOf({ ...form, ...withSource(form, "issues", false), fallback: { provider: "p", model: "m" } }, base)).toEqual({ ...base, work: { sources: ["prs"], maxItems: 4, allow: ["push-fixes"] } });
+});
+
+test("work on code starts with nothing allowed, and giving up a kind of work gives up its permission", () => {
+  const form = withWork({ ...filled, network: "full", tools: ["gh.pr.list"], check: true }, true, project);
+  expect(form).toMatchObject({ workAllow: [], commands: "trust", maxMinutes: "30" });
+  const both = { ...form, ...withSource(form, "reviews", true) };
+  const request = requestOf(both);
+  expect(request).toMatchObject({ network: "off", work: { sources: ["reviews"], maxItems: 3, allow: [] } });
+  expect(Object.keys(request).filter((field) => ["tools", "gate", "domains"].includes(field))).toEqual([]);
+  expect(withSource({ ...both, workAllow: ["publish-reviews"] }, "reviews", false)).toEqual({ workSources: [], workAllow: [] });
+  const report = withWork(both, false, project);
+  expect(report).toMatchObject({ commands: "ask", maxMinutes: "10" });
+  expect(requestOf(report, request).work).toBeUndefined();
 });
 
 test("a template fills the prompt, the time and the access, and keeps a name that was typed", () => {
@@ -67,6 +86,8 @@ test("says when a run can last into the next one", () => {
   expect(overlapNote({ ...often, maxMinutes: "9" })).toBeUndefined();
   // A second model starts again, so the two together take twice as long.
   expect(overlapNote({ ...often, maxMinutes: "9", fallback: { provider: "p", model: "m" } })).toContain("18 min");
+  // Work on code has that time for each of its items.
+  expect(overlapNote({ ...often, maxMinutes: "9", work: true, workMax: "3" })).toContain("27 min");
 });
 
 test("the price is the model's, and a model that is not connected is said to be so", () => {

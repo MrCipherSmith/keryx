@@ -87,6 +87,23 @@ export interface DesktopSchedule {
   readonly runs: readonly DesktopScheduleRun[];
 }
 
+/** What a task that works on code prepared and did not send. It waits for the operator. */
+export interface DesktopWaitingResult {
+  readonly id: string;
+  /** The task that prepared it. */
+  readonly schedule: string;
+  readonly kind: "pr-fix" | "issue-fix" | "review";
+  /** Of the pull request or the issue. */
+  readonly number: number;
+  readonly title: string;
+  readonly url: string;
+  /** Why the task picked it. */
+  readonly reason: string;
+  /** What the agent says it did, in lines. */
+  readonly summary: string;
+  readonly at: string;
+}
+
 export interface DesktopScheduleProject {
   readonly path: string;
   /** Why this project's schedules could not be read. The other projects are still answered. */
@@ -94,6 +111,10 @@ export interface DesktopScheduleProject {
   /** `owner/name` of the project's GitHub remotes, `origin` first. */
   readonly repos: readonly string[];
   readonly schedules: readonly DesktopSchedule[];
+  /** Results that wait for the operator, newest first. Absent in an answer of an older keryx. */
+  readonly results?: readonly DesktopWaitingResult[];
+  /** Why some results are not listed. */
+  readonly resultsError?: string;
 }
 
 export interface DesktopScheduleModel {
@@ -105,6 +126,12 @@ export interface DesktopScheduleModel {
   /** Reasoning effort levels a task may name for the model, lowest first; empty when it has none or they are unknown. */
   readonly efforts: readonly NonNullable<DesktopTaskRequest["effort"]>[];
   readonly rates?: { readonly inputUsdPerMTok: number; readonly outputUsdPerMTok: number };
+}
+
+/** One waiting result in one project. */
+interface ResultTarget {
+  readonly project: string;
+  readonly id: string;
 }
 
 /** A schedule in one project. */
@@ -127,6 +154,11 @@ export type ScheduleDesktopRequest =
   | ({ readonly action: "draft" } & ScheduleDraftInput)
   /** `digest` is the draft's: a draft that came out differently is refused, so only what was shown is stored. */
   | ({ readonly action: "confirm"; readonly digest: string; readonly trial?: boolean } & ScheduleDraftInput)
+  /** Everything that publishing the result would send. */
+  | ({ readonly action: "result-card" } & ResultTarget)
+  /** `digest` is the card's: when GitHub or the result changed since, nothing is sent. */
+  | ({ readonly action: "result-publish"; readonly digest: string } & ResultTarget)
+  | ({ readonly action: "result-discard" } & ResultTarget)
   | ({ readonly action: "pause" | "resume" | "remove" | "run" } & Target);
 
 export interface DesktopRunSection {
@@ -141,6 +173,9 @@ export interface ScheduleDesktopAnswers {
   readonly "run-detail": { readonly run: DesktopScheduleRun; readonly report: DesktopRunSection; readonly log: DesktopRunSection };
   readonly draft: { readonly card: readonly string[]; readonly digest: string };
   readonly confirm: { readonly name: string; readonly paused: boolean; readonly started: boolean; readonly note?: string };
+  readonly "result-card": { readonly title: string; readonly card: readonly string[]; readonly digest: string };
+  readonly "result-publish": { readonly url?: string };
+  readonly "result-discard": { readonly id: string };
   readonly pause: { readonly name: string };
   readonly resume: { readonly name: string };
   readonly remove: { readonly name: string };
