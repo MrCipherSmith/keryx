@@ -6,6 +6,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { addProviderAccount } from "../lib/provider-accounts";
+import { saveShellConfig } from "../lib/shell-config";
 import { makeScheduleProvider, providerHasUsableCredential, providerReportsUsage } from "./trigger-dispatch";
 
 const REAL_XDG = process.env.XDG_DATA_HOME;
@@ -56,4 +57,40 @@ test("the draft-time credential check and the schedule provider read an account'
 
   expect("error" in makeScheduleProvider(dispatch, dir)).toBe(false);
   expect("error" in makeScheduleProvider(dispatch)).toBe(true);
+});
+
+test("a schedule's provider runs at the endpoint the user saved for it, and an entry's own baseUrl still wins", async () => {
+  const dir = path.join(ROOT, "config");
+  saveShellConfig(
+    {
+      apiKeys: { DEEPSEEK_API_KEY: "test-only", ANTHROPIC_API_KEY: "test-only" },
+      baseUrls: { deepseek: "https://deepseek.example.test", anthropic: "https://claude.example.test", ollama: "http://127.0.0.1:8" },
+    },
+    dir,
+  );
+  const realFetch = globalThis.fetch;
+  const asked: string[] = [];
+  // No request leaves the machine: each one is recorded and refused.
+  globalThis.fetch = Object.assign(
+    async (input: Parameters<typeof fetch>[0]) => {
+      asked.push(new URL(input instanceof Request ? input.url : String(input)).origin);
+      return new Response("no", { status: 401 });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  try {
+    const run = async (provider: string, baseUrl?: string): Promise<void> => {
+      const built = makeScheduleProvider({ provider, model: "m", ...(baseUrl !== undefined ? { baseUrl } : {}) } as Parameters<typeof makeScheduleProvider>[0], dir);
+      if ("error" in built) throw new Error(built.error);
+      const request = { systemInstruction: "", budget: { maxOutputTokens: 16 }, messages: [{ role: "user", content: "hi" }] } as unknown as Parameters<typeof built.stream>[0];
+      for await (const event of built.stream(request, {} as Parameters<typeof built.stream>[1])) void event;
+    };
+    await run("deepseek");
+    await run("anthropic");
+    await run("ollama");
+    await run("ollama", "http://127.0.0.1:9");
+    expect(asked).toEqual(["https://deepseek.example.test", "https://claude.example.test", "http://127.0.0.1:8", "http://127.0.0.1:9"]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
