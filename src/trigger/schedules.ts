@@ -747,7 +747,9 @@ function cardSections(input: CardInput): CardSection[] {
       lines: [
         tools.length === 0
           ? "granted tools: none"
-          : `granted tools (run by keryx outside the sandbox with YOUR credentials; the model sees only redacted output): ${tools.join(", ")}`,
+          : work !== undefined
+            ? `GitHub access (used by keryx itself, outside the sandbox and with YOUR credentials; the agent gets the redacted text and no GitHub tool): ${tools.join(", ")}`
+            : `granted tools (run by keryx outside the sandbox with YOUR credentials; the model sees only redacted output): ${tools.join(", ")}`,
         ...tools.map((id) => {
           const spec = grantedToolSpec(id);
           return `  - ${id}: ${spec !== undefined ? input.bins[spec.program] ?? "(unresolved)" : "(unknown)"}`;

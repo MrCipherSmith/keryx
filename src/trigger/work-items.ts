@@ -32,6 +32,7 @@ export interface PrFixItem {
   readonly key: string;
   readonly number: number;
   readonly title: string;
+  readonly body: string;
   readonly url: string;
   readonly head: string;
   readonly headBranch: string;
@@ -79,7 +80,7 @@ export const WORK_QUERY = `query($owner:String!,$name:String!,$prs:String!,$issu
   viewer { login databaseId }
   repository(owner:$owner,name:$name) { nameWithOwner defaultBranchRef { name target { oid } } }
   prs: search(query:$prs,type:ISSUE,first:30) @include(if:$withPrs) { nodes { ... on PullRequest {
-    number title url state isCrossRepository headRefName headRefOid baseRefName baseRefOid mergeable author { login }
+    number title body url state isCrossRepository headRefName headRefOid baseRefName baseRefOid mergeable author { login }
     commits(last:1) { nodes { commit { statusCheckRollup { state } } } }
     reviewThreads(first:50) { nodes { id isResolved isOutdated path line comments(first:1) { totalCount nodes { author { login } } } last: comments(last:1) { nodes { id body author { login } authorAssociation } } } }
     reviews(last:20) { nodes { id state body author { login } authorAssociation commit { oid } } }
@@ -166,7 +167,7 @@ function prItem(pr: Raw, viewer: string, defaultBranch: string, counts: (note: F
   const causes = [...(conflict ? ["conflict"] : []), ...(ci ? ["ci"] : []), ...feedback.map((note) => note.id)];
   return {
     kind: "pr-fix", key: `pr-fix:${number}:${head}:${digest(causes)}`,
-    number, title: text(pr["title"]), url: text(pr["url"]), head, headBranch, base, baseBranch, conflict, ci, feedback,
+    number, title: text(pr["title"]), body: text(pr["body"]).slice(0, 16_000), url: text(pr["url"]), head, headBranch, base, baseBranch, conflict, ci, feedback,
   };
 }
 

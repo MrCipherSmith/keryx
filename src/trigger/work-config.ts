@@ -23,7 +23,11 @@ export const WORK_MAX_ITEMS = 10;
 /** Per item. A fix that runs the project's tests needs longer than a report. */
 export const WORK_DEFAULT_MAX_SECONDS = 1800;
 
-/** The read-only tools the working agent gets. Granting them is also what pins the `gh` binary keryx itself uses. */
+/**
+ * Granting these pins the `gh` binary keryx itself uses. The working agent does not get them: their answer is
+ * external content, and after it an unattended turn may not write a file or run a command any more, so an agent
+ * that looked up its own pull request could no longer fix it. What GitHub says is in its prompt instead.
+ */
 export const WORK_TOOL_IDS: readonly string[] = ["gh.pr.view", "gh.issue.view"];
 
 export interface WorkConfig {
