@@ -4,6 +4,7 @@ import { AcpClient } from "../acp/client";
 import type { LoginChallenge, ProviderInfo } from "../acp/providers";
 import type { ProvidersApi } from "./ProvidersDialog";
 import { registerDom, unregisterDom } from "../test/dom";
+import { waitFor } from "./testWait";
 
 let root: Root;
 let host: HTMLElement;
@@ -138,12 +139,15 @@ for (const name of ["connect", "search-provider"]) {
   test(`a silent ACP ${name} reply times out and Retry ignores its late answer`, async () => {
     const messages: { id: number; method: string }[] = [];
     const client = new AcpClient({ send: async (line) => { messages.push(JSON.parse(line)); } });
+    // Only the first list request is cut short: the retry must still be loading when the late answer arrives.
+    let cutShort = true;
     const transport: ProvidersApi = { ...api(), request: <T,>(method: string, params?: unknown, timeoutMs?: number) =>
-      client.request<T>(method, params, timeoutMs === undefined ? undefined : 15) };
+      client.request<T>(method, params, timeoutMs !== undefined && cutShort ? 15 : timeoutMs) };
     try {
       await open(name, "", transport);
-      await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+      await waitFor(() => document.querySelector('[role="alert"]'), act);
       expect(document.querySelector('[role="alert"]')?.textContent).toContain("Loading providers timed out.");
+      cutShort = false;
       await click(button("Retry"));
       const method = name === "connect" ? "_keryx/providers/list" : "_keryx/search_providers/list";
       const requests = messages.filter(message => message.method === method);
