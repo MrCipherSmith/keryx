@@ -342,6 +342,15 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
       "  keryx review attach|start|ingest|status|complete\n",
       "  keryx review attach|start|ingest|status|complete|release\n",
     ],
+    // `keryx schedule edit` joins the existing schedule usage and summary lines.
+    [
+      "  keryx schedule add|list|show|pause|resume|run|remove\n",
+      "  keryx schedule add|edit|list|show|pause|resume|run|remove\n",
+    ],
+    [
+      "  schedule  Scheduled agent tasks in the background: create (with confirmation), list, pause, resume, remove\n",
+      "  schedule  Scheduled agent tasks in the background: create and edit (with confirmation), list, pause, resume, remove\n",
+    ],
   ];
 
   test("the flat --help block is the pre-flow fixture plus exactly those lines, nothing else", async () => {
