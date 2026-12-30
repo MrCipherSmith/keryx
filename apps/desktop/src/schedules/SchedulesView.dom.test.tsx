@@ -237,7 +237,7 @@ test("a new task runs in a project session; what it may send is ticked one by on
   await press("Save");
   const drafts = () => asked.filter((r) => r.action === "draft").map((r) => (r as { request: object }).request);
   expect(drafts()[0]).toMatchObject({ session: { allow: ["post-comments"] }, maxSeconds: 1800 });
-  expect(drafts()[0]).not.toHaveProperty("permissionMode");
+  expect("permissionMode" in drafts()[0]!).toBe(false);
   await press("Cancel");
   const place = [...host.querySelectorAll("select")].find((entry) => [...entry.options].some((option) => option.value === "sandbox"))!;
   await React.act(async () => {
@@ -247,7 +247,7 @@ test("a new task runs in a project session; what it may send is ticked one by on
   expect(host.textContent).toContain("Network for commands");
   await press("Save");
   expect(drafts()[1]).toMatchObject({ permissionMode: "ask", network: "off", maxSeconds: 600 });
-  expect(drafts()[1]).not.toHaveProperty("session");
+  expect("session" in drafts()[1]!).toBe(false);
 });
 
 test("a second model is chosen and taken away", async () => {
