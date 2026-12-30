@@ -43,12 +43,13 @@ Your message is saved when its turn starts. If the app or `keryx` is closed duri
 
 ## Choose the model
 
-The chips under the message box set this session's permission mode, provider, model and reasoning effort.
+The first chip under the message box sets this session's [permission mode](approvals.md#permission-modes). The second one shows the model and its reasoning effort, and opens one window for the provider, the model and the effort.
 
-- **Provider.** **Add or manage providers…** opens the list of connected providers, where you can add one, or a second account of the same type.
-- **Model.** The menu has a search box and a **Free only** checkbox. `/model` opens the same menu, and `/model <name>` switches at once.
-- **Reasoning effort.** Lists **Off** and the levels the selected model accepts. The choice applies from the next turn and is remembered for new sessions. A model with no known levels shows no chip.
-- **Permission mode.** See [Approvals and questions](approvals.md#permission-modes).
+- **Provider.** The column on the left. Choosing a provider shows its models; the session changes only when you choose a model. **Add or manage…** opens the list of connected providers, where you can add one, or a second account of the same type.
+- **Model.** The search looks through the models of every provider, and **Free only** keeps the free ones. `/model` opens the same window, and `/model <name>` switches at once.
+- **Reasoning effort.** The row at the bottom lists **Off** and the levels the selected model accepts. The choice applies from the next turn and is remembered for new sessions.
+
+The window stays open after a choice, so you can set the model and then its effort. Press Esc or click outside to close it.
 
 To let each kind of work use a model of its own, see [model tiers in Settings](settings.md#routing).
 

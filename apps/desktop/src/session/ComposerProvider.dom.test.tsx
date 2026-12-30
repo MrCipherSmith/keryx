@@ -45,68 +45,120 @@ function mount(calls: string[]) {
       }),
     );
 }
-const items = () => Array.from(document.querySelectorAll<HTMLElement>('[role^="menuitem"]'));
-const names = () => items().map((e) => (e.textContent ?? "").replace(/\s+/g, ""));
 const click = (el: Element) => act(() => (el as HTMLElement).click());
-const providerChip = () => host.querySelector<HTMLElement>('button[aria-label="Provider"]')!;
-const modelChip = () => host.querySelector<HTMLElement>('button[title="Model for this session"]')!;
-
-test("providers come from the model options; the last item opens the providers dialog", async () => {
-  const calls: string[] = [];
-  await act(() => mount(calls)(modelOption("anthropic/sonnet")));
-  expect(providerChip().textContent).toContain("anthropic");
-  await click(providerChip());
-  expect(names()).toEqual(["anthropic", "grok", "Addormanageproviders…"]);
-  await click(items()[2]!);
-  expect(calls).toEqual(["providers"]);
-});
-
-test("choosing a provider switches model (first, then the remembered one) and the model menu is narrowed", async () => {
-  const calls: string[] = [];
-  const render = mount(calls);
-  await act(() => render(modelOption("anthropic/opus")));
-  await click(modelChip());
-  expect(names().length).toBe(2);
-  expect(names().some((n) => n.startsWith("grok-4"))).toBe(false);
-  await click(modelChip()); // toggle closed
-  await click(providerChip());
-  await click(items().find((e) => e.textContent?.includes("grok"))!);
-  expect(calls).toEqual(["model=grok/grok-4"]);
-  await act(() => render(modelOption("grok/grok-4")));
-  await click(providerChip());
-  await click(items().find((e) => e.textContent?.includes("anthropic"))!);
-  expect(calls.at(-1)).toBe("model=anthropic/opus"); // last used, not the first
-});
-
-test("a config_option_update refreshes the selector; a lone provider is still listed", async () => {
-  const calls: string[] = [];
-  const render = mount(calls);
-  await act(() => render(modelOption("anthropic/sonnet", [opt("anthropic", "sonnet")])));
-  await click(providerChip());
-  expect(names()).toEqual(["anthropic", "Addormanageproviders…"]);
-});
-
+const chip = () => host.querySelector<HTMLElement>('button[aria-label^="Model:"]')!;
+const picker = () => document.querySelector<HTMLElement>(".model-picker");
+const rows = (group: string) => Array.from(document.querySelectorAll<HTMLElement>(`.model-picker [aria-label="${group}"] button`));
+const names = (group: string) => rows(group).map((e) => (e.textContent ?? "").trim());
+const pressed = (group: string) => rows(group).filter((e) => e.getAttribute("aria-pressed") === "true").map((e) => (e.textContent ?? "").trim());
+const row = (group: string, name: string) => rows(group).find((e) => e.textContent?.trim() === name)!;
+const search = () => document.querySelector<HTMLInputElement>('input[aria-label="Search models"]')!;
 const type = (el: HTMLInputElement, value: string) =>
   act(() => {
     Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(el, value);
     el.dispatchEvent(new window.Event("input", { bubbles: true }));
   });
+const key = (el: Element, name: string) =>
+  act(() => void el.dispatchEvent(new window.KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }) as unknown as Event));
 
-test("the model menu is searched by text and narrowed to free models", async () => {
+test("one chip opens provider and model together; the last provider row opens the providers dialog", async () => {
+  const calls: string[] = [];
+  await act(() => mount(calls)(modelOption("anthropic/sonnet")));
+  expect(chip().textContent).toContain("sonnet");
+  expect(chip().getAttribute("aria-label")).toBe("Model: anthropic · sonnet");
+  expect(host.querySelector('button[aria-label="Provider"]')).toBeNull();
+  await click(chip());
+  expect(names("Provider")).toEqual(["anthropic", "grok", "Add or manage…"]);
+  expect(names("Model")).toEqual(["sonnet", "opus"]);
+  expect(pressed("Model")).toEqual(["sonnet"]);
+  await click(row("Provider", "Add or manage…"));
+  expect(calls).toEqual(["providers"]);
+  expect(picker()).toBeNull();
+});
+
+test("a provider only narrows the list; the session changes when a model is picked, and the picker stays open", async () => {
+  const calls: string[] = [];
+  const render = mount(calls);
+  await act(() => render(modelOption("anthropic/opus")));
+  await click(chip());
+  await click(row("Provider", "grok"));
+  expect(calls).toEqual([]);
+  expect(pressed("Provider")).toEqual(["grok"]);
+  expect(names("Model")).toEqual(["grok-4"]);
+  await click(row("Model", "grok-4"));
+  expect(calls).toEqual(["model=grok/grok-4"]);
+  await act(() => render(modelOption("grok/grok-4")));
+  expect(picker()).not.toBeNull();
+  expect(pressed("Model")).toEqual(["grok-4"]);
+  // The model already in use is not sent again.
+  await click(row("Model", "grok-4"));
+  expect(calls).toHaveLength(1);
+  // A new opening starts at the provider in use.
+  await click(chip());
+  expect(picker()).toBeNull();
+  await act(() => render(modelOption("anthropic/opus")));
+  await click(chip());
+  expect(pressed("Provider")).toEqual(["anthropic"]);
+  await click(chip());
+});
+
+test("a config_option_update refreshes the picker; a provider that is gone falls back to the one in use", async () => {
+  const render = mount([]);
+  await act(() => render(modelOption("anthropic/sonnet")));
+  await click(chip());
+  await click(row("Provider", "grok"));
+  await act(() => render(modelOption("anthropic/sonnet", [opt("anthropic", "sonnet")])));
+  expect(names("Provider")).toEqual(["anthropic", "Add or manage…"]);
+  expect(names("Model")).toEqual(["sonnet"]);
+  await click(chip());
+});
+
+test("the search covers every provider and names each row's; Free only narrows to free models", async () => {
   const flagged = { ...opt("openrouter", "vendor/priced-zero"), _meta: { keryx: { free: true } } };
   const options = [opt("openrouter", "vendor/paid"), opt("openrouter", "vendor/small:free"), flagged, opt("grok", "grok-4")];
   await act(() => mount([])(modelOption("openrouter/vendor/paid", options)));
-  await click(modelChip());
-  const search = document.querySelector<HTMLInputElement>('input[aria-label="Search models"]')!;
-  expect(document.activeElement).toBe(search);
-  expect(names().length).toBe(3);
-  await type(search, "small vendor");
-  expect(names()).toEqual(["vendor/small:freeopenrouterfree"]);
-  await type(search, "");
-  await click(document.querySelector('.menu input[type="checkbox"]')!);
-  expect(names().length).toBe(2);
-  await type(search, "paid");
-  expect(names()).toEqual([]);
-  expect(document.querySelector(".menu-footer")?.textContent).toBe("No model matches.");
-  await click(modelChip()); // close
+  await click(chip());
+  expect(document.activeElement).toBe(search());
+  expect(names("Model").length).toBe(3);
+  await type(search(), "grok");
+  expect(names("Model")).toEqual(["grok-4grok"]);
+  expect(pressed("Provider")).toEqual([]);
+  await type(search(), "small vendor");
+  expect(names("Model")).toEqual(["vendor/small:freeopenrouterfree"]);
+  await type(search(), "");
+  await click(document.querySelector('.model-picker input[type="checkbox"]')!);
+  expect(names("Model").length).toBe(2);
+  await type(search(), "paid");
+  expect(names("Model")).toEqual([]);
+  expect(picker()?.textContent).toContain("No model matches.");
+  await click(chip());
+});
+
+test("keyboard: Enter takes the first match and closes, arrows walk the lists, Escape gives focus back to the chip", async () => {
+  const calls: string[] = [];
+  await act(() => mount(calls)(modelOption("anthropic/sonnet")));
+  await click(chip());
+  // With nothing typed Enter must not switch to whichever model is listed first.
+  await key(search(), "Enter");
+  expect(calls).toEqual([]);
+  expect(picker()).toBeNull();
+  await click(chip());
+  await type(search(), "grok");
+  await key(search(), "Enter");
+  expect(calls).toEqual(["model=grok/grok-4"]);
+  expect(picker()).toBeNull();
+
+  await click(chip());
+  await key(search(), "ArrowDown");
+  expect(document.activeElement?.textContent).toBe("sonnet");
+  await key(document.activeElement!, "ArrowDown");
+  expect(document.activeElement?.textContent).toBe("opus");
+  await key(document.activeElement!, "ArrowLeft");
+  expect(document.activeElement).toBe(row("Provider", "anthropic"));
+  await key(document.activeElement!, "ArrowRight");
+  await key(document.activeElement!, "ArrowUp");
+  expect(document.activeElement).toBe(search());
+  await key(search(), "Escape");
+  expect(picker()).toBeNull();
+  expect(document.activeElement).toBe(chip());
 });

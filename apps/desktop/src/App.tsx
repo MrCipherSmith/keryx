@@ -51,7 +51,7 @@ import { SESSION_REVIEW_STOP_UNAVAILABLE, sessionLinkReviewTarget } from "./revi
 import type { ReviewAttemptSummary, ReviewSummary, ReviewsSnapshot } from "../../../src/review/review-entity";
 import { catchUpPlan, updateRoundTurn, type UpdateRoundTurn } from "./review/updateRound";
 import { assertReviewLaunch, assertSessionReviewBudget, reviewContinueTurn, reviewPullRequestUrl, reviewStartTurn } from "./review/reviewTurn";
-import { modelChoices, providerOf } from "./session/Composer";
+import { modelChoices, providerOf } from "./session/modelChoices";
 import { IssuesView } from "./issues/IssuesView";
 import { useIssueWork } from "./issues/IssueWork";
 import { useFlowDraftPage } from "./panels/useFlowDraftPage";

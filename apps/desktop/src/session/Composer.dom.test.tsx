@@ -140,7 +140,8 @@ test("the chip row never overflows: chips shrink and truncate, the hint drops fi
   expect(rule(".composer-bar")).toContain("min-width: 0");
   expect(rule(".chip-btn")).toMatch(/min-width:\s*0/);
   expect(rule(".chip-btn")).toMatch(/flex:\s*0 1 auto/);
-  expect(rule(".chip-model")).toMatch(/min-width:\s*0/);
+  // A small basis, so a long model name truncates before the row wraps.
+  expect(rule(".model-chip")).toMatch(/flex:\s*1000 1 120px/);
   expect(rule(".send-btn")).toContain("margin-left: auto");
   expect(css).toMatch(/@container composer \(max-width: \d+px\) \{ \.composer-hint \{ display: none; \} \}/);
   // the shared .truncate class gives the ellipsis
@@ -174,7 +175,11 @@ test("the send keys are the Send button's tooltip, and the row keeps its text fo
 
 // ---- provider accounts (flow 542) ---------------------------------------------------------------------
 
-test("an account's models show its name on the provider chip and in the menu; the value stays the account id", async () => {
+const pickerRows = (group: string) => Array.from(document.querySelectorAll<HTMLElement>(`.model-picker [aria-label="${group}"] button`));
+const text = (e: HTMLElement) => (e.textContent ?? "").trim();
+const on = (e: HTMLElement) => e.getAttribute("aria-pressed") === "true";
+
+test("an account's models show its name in the chip's description and in the picker; the value stays the account id", async () => {
   await act(() => root.render(null));
   const calls: string[] = [];
   const opt = (provider: string, model: string, description = provider) => ({ value: `${provider}/${model}`, name: model, description });
@@ -192,20 +197,18 @@ test("an account's models show its name on the provider chip and in the menu; th
     onModel: (id: string, value: string) => void calls.push(`${id}=${value}`),
     onProviders: () => void calls.push("providers"),
   })));
-  const chip = host.querySelector<HTMLElement>('button[aria-label="Provider"]')!;
-  expect(chip.textContent).toContain("Work");
-  expect(chip.querySelector(".chip-model")?.getAttribute("title")).toBe("Work");
-  const items = () => Array.from(document.querySelectorAll<HTMLElement>('[role^="menuitem"]'));
-  await act(async () => chip.click());
-  expect(items().map((e) => (e.textContent ?? "").trim())).toEqual(["deepseek", "Work", "Add or manage providers…"]);
-  // TST-R4-W3-F-001: the check follows the provider id, not the label: only the active account's row is checked.
-  const checked = () => items().filter((e) => e.getAttribute("aria-checked") === "true").map((e) => (e.textContent ?? "").trim());
-  expect(checked()).toEqual(["Work"]);
-  await act(async () => items().find((e) => e.textContent?.trim() === "deepseek")!.click());
+  const chip = () => host.querySelector<HTMLElement>('button[aria-label^="Model:"]')!;
+  expect(chip().title).toMatch(/^Work · deepseek-chat/);
+  await act(async () => chip().click());
+  expect(pickerRows("Provider").map(text)).toEqual(["deepseek", "Work", "Add or manage…"]);
+  // TST-R4-W3-F-001: the mark follows the provider id, not the label: only the active account's row has it.
+  expect(pickerRows("Provider").filter(on).map(text)).toEqual(["Work"]);
+  // The list holds the account's own models, found by the account id.
+  expect(pickerRows("Model").map(text)).toEqual(["deepseek-chat", "deepseek-reasoner"]);
+  await act(async () => pickerRows("Provider")[0]!.click());
+  await act(async () => pickerRows("Model")[0]!.click());
   expect(calls).toEqual(["model=deepseek/deepseek-chat"]);
-  // The model menu holds the account's own models, found by the account id.
-  await act(async () => host.querySelector<HTMLElement>('button[title="Model for this session"]')!.click());
-  expect(items().map((e) => e.textContent ?? "").filter((t) => t.includes("deepseek-"))).toHaveLength(2);
+  await act(async () => chip().click());
 
   // A renamed first account (value keeps the type id, description is its name) is the checked row too,
   // and two accounts sharing a label are told apart by id.
@@ -219,11 +222,9 @@ test("an account's models show its name on the provider chip and in the menu; th
     onModel: () => {},
     onProviders: () => {},
   })));
-  const chip2 = host.querySelector<HTMLElement>('button[aria-label="Provider"]')!;
-  expect(chip2.textContent).toContain("Main");
-  await act(async () => chip2.click());
-  const rows = items().filter((e) => e.getAttribute("role") === "menuitemradio");
-  expect(rows.map((e) => e.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+  expect(chip().title).toMatch(/^Main · deepseek-chat/);
+  await act(async () => chip().click());
+  expect(pickerRows("Provider").slice(0, 2).map(on)).toEqual([true, false]);
   await act(() => root.render(null));
 });
 
@@ -253,9 +254,9 @@ const THOUGHT_LEVEL = {
   ],
 } as unknown as import("../acp/types").ConfigOption;
 
-const reasoningChip = () => host.querySelector<HTMLElement>('button[aria-label^="Reasoning effort"]');
+const modelChip = () => host.querySelector<HTMLElement>('button[aria-label^="Model:"]')!;
 
-test("the reasoning selector lists only the levels the model offers, checks the current one and sends a pick by the option id", async () => {
+test("the picker lists only the effort levels the model offers, marks the current one and sends a pick by the option id", async () => {
   await act(() => root.render(null));
   const calls: string[] = [];
   await act(() => root.render(createElement(Composer, {
@@ -264,45 +265,32 @@ test("the reasoning selector lists only the levels the model offers, checks the 
     thoughtLevel: THOUGHT_LEVEL,
     onModel: (id: string, value: string) => void calls.push(`${id}=${value}`),
   })));
-  const chip = reasoningChip()!;
-  expect(chip.textContent).toContain("High");
-  // It sits next to the model chip, after it.
-  const model = host.querySelector<HTMLElement>('button[title="Model for this session"]')!;
-  expect(model.compareDocumentPosition(chip) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
-  await act(async () => chip.click());
-  const rows = () => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'));
-  expect(rows().map((e) => (e.textContent ?? "").trim())).toEqual(["Off", "Low", "Medium", "High", "Max"]);
-  expect(rows().filter((e) => e.getAttribute("aria-checked") === "true").map((e) => (e.textContent ?? "").trim())).toEqual(["High"]);
-  await act(async () => rows().find((e) => e.textContent?.trim() === "Low")!.click());
+  expect(modelChip().textContent).toBe("claude-opus-4-6High");
+  expect(modelChip().getAttribute("aria-label")).toBe("Model: anthropic · claude-opus-4-6 · reasoning effort High");
+  await act(async () => modelChip().click());
+  const levels = () => pickerRows("Reasoning effort");
+  expect(levels().map(text)).toEqual(["Off", "Low", "Medium", "High", "Max"]);
+  expect(levels().filter(on).map(text)).toEqual(["High"]);
+  // The level already current sends nothing.
+  await act(async () => levels()[3]!.click());
+  expect(calls).toEqual([]);
+  await act(async () => levels()[1]!.click());
   expect(calls).toEqual(["thought_level=low"]);
   await act(() => root.render(null));
 });
 
-test("picking the level already current sends nothing", async () => {
-  const calls: string[] = [];
-  await act(() => root.render(createElement(Composer, {
-    ...props("reasoning-same", createRef()),
-    model: MODEL_OPTION,
-    thoughtLevel: THOUGHT_LEVEL,
-    onModel: (id: string, value: string) => void calls.push(`${id}=${value}`),
-  })));
-  await act(async () => reasoningChip()!.click());
-  const high = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')).find((e) => e.textContent?.trim() === "High")!;
-  await act(async () => high.click());
-  expect(calls).toEqual([]);
-  await act(() => root.render(null));
-});
-
-test("no thought_level option, no reasoning selector; a disabled composer disables it", async () => {
-  await act(() => root.render(createElement(Composer, { ...props("no-levels", createRef()), model: MODEL_OPTION })));
-  expect(reasoningChip()).toBeNull();
-  await act(() => root.render(createElement(Composer, {
-    ...props("disabled", createRef()),
-    model: MODEL_OPTION,
-    thoughtLevel: THOUGHT_LEVEL,
-    disabledReason: "keryx is not connected",
-  })));
-  expect(reasoningChip()?.hasAttribute("disabled")).toBe(true);
+test("without a thought_level option the picker says so; Off stays out of the chip; a disabled composer closes the picker", async () => {
+  const base = { ...props("no-levels", createRef()), model: MODEL_OPTION };
+  await act(() => root.render(createElement(Composer, base)));
+  await act(async () => modelChip().click());
+  expect(pickerRows("Reasoning effort")).toEqual([]);
+  expect(document.querySelector(".model-picker")?.textContent).toContain("No effort levels for this model.");
+  await act(() => root.render(createElement(Composer, { ...base, thoughtLevel: { ...THOUGHT_LEVEL, currentValue: "off" } as typeof THOUGHT_LEVEL })));
+  expect(modelChip().textContent).toBe("claude-opus-4-6");
+  expect(modelChip().getAttribute("aria-label")).toMatch(/reasoning effort Off$/);
+  await act(() => root.render(createElement(Composer, { ...base, disabledReason: "keryx is not connected" })));
+  expect(modelChip().hasAttribute("disabled")).toBe(true);
+  expect(document.querySelector(".model-picker")).toBeNull();
   await act(() => root.render(null));
 });
 
