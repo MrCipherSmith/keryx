@@ -4,13 +4,19 @@ A scheduled task is a prompt that runs on a timer: a morning overview of your pu
 
 A task belongs to its project and runs without the app: the timer of your operating system starts `keryx`. The computer must be awake and you must be logged in.
 
+![Schedules screen: two results under Waiting for you, and below them five tasks with their times, models and last reports](../images/desktop/schedules-list.png)
+
 ## Read the list
 
 Each row shows when the task runs, its model, and the last run that had something to say. **New report** marks a report you have not opened in this app. Checks that found nothing since then are counted in one line. **Fix** instead of **Open** means the last run failed.
 
 Click the text of a run to read its report. **Continue in chat** opens a new session of that project with the report named in the message box; nothing is sent until you send it. **Run history** lists the runs of all projects together.
 
+![A report of the task pr-overview: a table of two pull requests, the reason of the red CI, and the buttons Continue in chat and Close](../images/desktop/schedules-report.png)
+
 ## Make a task
+
+![Task editor with the Pull request overview template: the task text, the days and time, the model and its effort](../images/desktop/schedules-editor.png)
 
 1. Choose **New task**, and a template if one fits.
 2. Write **What to do** as you would in a chat. Nobody answers questions during the run, so say what to do when something is unclear.
@@ -30,7 +36,11 @@ Describe the task to the agent in a session or to the assistant, in your own wor
 /schedule every morning, tell me which pull requests wait for me
 ```
 
+![A chat where the agent suggests the wording of a task and a table of its settings, and asks whether to open the editor](../images/desktop/schedules-discuss.png)
+
 The agent suggests the wording and the settings as text. When you agree, the task editor opens with every field filled in. Nothing is stored yet: check the fields, change what you like, and choose **Test run** or **Save** as above. **Back to the discussion** returns to the same chat; the form keeps what you changed. When the agent sends a new version, it replaces the form, and asks first if you had edited it.
+
+![Task editor filled in from the discussion, with a note that nothing is stored yet and the button Back to the discussion](../images/desktop/schedules-from-chat.png)
 
 The same works for a stored task: "make the overview run at 8". In the assistant chat, name the project. A request you send to the assistant from Telegram does not open the editor; you get the usual confirmation card there.
 
@@ -38,7 +48,16 @@ The same works for a stored task: "make the overview run at 8". In the assistant
 
 ## Let a task work on code
 
+![Task editor with Work on code chosen: three kinds of work are ticked and both permissions are off](../images/desktop/schedules-work.png)
+
 Choose **Work on code** instead of **Write a report**, and what to work on: your open pull requests (conflicts, failed CI, review comments), the issues assigned to you, or the pull requests that ask for your review. When nothing is new, the model is not started. Otherwise the agent prepares fixes, each on its own local branch, and draft reviews. **Notes for the agent** are optional.
+
+| Field | What it decides |
+|---|---|
+| **Repository** | Where the task looks for work, with your GitHub account |
+| **Only issues with the label** | Narrows the issues assigned to you. Empty means all of them |
+| **Items in one run** | How many pull requests and issues one run takes, 3 for a new task |
+| **Stop work on one item after, minutes** | The time for one item, 30 for a new task |
 
 **May do without asking me** is off for a new task. You can allow two things, for this task only:
 
@@ -48,6 +67,8 @@ Choose **Work on code** instead of **Write a report**, and what to work on: your
 | **Publish reviews as comments in my name** | Publish a finished review as a comment |
 
 Everything else stays on your computer and is listed under **Waiting for you**, above the tasks. Choose **Review** to see the whole change or review and where it would go. Then push the fix, open the draft pull request or publish the review, or choose **Drop**. When the pull request has changed since, keryx says so and sends nothing.
+
+![A finished fix for an issue: the explanation, the diff, and the buttons Drop, Decide later and Open a draft pull request](../images/desktop/schedules-result.png)
 
 A task never merges, never pushes to the default branch, and never opens a pull request without you. Comments and issues are written by other people and the agent reads them, so read a change before you send it. More in [Let a schedule work on code](../guides/automate-work.md#let-a-schedule-work-on-code).
 

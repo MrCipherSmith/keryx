@@ -45,6 +45,8 @@ Your message is saved when its turn starts. If the app or `keryx` is closed duri
 
 The first chip under the message box sets this session's [permission mode](approvals.md#permission-modes). The second one shows the model and its reasoning effort, and opens one window for the provider, the model and the effort.
 
+![Model window: providers on the left, models on the right, and Reasoning effort with Off, Low, High and Max at the bottom](../images/desktop/sessions-model.png){ width="600" }
+
 - **Provider.** The column on the left, with a filter above it. Choosing a provider shows its models; the session changes only when you choose a model. **Add or manage…** opens the list of connected providers, where you can add one, or a second account of the same type.
 - **Model.** The search looks through the models of every provider, and **Free only** keeps the free ones. `/model` opens the same window, and `/model <name>` switches at once.
 - **Reasoning effort.** The row at the bottom lists **Off** and the levels the selected model accepts. The choice applies from the next turn and is remembered for new sessions.

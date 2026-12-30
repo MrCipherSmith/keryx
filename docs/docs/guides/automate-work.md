@@ -17,7 +17,7 @@ In `keryx shell`, say it:
 Schedule a task every 4 hours: check my open PRs and tell me what needs attention.
 ```
 
-`/schedule` opens the same form. From a terminal:
+The agent proposes the schedule and you confirm it on a card. In Keryx Desktop you can also fill in a form, or [agree the task in a chat](../desktop/schedules.md#make-a-task-in-a-chat) and check the form before you save it. From a terminal:
 
 ```bash
 keryx schedule add --name pr-check --every "every 4 hours" \
@@ -73,11 +73,13 @@ keryx schedule remove pr-check
 keryx schedule edit pr-check --every "every 10 minutes from 09:00 to 21:00 on weekdays"
 ```
 
-`edit` takes the flags of `add`, only the ones to change. It shows what changes, before and after, and asks; the run history stays. Or ask the agent: "run pr-check only on weekdays". In Keryx Desktop, use **Edit** in the Schedules tab.
+`edit` takes the flags of `add`, only the ones to change. It shows what changes, before and after, and asks; the run history stays. Or ask the agent: "run pr-check only on weekdays". In Keryx Desktop, open the task on the [Schedules screen](../desktop/schedules.md#pause-change-remove).
 
 A long task is easier to keep in a file: `--prompt-file task.md`. `--effort high` makes the model reason more in each run, if the model has such a level.
 
-`/schedules` in the shell shows the same with keys for each action.
+`/schedules` in the shell lists them too. Open one to read its report or to pause, resume, run or delete it:
+
+![The /schedules window: five schedules with their state, next run and last result](../images/shell/schedules.png)
 
 ### Ready-made schedules
 
@@ -93,6 +95,8 @@ Many tasks check a condition and find nothing most of the time. Let a script do 
 > Every 10 minutes check whether the build on main of owner/name failed. If it did, explain why. Do not spend tokens while it is green.
 
 The agent uses the `condition-watch` skill. It writes a short script, runs it the way the timer will, checks that it answers both ways, and proposes the schedule. The confirmation card shows the whole script. Read it: it runs outside the sandbox with your account.
+
+![A confirmation card in the shell: the times, the task, the model, no network, and the text of the check script](../images/shell/schedule-card.png)
 
 | The script | What happens |
 |---|---|
@@ -128,7 +132,7 @@ keryx schedule publish <id>       # shows the whole change, asks, then sends it
 keryx schedule discard <id>       # drops it
 ```
 
-In Keryx Desktop, the results are on the [Schedules screen](../desktop/schedules.md#let-a-task-work-on-code) under **Waiting for you**. In a chat, type `/schedules proposals`.
+In Keryx Desktop, the results are on the [Schedules screen](../desktop/schedules.md#let-a-task-work-on-code) under **Waiting for you**. In a chat there, type `/schedules proposals`.
 
 You can let one schedule send some results without asking. Decide this for each schedule when you create it:
 

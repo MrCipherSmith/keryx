@@ -13,19 +13,19 @@ All notable changes to `keryx` are documented here. The format follows
 - Desktop: a **Schedules** screen with the scheduled tasks of every local project: when each one runs, its model, and its last report. A task is written in a large text field, with templates, days and a time window or a single date, the model and its effort, a second model, access to GitHub and the network, and an optional check script. **Test run** saves the task paused and runs it once; you turn the timer on when you like the report. **Continue in chat** opens a new session with the report.
 - Desktop: agree a scheduled task in a chat. Describe it to the agent in a session or to the assistant, or type `/schedule` and your idea. The agent suggests the wording and settings as text; after your yes the task editor opens filled in, and only you save it there. **Back to the discussion** returns to the same chat.
 - Desktop: a scheduled task can work on code. In the task editor choose **Work on code**, what to work on, and what the task may send without asking: both permissions are off by default. What it prepared is listed under **Waiting for you** on the Schedules screen, where you read the whole change and send or drop it.
-- `keryx trigger run --schedule --even-if-paused <name>` runs a paused schedule once and leaves it paused.
+- A schedule can work on code. `keryx schedule add --work prs,issues,reviews` watches your open pull requests, the issues assigned to you and the review requests, and prepares fixes on local branches and draft reviews. When nothing is new, no model starts. The agent gets the text of the pull request or issue from keryx and has no GitHub tools of its own.
+- Nothing from such a schedule reaches GitHub without you: `keryx schedule proposals`, `publish <id>` and `discard <id>`, or `/schedules proposals` in Keryx Desktop. For each schedule you can allow two things in advance with `--allow`: `push-fixes` (to the branch of your own pull request) and `publish-reviews`. It never merges and never pushes to the default branch.
 - A schedule can wake the model only when something happened. Ask the agent for "check every 10 minutes, but spend no tokens while all is well": the new `condition-watch` skill writes a small check script, tests it and proposes the schedule. The confirmation card shows the whole script, which is stored and signed with the schedule. On the command line: `keryx schedule add --gate-script <file>`.
 - `--gate-only-new`: a condition that lasts starts the model once, not on every run. It counts as new again after it has cleared. Schedules the agent proposes with a script have this on.
 - `keryx schedule show` prints the schedule's gate.
-- A schedule can work on code. `keryx schedule add --work prs,issues,reviews` watches your open pull requests, the issues assigned to you and the review requests, and prepares fixes on local branches and draft reviews. When nothing is new, no model starts. The agent gets the text of the pull request or issue from keryx and has no GitHub tools of its own.
-- Nothing from such a schedule reaches GitHub without you: `keryx schedule proposals`, `publish <id>` and `discard <id>`, or `/schedules proposals` in Keryx Desktop. For each schedule you can allow two things in advance with `--allow`: `push-fixes` (to the branch of your own pull request) and `publish-reviews`. It never merges and never pushes to the default branch.
 - Change a schedule without creating it again: `keryx schedule edit <name>` with only the flags to change, `/schedule edit <name>` in the shell, **Edit** in Keryx Desktop's Schedules tab, or ask the agent. The card shows what changes, before and after. The run history stays, and a paused schedule stays paused.
-- `--effort` sets how much the model reasons in a scheduled run. keryx accepts only the levels the model takes.
 - Schedules can run in a part of the day and on some days: `every 10 minutes from 09:00 to 21:00 on weekdays`, `every monday and friday at 10:00`.
-- `--prompt-file` reads a schedule's task from a file. A task may now have 20,000 characters (before: 4,000).
-- A scheduled run that fails tells you once, with a notification on this machine and in Telegram when it is connected (`keryx serve` sends it). It stays quiet until the schedule works again or fails for another kind of reason, such as a refused key after an outage, and it says in plain words what is wrong. `keryx schedule list` shows `FAILING`.
-- A fallback model for a schedule: `--fallback-model`, with `--fallback-provider` for another provider. It does the run when the first model does not answer or its key is refused, and the report, the notification and the Schedules screen say so.
 - One-time schedules: "tomorrow at 10:00", "in 2 hours", "next friday at 10:00", "2027-01-05 10:00". The timer is removed after the run; the report stays. In Keryx Desktop's form, choose **once** under Repeat.
+- `--effort` sets how much the model reasons in a scheduled run. keryx accepts only the levels the model takes.
+- A fallback model for a schedule: `--fallback-model`, with `--fallback-provider` for another provider. It does the run when the first model does not answer or its key is refused, and the report, the notification and the Schedules screen say so.
+- A scheduled run that fails tells you once, with a notification on this machine and in Telegram when it is connected (`keryx serve` sends it). It stays quiet until the schedule works again or fails for another kind of reason, such as a refused key after an outage, and it says in plain words what is wrong. `keryx schedule list` shows `FAILING`.
+- `--prompt-file` reads a schedule's task from a file. A task may now have 20,000 characters (before: 4,000).
+- `keryx trigger run --schedule --even-if-paused <name>` runs a paused schedule once and leaves it paused.
 
 ### Fixed
 
@@ -37,9 +37,11 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Changed
 
+- Documentation: the pages for the new features have pictures: the [Schedules](https://mrciphersmith.github.io/keryx/desktop/schedules/) screen, the model window, discussing a flow, `/schedules` and `/intake`. The Desktop pages show the app as it looks now.
 - The confirmation card of a schedule and `keryx schedule list` show times in local time. They were in UTC, so a task for 09:00 showed another hour.
 - Desktop: the message box has one chip for the model instead of three. It opens one window with the providers, their models and the reasoning effort. Choosing a provider there only shows its models; the session switches when you choose a model. The search looks through every provider.
 - Work intake speaks English everywhere: the `/intake` window, the sidebar line, `keryx intake`, and the cards, buttons and replies in Telegram. The last row of a question in the shell is now `Other answer…` (before: `Свой ответ…`), like the button in Telegram. Cards sent before the update keep their old text, and their buttons still work. `--json` output is the same, except for the human-readable texts inside it (`line`, `disabledReason`).
+- Dependencies with known security advisories are updated: DOMPurify in Keryx Desktop, hono and cross-spawn in the Team Hub image.
 
 ## [1.0.6] - 2026-12-29
 

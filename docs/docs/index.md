@@ -19,6 +19,7 @@ The macOS app: sessions, approvals, changes, pull request reviews, flows, a buil
 - [Test your app in the built-in browser](desktop/browser.md)
 - [Pull requests](desktop/pull-requests.md) and [reviews](desktop/reviews.md)
 - [Flows and issues](desktop/flows-and-issues.md)
+- [Schedules](desktop/schedules.md): tasks that run on a timer
 - [Assistant and Telegram](desktop/assistant-and-telegram.md), [voice](desktop/voice.md)
 - [Settings](desktop/settings.md) and [troubleshooting](desktop/troubleshooting.md)
 - [Develop the app](desktop/develop.md)

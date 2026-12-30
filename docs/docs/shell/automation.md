@@ -110,7 +110,8 @@ Quote it as one argument, and put `--` before a prompt that starts with `-`.
 
 ## Other ways to run without a person
 
-- Scheduled tasks and triggers: [`keryx schedule`](../cli-reference.md#schedule) and
+- Scheduled tasks and triggers: the guide [Automate work](../guides/automate-work.md), and the
+  reference of [`keryx schedule`](../cli-reference.md#schedule) and
   [`keryx trigger`](../cli-reference.md#trigger).
 - From an editor: [Use keryx as an ACP agent](../guides/acp-client.md).
 - From a phone: [Drive keryx remotely](../guides/drive-keryx-remotely.md).
