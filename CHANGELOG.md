@@ -13,6 +13,9 @@ All notable changes to `keryx` are documented here. The format follows
 - A schedule can wake the model only when something happened. Ask the agent for "check every 10 minutes, but spend no tokens while all is well": the new `condition-watch` skill writes a small check script, tests it and proposes the schedule. The confirmation card shows the whole script, which is stored and signed with the schedule. On the command line: `keryx schedule add --gate-script <file>`.
 - `--gate-only-new`: a condition that lasts starts the model once, not on every run. It counts as new again after it has cleared. Schedules the agent proposes with a script have this on.
 - `keryx schedule show` prints the schedule's gate.
+- A scheduled run that fails tells you once, with a notification on this machine and in Telegram when it is connected (`keryx serve` sends it). It stays quiet until the schedule works again or fails for another kind of reason. `keryx schedule list` shows `FAILING`.
+- A fallback model for a schedule: `--fallback-model`, with `--fallback-provider` for another provider. It does the run when the first model does not answer or its key is refused, and the report says so.
+- One-time schedules: "tomorrow at 10:00", "in 2 hours", "next friday at 10:00", "2027-01-05 10:00". The timer is removed after the run; the report stays.
 
 ### Fixed
 

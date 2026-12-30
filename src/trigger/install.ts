@@ -481,13 +481,18 @@ export interface UninstallResult {
   readonly skipped: readonly string[];
 }
 
-/** Uninstall: stop the timer and delete ONLY files carrying this project's managed header. */
+/**
+ * Uninstall: stop the timer and delete ONLY files carrying this project's managed header.
+ * `fromOwnRun`: the caller is the very run this timer started. launchd's `bootout` would kill that
+ * process, so only the plist is deleted; the loaded job goes away at the next logout.
+ */
 export async function uninstallSchedule(
   projectRoot: string,
   name: string,
   cron: string,
   host: ScheduleHost = {},
   confirmed?: ConfirmedRunner,
+  options: { readonly fromOwnRun?: boolean } = {},
 ): Promise<UninstallResult> {
   const plan = await planInstall(projectRoot, name, cron, host, confirmed ?? currentRunner(host));
   const run = runner(host);
@@ -495,7 +500,7 @@ export async function uninstallSchedule(
   const skipped: string[] = [];
   if (plan.backend === "systemd") {
     await run("systemctl", ["--user", "disable", "--now", plan.unit]);
-  } else if (plan.backend === "launchd") {
+  } else if (plan.backend === "launchd" && options.fromOwnRun !== true) {
     await run("launchctl", ["bootout", `gui/${uidOf(host)}/${plan.unit}`]);
   }
   for (const file of plan.files) {

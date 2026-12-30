@@ -34,6 +34,7 @@ import {
 } from "../trigger/schedules";
 import { GATE_SCRIPT_INTERPRETERS, type GateScriptInterpreter } from "../trigger/config";
 import { cardSafe } from "../lib/card-safe";
+import { describeOnce, ONCE_HINT, ONCE_LATE_LIMIT_DAYS } from "../trigger/once";
 import { GRANTED_TOOL_CATALOGUE } from "../trigger/granted-tools";
 import { digestStatus, digestStatusLines } from "../scheduler/digest-status";
 import { digestEntries } from "../scheduler/digest-ticker";
@@ -113,7 +114,8 @@ const USAGE = `keryx schedule — scheduled agent tasks that run in the backgrou
 
 Usage:
   keryx schedule add --name <name> --every "<cadence>" --prompt "<task>" \\
-      --provider <p> --model <m> [--mode ask|trust|auto] [--rates <in>,<out>] [--ceiling <usd>] \\
+      --provider <p> --model <m> [--fallback-model <m> [--fallback-provider <p>]] \\
+      [--mode ask|trust|auto] [--rates <in>,<out>] [--ceiling <usd>] \\
       [--max-seconds 600] [--network off|full|allowlist] \\
       [--domain example.com]... [--port 443]... [--tool <id>]... [--repo owner/name]... [--backend systemd|launchd|cron] \\
       [--gate <program> [--gate-arg <arg>]... [--gate-timeout <seconds>] [--gate-fallback-minutes N] [--gate-fail-on <regex>]... [--gate-only-new]] \\
@@ -144,8 +146,18 @@ Cost is REPORTED, never a limit. --rates (USD per million tokens in,out) only pr
 it, or when the provider reports no token usage, the report says "cost unknown". --ceiling is
 informational: a run over it is reported "over the ceiling" and is never stopped or refused.
 
+Fallback (--fallback-model, with --fallback-provider when it is another provider): does the run
+when the schedule's own model did not answer or its key was not accepted. The report says which
+model worked. Without it such a run fails.
+
+A failed run is told once, by a notification on this machine and in Telegram when it is
+connected (\`keryx serve\` sends it), and not again until a run succeeds. \`list\` shows FAILING.
+
 Cadence: a 5-field cron expression, "every N hours", "every N minutes", "hourly",
 "daily at HH:MM", "weekdays at HH:MM", "every monday at HH:MM".
+One run instead of a repeating one: ${ONCE_HINT}
+(local time, at most a year ahead). Its timer is removed after the run; the report stays in the
+list. If the machine was off, the run may start up to ${ONCE_LATE_LIMIT_DAYS} days late, and never later.
 Granted tools (run by keryx OUTSIDE the sandbox with your credentials; the model sees
 only redacted output): ${GRANTED_TOOL_CATALOGUE.map((s) => s.id).join(", ")}.
 Network: "off" (default), "full" (the host's whole network) or "allowlist" (the agent's
@@ -233,7 +245,7 @@ export async function scheduleCommand(args: string[], deps: ScheduleCommandDeps 
       case "pause":
         return await simpleAction(cwd, args[1], "pause", async (name) => pauseStoredSchedule(cwd, name, hostFrom(args, deps)));
       case "resume":
-        return await simpleAction(cwd, args[1], "resume", async (name) => resumeStoredSchedule(cwd, name, hostFrom(args, deps)));
+        return await simpleAction(cwd, args[1], "resume", async (name) => resumeStoredSchedule(cwd, name, hostFrom(args, deps), deps.now?.()));
       case "run": {
         const name = args[1];
         if (name === undefined) throw new Error("usage: keryx schedule run <name>");
@@ -274,6 +286,9 @@ export function requestFromArgs(args: readonly string[]): ScheduleRequest {
   const ratesRaw = flag(args, "--rates");
   const [inRate, outRate] = ratesRaw === undefined ? [undefined, undefined] : ratesRaw.split(",").map(Number);
   if (ratesRaw !== undefined && !(Number.isFinite(inRate) && Number.isFinite(outRate))) throw new Error('--rates must be "<in>,<out>" USD per million tokens');
+  const fallbackProvider = flag(args, "--fallback-provider");
+  const fallbackModel = flag(args, "--fallback-model");
+  if (fallbackProvider !== undefined && fallbackModel === undefined) throw new Error("--fallback-provider needs --fallback-model <model>");
   const mode = flag(args, "--mode");
   if (mode !== undefined && mode !== "ask" && mode !== "trust" && mode !== "auto") throw new Error('--mode must be "ask", "trust" or "auto"');
   const network = flag(args, "--network");
@@ -338,6 +353,7 @@ export function requestFromArgs(args: readonly string[]): ScheduleRequest {
     ...(isDigest ? { digest: { ...(topic !== undefined ? { topic } : {}), ...(memoryMb !== undefined ? { memoryLimitMb: memoryMb } : {}) } } : {}),
     provider: flag(args, "--provider")!,
     model: flag(args, "--model")!,
+    ...(fallbackModel !== undefined ? { fallback: { provider: fallbackProvider ?? flag(args, "--provider")!, model: fallbackModel } } : {}),
     ...(inRate !== undefined && outRate !== undefined ? { rates: { inputUsdPerMTok: inRate, outputUsdPerMTok: outRate } } : {}),
     ...(ceilingUsd !== undefined ? { ceilingUsd } : {}),
     ...(maxSeconds !== undefined ? { maxSeconds } : {}),
@@ -389,7 +405,7 @@ async function addSubcommand(cwd: string, args: string[], deps: ScheduleCommandD
     if (!yes && !process.stdin.isTTY && deps.confirm === undefined) process.exitCode = 1;
     return;
   }
-  const created = await confirmSchedule(cwd, drafted.draft, host);
+  const created = await confirmSchedule(cwd, drafted.draft, host, deps.now?.());
   console.log(
     isDigest
       ? `keryx schedule add: digest "${created.name}" stored. \`keryx serve\` runs it on its schedule (no OS timer was installed); the first run is a baseline.`
@@ -404,9 +420,13 @@ function formatSummary(s: ScheduleSummary): string {
     s.last === undefined
       ? "never ran"
       : `${s.last.outcome}${s.last.refusal !== undefined ? ` (${s.last.refusal})` : ""} at ${s.last.at}${s.last.usd !== undefined ? `, $${s.last.usd.toFixed(4)}` : ""}`;
+  const once = s.once;
+  const timer = digest ? "runs in keryx serve" : s.installed ? "installed" : once !== undefined && once.state !== "waiting" ? "timer removed" : "NOT installed";
+  const failing =
+    s.failing === undefined ? "" : s.failing.runs > 0 ? `  FAILING since ${s.failing.since} (${s.failing.runs} run(s), ${s.failing.kind})` : `  on its FALLBACK model since ${s.failing.since}`;
   return (
-    `  - ${s.name}${digest ? " (digest)" : ""}${review !== undefined ? ` (review ${review.ref})` : ""}  [${s.enabled ? "enabled" : "paused"}]  cron "${s.cron}"  ${digest ? "runs in keryx serve" : s.installed ? "installed" : "NOT installed"}` +
-    `  next: ${s.nextRun?.toISOString() ?? "—"}  last: ${last}  report: ${s.reportPath ?? "none yet"}`
+    `  - ${s.name}${digest ? " (digest)" : ""}${review !== undefined ? ` (review ${review.ref})` : ""}  [${s.enabled ? "enabled" : "paused"}]  ${once !== undefined ? `once at ${describeOnce(once.at)}` : `cron "${s.cron}"`}  ${timer}` +
+    `  next: ${s.nextRun?.toISOString() ?? (once !== undefined ? once.state : "—")}  last: ${last}${failing}  report: ${s.reportPath ?? "none yet"}`
   );
 }
 
@@ -433,7 +453,7 @@ async function showSubcommand(cwd: string, name: string | undefined, host: Sched
   const status = await digestStatus(cwd, row);
   if (status !== undefined) for (const line of digestStatusLines(status)) console.log(`    ${line}`);
   else console.log(`    prompt: ${a.prompt}`);
-  console.log(`    runner: ${a.dispatch.provider}/${a.dispatch.model}, permission mode ${a.dispatch.permissionMode}, ${a.dispatch.ceilingUsd === undefined ? "no ceiling" : `ceiling $${a.dispatch.ceilingUsd} (informational)`}, max ${a.dispatch.maxSeconds}s`);
+  console.log(`    runner: ${a.dispatch.provider}/${a.dispatch.model}${a.dispatch.fallback !== undefined ? ` (fallback ${a.dispatch.fallback.provider}/${a.dispatch.fallback.model})` : ""}, permission mode ${a.dispatch.permissionMode}, ${a.dispatch.ceilingUsd === undefined ? "no ceiling" : `ceiling $${a.dispatch.ceilingUsd} (informational)`}, max ${a.dispatch.maxSeconds}s`);
   console.log(
     `    network: ${a.grants.network}${a.grants.network === "allowlist" ? ` [${a.grants.domains.join(", ")}] port ${a.grants.ports !== undefined && a.grants.ports.length > 0 ? a.grants.ports.join("/") : "443/80 default"}` : ""}; ` +
       `granted tools: ${a.grants.tools.join(", ") || "none"}; repos: ${a.grants.repos.join(", ") || "none"}`,

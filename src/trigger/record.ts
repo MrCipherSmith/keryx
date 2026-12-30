@@ -152,6 +152,8 @@ export const DISPATCH_REFUSAL_CODES = [
   // Flow 295 (F1a): this machine's schedule key is missing, unreadable or too
   // open, so no stored schedule's signature can be checked and none runs.
   "schedule-key-unavailable",
+  // A one-time schedule whose time is more than a week past (`./once.ts`).
+  "one-time-passed",
 ] as const;
 export type DispatchRefusalCode = (typeof DISPATCH_REFUSAL_CODES)[number];
 
@@ -199,6 +201,28 @@ export interface TriggerAgentTaskRecord {
   readonly gate?: GateRunRecord;
   /** Flow 562: the structured run report the turn ended with, or that it gave none. */
   readonly runReport?: RunReportRecord;
+  /** Set when the schedule's own model could not do the run and its fallback model was tried. */
+  readonly fallback?: FallbackRunRecord;
+  /** Set when the run had a problem: whether the operator was told. */
+  readonly failureNotice?: FailureNoticeRecord;
+}
+
+/** The fallback model a run switched to, and why. The reason is redacted. */
+export interface FallbackRunRecord {
+  readonly provider: string;
+  readonly model: string;
+  readonly reason: string;
+}
+
+/**
+ * What became of a failed run's one notice. `already-told` covers a repeat of a known failure and a
+ * first network blip that is not worth a message; `undelivered` means neither way out took it, so
+ * the next failing run tries again.
+ */
+export interface FailureNoticeRecord {
+  readonly status: "told" | "already-told" | "undelivered";
+  readonly kind: string;
+  readonly via?: readonly ("desktop" | "telegram")[];
 }
 
 /**

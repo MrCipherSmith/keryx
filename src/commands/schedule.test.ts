@@ -289,3 +289,63 @@ describe("list / pause / resume / run / remove", () => {
     expect(loadTriggersConfig(root).triggers.find((t) => t.name === "check-github")).toBeUndefined();
   });
 });
+
+describe("one-time runs and the fallback model", () => {
+  const at = (cadence: string): string[] => ADD.map((a) => (a === "every 4 hours" ? cadence : a));
+  const dispatchOf = () => {
+    const entry = loadTriggersConfig(root).triggers.find((t) => t.name === "check-github");
+    return entry?.action.kind === "agent-task" ? entry.action.dispatch : undefined;
+  };
+
+  test("tomorrow at 10:00 is stored as one time, installed, and listed as such", async () => {
+    await scheduleCommand(at("tomorrow at 10:00"), deps({ confirm: async () => true }));
+    expect(out.join("\n")).toContain("2026-09-24 10:00");
+    expect(loadTriggersConfig(root).triggers[0]?.fire).toEqual({ kind: "schedule", cron: "0 10 24 9 *", once: "2026-09-24T10:00" });
+    expect((await readdir(unitDir)).length).toBe(2);
+    out = [];
+    await scheduleCommand(["list"], deps());
+    expect(out.join("\n")).toContain("once at 2026-09-24 10:00  installed");
+  });
+
+  test("a time that has passed is refused; a paused one cannot be resumed after its time", async () => {
+    await scheduleCommand(at("today at 03:00"), deps({ confirm: async () => true }));
+    expect(process.exitCode).toBe(1);
+    expect(out.join("\n")).toContain("has already passed");
+    process.exitCode = 0;
+    await scheduleCommand(at("tomorrow at 10:00"), deps({ confirm: async () => true }));
+    await scheduleCommand(["pause", "check-github"], deps());
+    await scheduleCommand(["resume", "check-github"], deps({ now: () => new Date(2026, 8, 25, 5, 0) }));
+    expect(process.exitCode).toBe(1);
+    expect(loadTriggersConfig(root).triggers[0]?.enabled).toBe(false);
+  });
+
+  test("a card confirmed after its time passed stores nothing", async () => {
+    let now = new Date(2026, 8, 23, 5, 7, 0);
+    await scheduleCommand(at("today at 05:10"), deps({ now: () => now, confirm: async () => ((now = new Date(2026, 8, 23, 5, 11, 0)), true) }));
+    expect(process.exitCode).toBe(1);
+    expect(existsSync(scheduleStorePath(root))).toBe(false);
+  });
+
+  test("--fallback-model takes the schedule's provider unless another is named; the card shows it", async () => {
+    await scheduleCommand([...ADD, "--fallback-model", "m2"], deps({ confirm: async () => true }));
+    expect(dispatchOf()?.fallback).toEqual({ provider: "fake", model: "m2" });
+    expect(out.join("\n")).toContain("fake/m2");
+  });
+
+  test("a fallback equal to the model, or a provider without a model, is refused", async () => {
+    await scheduleCommand([...ADD, "--fallback-model", "m"], deps({ confirm: async () => true }));
+    expect(process.exitCode).toBe(1);
+    process.exitCode = 0;
+    await scheduleCommand([...ADD, "--fallback-provider", "other"], deps({ confirm: async () => true }));
+    expect(process.exitCode).toBe(1);
+    expect(out.join("\n")).toContain("--fallback-provider needs --fallback-model");
+    expect(existsSync(scheduleStorePath(root))).toBe(false);
+  });
+
+  test("a fallback without a usable credential is refused", async () => {
+    const checkCredential: ScheduleCommandDeps["checkCredential"] = async (provider) => (provider === "spare" ? { ok: false, reason: "no usable credential" } : { ok: true });
+    await scheduleCommand([...ADD, "--fallback-provider", "spare", "--fallback-model", "s"], deps({ confirm: async () => true, checkCredential }));
+    expect(process.exitCode).toBe(1);
+    expect(existsSync(scheduleStorePath(root))).toBe(false);
+  });
+});
