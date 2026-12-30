@@ -115,6 +115,29 @@ pub fn create_argv(title: &str) -> Result<Vec<String>, String> {
     Ok(vec!["flow".into(), "init".into(), "--title".into(), title.into()])
 }
 
+/// What the app asks of a discussion draft: how ready it is, or the flow made from it.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum DraftAction {
+    State,
+    Create,
+}
+
+/// `draft` is a draft's name as keryx's `assertDraftSlug` takes it, so it can be neither an option nor a path.
+pub fn draft_argv(draft: &str, action: DraftAction) -> Result<Vec<String>, String> {
+    let named = draft.len() <= 40
+        && draft.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && draft.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if !named {
+        return Err(format!("Invalid draft name: {draft:?}"));
+    }
+    let words: &[&str] = match action {
+        DraftAction::State => &["flow", "draft", "show", draft, "--json"],
+        DraftAction::Create => &["flow", "init", "--draft", draft, "--json"],
+    };
+    Ok(words.iter().map(|word| word.to_string()).collect())
+}
+
 /// Validate and turn an action on the flow package `package` into the `keryx`
 /// argv (without the program).
 pub fn build_argv(package: &str, action: &FlowAction) -> Result<Vec<String>, String> {
@@ -215,6 +238,15 @@ mod tests {
         assert_eq!(create_argv("  First working flow  ").unwrap(), ["flow", "init", "--title", "First working flow"]);
         for invalid in [" ", "--help", "bad\0title"] {
             assert!(create_argv(invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn a_draft_is_named_by_its_own_alphabet_only() {
+        assert_eq!(draft_argv("scheduled-runs", DraftAction::State).unwrap(), ["flow", "draft", "show", "scheduled-runs", "--json"]);
+        assert_eq!(draft_argv("a1", DraftAction::Create).unwrap(), ["flow", "init", "--draft", "a1", "--json"]);
+        for invalid in ["", "-x", "--json", "../a", "a/b", "A", "a b", "\u{430}", &"a".repeat(41)] {
+            assert!(draft_argv(invalid, DraftAction::Create).is_err(), "{invalid}");
         }
     }
 

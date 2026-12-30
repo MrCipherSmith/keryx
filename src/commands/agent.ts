@@ -171,7 +171,7 @@ import { renderTerminalStateBlock, writeTerminalState, type TerminalState, type 
 
 // Flow 393: `slate_note` writes slate.json like a Seed does, so it is durable too and is not
 // exempted from the untrusted-content floor.
-const DURABLE_READ_TOOL_NAMES = new Set(["workspace_create", "workspace_propose", "slate_write_seed", "slate_note"]);
+const DURABLE_READ_TOOL_NAMES = new Set(["workspace_create", "workspace_propose", "slate_write_seed", "slate_note", "flow_draft"]);
 /**
  * keryx-external-child-channel D-27: the child channel's own tools (`src/acp/child-channel-tools.ts`). Text from
  * this session's managed children does not make them ask the operator; any other untrusted content still does,

@@ -34,10 +34,11 @@ mockIPC((command, args) => {
   return null;
 }, { shouldMockEvents: true });
 
+let discussed = 0;
 function ProjectFlows() {
   const [filters, setFilters] = React.useState({ query: "", owner: "" });
   return <FlowsBoard cwd={cwd} flows={useFlows(cwd)} filters={filters} onFiltersChange={setFilters}
-    linkedSessions={() => []} onWorkOn={() => {}} onOpenSession={() => {}} />;
+    linkedSessions={() => []} onWorkOn={() => {}} onOpenSession={() => {}} onDiscuss={() => { discussed += 1; }} />;
 }
 const host = document.createElement("div");
 document.body.append(host);
@@ -55,7 +56,9 @@ try {
   while (!host.querySelector(".empty-actions button") && Date.now() < deadline) {
     await React.act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
   }
-  await press(".empty-actions button");
+  await press(".empty-actions .btn-primary");
+  assert.equal(discussed, 1, "an empty board offers a discussion first");
+  await press(".empty-actions button:last-child");
   const input = host.querySelector<HTMLInputElement>('[role="dialog"] input')!;
   await React.act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, card.title);

@@ -62,6 +62,7 @@ Native bundled Metaproject working skills and orchestrators.
 - `deprecation-path`: Retire a spelling this project publishes without breaking the callers nobody can enumerate.
 - `folio`: Make a folio: one self-contained HTML page to read, share or export to PDF, designed for its subject and checked in a render.
 - `fresh-eyes`: Doubt work still in flight from a reader who was never told why it works.
+- `flow-draft`: Discuss a problem or an idea with a person and build the flow's draft and its folio page as you talk: facts, options, a critical interview, criteria; then create the flow from the draft.
 - `git-publish`: Write commits, push branches and open pull requests with explicit staging, hook, upstream, force and PR-body rules.
 - `metaproject-security`: Check Metaproject Security policies for prompts, external content, memory/wiki/report writes, PII, secrets, prompt injection, and data exfiltration.
 - `openspec-read`: Browse OpenSpec requirements, changes, and source evidence in the current checkout.

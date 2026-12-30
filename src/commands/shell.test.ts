@@ -823,6 +823,7 @@ test("shellCommand wires web_search into the agent TUI tool set", async () => {
     "flow_close",
     "flow_complete_exceptions",
     "flow_confirm",
+    "flow_draft",
     "flow_reopen",
     "flow_status",
     "get_cwd",

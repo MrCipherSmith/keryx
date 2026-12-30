@@ -1248,6 +1248,11 @@ async function handle(ws: ServerWebSocket<Conn>, cmd: string, args: Json): Promi
     }
     case "flows_create":
       return runFlows(await projectCwd(ws.data, cwd), ["flow", "init", "--title", flowText("title", args.title)]);
+    case "flows_draft": {
+      const draft = String(args.draft);
+      if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(draft)) throw new Error("Invalid draft name");
+      return runFlows(await projectCwd(ws.data, cwd), args.action === "create" ? ["flow", "init", "--draft", draft, "--json"] : ["flow", "draft", "show", draft, "--json"]);
+    }
     case "flows_list":
       return flowsList(await projectCwd(ws.data, cwd));
     case "flows_get":

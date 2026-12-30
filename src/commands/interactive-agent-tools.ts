@@ -37,6 +37,7 @@ import { issueShellAsk } from "../session/issues/runtime";
 import { journaledAskUser } from "../tui/ask-user-bridge";
 import type { AskUserFn } from "../harness/tool/builtin/ask-user-tool";
 import { CALLER_ORCHESTRATOR, withOrchestratorLog } from "../review/orchestrator-log";
+import { flowDraftTool } from "./flow-draft-tool";
 import { buildProjectTools } from "./project-tools";
 
 export type InteractiveAgentToolsInput = {
@@ -283,6 +284,7 @@ export function buildInteractiveAgentTools(input: InteractiveAgentToolsInput): I
     recallStepTool(getSessionDir),
     historySearchTool(getSessionDir),
     ...executionPlanTools(getSessionDir),
+    flowDraftTool(input.cwd, input.metaprojectPort, () => new Date(clock())),
     ...(input.schedules === undefined ? [] : scheduleTools(input.schedules)),
     ...(input.operatorConfirm === undefined ? [] : operatorConfirmTools(input.operatorConfirm)),
     ...(input.reviewAgents?.tools ?? []),

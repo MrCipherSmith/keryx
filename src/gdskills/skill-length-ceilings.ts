@@ -118,6 +118,7 @@ const CEILINGS_BY_KEY = {
   "planning/brainstorm": 115,
   "planning/docpack-orchestrator": 172,
   "planning/docpack-review": 92,
+  "planning/flow-draft": 141,
   "planning/interview": 208,
   "planning/interviewer": 129,
   "planning/prd-creator": 210,

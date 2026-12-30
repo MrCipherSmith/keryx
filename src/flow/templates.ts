@@ -62,15 +62,18 @@ Chosen approach and why (link brainstorm alternatives if any).
  * the state again — and `flow init`'s scaffold being "exactly the documented
  * set" is the claim `default-tasks.test.ts` pins (flow 211, AC9).
  */
-export function renderTasksDoc(): string {
-  const rows = DEFAULT_TASKS.map((task) => `| ${task.id} | ${task.kind} | ${task.title} |`).join("\n");
+export function renderTasksDoc(planned?: readonly { id: string; title: string; kind: string }[]): string {
+  const rows = (planned ?? DEFAULT_TASKS).map((task) => `| ${task.id} | ${task.kind} | ${task.title.replaceAll("|", "\\|")} |`).join("\n");
+  const origin = planned === undefined
+    ? `These four are created by \`keryx flow init\` as a default checklist. Add your
+own with`
+    : `These come from the discussion draft the flow was created from. Add more with`;
   return `# Tasks
 
 Task definitions live here; task **statuses** live in flow.json and are managed
 only via \`keryx flow task done <id> <taskId>\`.
 
-These four are created by \`keryx flow init\` as a default checklist. Add your
-own with \`keryx flow task add\`; a scaffold row your plan supersedes is closed
+${origin} \`keryx flow task add\`; a scaffold row your plan supersedes is closed
 with \`--disposition skipped --reason "<why>"\`, not left open.
 
 | ID | Kind | Title |
@@ -79,7 +82,7 @@ ${rows}
 `;
 }
 
-export function renderAcceptanceCriteria(): string {
+export function renderAcceptanceCriteria(criteria?: readonly string[]): string {
   return `# Acceptance Criteria
 
 Rules:
@@ -95,7 +98,7 @@ Rules:
 
 ## Criteria
 
-- AC1: <replace with a hard, verifiable criterion before freeze> [verify: <exec|invariant|judged|none>]
+${criteria?.join("\n") ?? "- AC1: <replace with a hard, verifiable criterion before freeze> [verify: <exec|invariant|judged|none>]"}
 `;
 }
 
@@ -202,6 +205,7 @@ know CLI commands - recognize the intent and route it yourself.
 |---|---|---|
 | "Создай фло: <описание проблемы>" / "create a flow for ..." | init from description | \`keryx flow init --title "<формализованный заголовок>"\`, then follow [init.md](init.md) |
 | "Создай фло на основании <issue URL>" / "make a flow from this issue" / вставил issue-ссылку + "сделай" | init from issue | \`keryx flow init --issue <url>\`, then [init.md](init.md) |
+| "Обсудим новый flow / помоги продумать идею" / "talk an idea through before a flow" | discuss first | the gdskills \`flow-draft\` skill: it builds a draft, then \`keryx flow init --draft <name>\` |
 | "Заведи стори / инициализируй задачу / start a story" | init | ask for a problem description or issue link if missing, then init |
 | "Какие фло активны? / статус по фло / where are we on 003" | status | \`keryx flow list\` / \`flow status <id>\` |
 | "Отметь задачу T2 / добавь задачу в фло" | manage | [manage.md](manage.md): \`flow task done/add\` |
@@ -327,6 +331,10 @@ Every dispatch's \`constraints\` carries the mandatory agent-conduct entry: the
 (the schema refuses a dispatch without it).
 
 ## Workflow
+
+A flow made from a discussion draft (\`keryx flow init --draft <name>\`, its
+\`discussion.html\` is in the package) is already filled and frozen: skip this
+skill and start it when the person asks.
 
 1. Create the package: \`keryx flow init --issue <url>\` or
    \`--title "<problem>"\`, adding \`--owner "<name>"\` when the accountable human

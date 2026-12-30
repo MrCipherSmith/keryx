@@ -329,6 +329,13 @@ export interface ActionResult {
 }
 
 export const flowsCreate = (cwd: string, title: string) => invoke<ActionResult>("flows_create", { cwd, title });
+/** A discussion draft as `keryx flow draft show --json` reports it. */
+export interface FlowDraftState {
+  /** The flow package made from it. */
+  flow?: string;
+  readiness: { ready: boolean; problems: string[]; openQuestions: number; assumptions: number };
+}
+export const flowsDraft = (cwd: string, draft: string, action: "state" | "create") => invoke<ActionResult>("flows_draft", { cwd, draft, action });
 export const flowsList = (cwd: string) => invoke<FlowCard[]>("flows_list", { cwd });
 export const flowsGet = (cwd: string, dir: string) => invoke<FlowDetail>("flows_get", { cwd, dir });
 export const flowsAction = (cwd: string, dir: string, action: FlowAction) =>

@@ -166,6 +166,7 @@ test("TUI and readline share one factory that includes web_fetch", async () => {
   expect(names).toEqual([
     "apply_patch",
     "ask_user",
+    "flow_draft",
     "flow_status",
     "get_cwd",
     "graph_affected",

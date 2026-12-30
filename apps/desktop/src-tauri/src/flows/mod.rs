@@ -251,9 +251,8 @@ pub fn require_flow_dir(cwd: &Path, package: &str) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("Flow {package} was not found"))
 }
 
-#[tauri::command]
-pub async fn flows_create(app: AppHandle, view: Webview, cwd: String, title: String) -> Result<actions::ActionResult, String> {
-    let argv = actions::create_argv(&title)?;
+/// Runs an already validated `keryx flow` argv in the view's own project, on its host.
+async fn run_project_flow(app: AppHandle, view: Webview, cwd: String, argv: Vec<String>) -> Result<actions::ActionResult, String> {
     if let Some(remote) = crate::ssh_workspace::RemoteProject::for_view(&app, &view)? {
         remote.require_cwd(&cwd)?;
         return tauri::async_runtime::spawn_blocking(move || remote.run_flow(&argv)).await.map_err(|e| e.to_string())?;
@@ -263,6 +262,17 @@ pub async fn flows_create(app: AppHandle, view: Webview, cwd: String, title: Str
         let env = app.state::<AppState>().environment().clone();
         actions::run_action(&root.to_string_lossy(), argv, env, &settings::load_settings(&app))
     }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn flows_create(app: AppHandle, view: Webview, cwd: String, title: String) -> Result<actions::ActionResult, String> {
+    run_project_flow(app, view, cwd, actions::create_argv(&title)?).await
+}
+
+/// The state of the discussion draft `draft`, or the flow created from it.
+#[tauri::command]
+pub async fn flows_draft(app: AppHandle, view: Webview, cwd: String, draft: String, action: actions::DraftAction) -> Result<actions::ActionResult, String> {
+    run_project_flow(app, view, cwd, actions::draft_argv(&draft, action)?).await
 }
 
 #[tauri::command]

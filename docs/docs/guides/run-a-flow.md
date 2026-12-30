@@ -16,6 +16,25 @@ If the checkout is connected to a [Team Hub](../hub/index.md), `/task` in the sh
 
 Read the criteria before the work starts. They decide when the flow is done.
 
+## Talk an idea through first
+
+When the idea is still rough, discuss it before the flow exists. Press **Discuss a new flow** on the Flows board in Desktop, or say it in any session:
+
+```text
+Use the flow-draft skill to discuss a new flow with me. My idea: gift cards for the shop.
+```
+
+The agent looks the idea up in the project's wiki, code graph, memory and past flows, so it starts from what the project already has. Then it offers options, asks one question at a time and argues against the choice. Everything you settle goes into a draft in `.keryx/flow-drafts/`, and keryx draws a page from it that shows the decisions, the open questions and the criteria.
+
+A flow can be created only when nothing is missing: every question has an answer, at least one fact about the project and one decision are recorded, and each criterion says how it is checked. Press **Create flow** above the page, or run:
+
+```bash
+keryx flow draft check gift-cards     # what is still missing
+keryx flow init --draft gift-cards    # creates the flow and freezes its criteria
+```
+
+The flow is created but not started. The page of the discussion is kept in its folder as `discussion.html`.
+
 ## What a flow contains
 
 A flow is a folder in `.metaproject/flows/`, committed with your code:

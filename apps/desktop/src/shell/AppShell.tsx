@@ -3,10 +3,11 @@ import { useWindowWidth } from "../lib/useWindowWidth";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { isTauri, listen } from "../platform/backend";
 import { basename } from "../lib/format";
-import { fitSidePanelWidth, sidePanelOverlays, SIDE_PANEL_MIN, SIDE_PANEL_MAX, MOD, usePrefs, type SideGroup } from "../lib/prefs";
+import { documentLayout, fitSidePanelWidth, sidePanelOverlays, SIDE_PANEL_MIN, SIDE_PANEL_MAX, MOD, usePrefs, type SideGroup } from "../lib/prefs";
 import { SidePanel, type SideGitHubGroup } from "../panels/SidePanel";
 import { SideRail } from "../panels/SideRail";
 import { toggleSideGroup } from "../panels/sideGroups";
+import { flowDraftOf, useShownFolio } from "../panels/folioBus";
 import { slotRef } from "../panels/sideSlots";
 import { ConsentDialog } from "../panels/ConsentDialog";
 import { overlayOpen } from "../components/ui";
@@ -72,6 +73,8 @@ interface ShellProps {
   recents: string[];
   view: View;
   onView: (v: View) => void;
+  /** Shows a flow on the Flows board. */
+  onOpenFlow?: (dir: string) => void;
   onProjectSettings?: () => void;
   onManageProjects?: () => void;
   projectNames?: ReadonlyMap<string, string>;
@@ -172,12 +175,17 @@ export function AppShell(p: ShellProps) {
   const sidebar = prefs.sessionSidebar && windowWidth >= SIDEBAR_WINDOW_MIN ? prefs.sessionSidebarWidth : 0;
   const sideWidth = fitSidePanelWidth(prefs.sidePanelWidth, windowWidth, sidebar);
   const over = side && sidePanelOverlays(windowWidth, sidebar);
+  // A flow's draft is the document in the centre of Sessions, with the chat, unchanged, on its right.
+  const shownFolio = useShownFolio();
+  const document = side && prefs.sidePanel === "folios" && p.view === "session" && flowDraftOf(shownFolio) !== undefined
+    ? documentLayout(windowWidth, sidebar, prefs.documentChatWidth) : undefined;
   // The Pull requests indicator is on the GitHub rail button since Stage 4; the menu keeps the Reviews one.
   const reviewsNotice = p.reviewsIndicator === "attention" ? "Review waiting on you" : "";
   return (
     <div
-      className={`app-shell${overlay ? " titlebar-overlay" : ""}${showRail ? " with-side-rail" : ""}${side ? (over ? " side-over" : " with-side") : ""}`}
-      style={side ? ({ "--side-w": `${sideWidth}px` } as React.CSSProperties) : undefined}
+      className={`app-shell${overlay ? " titlebar-overlay" : ""}${showRail ? " with-side-rail" : ""}${side ? (document ? " side-document" : over ? " side-over" : " with-side") : ""}`}
+      style={document ? ({ "--document-left": `${document.left}px`, "--document-chat": `${document.chat}px` } as React.CSSProperties)
+        : side ? ({ "--side-w": `${sideWidth}px` } as React.CSSProperties) : undefined}
     >
       <TitleBar {...p} />
       <ProjectRail {...p} cwd={p.identity ?? p.cwd} />
@@ -211,6 +219,8 @@ export function AppShell(p: ShellProps) {
         showOpenInSessions={p.view !== "session"}
         onOpenInSessions={() => p.onView("session")}
         github={p.github}
+        document={document}
+        onOpenFlow={p.onOpenFlow}
       />
       <SideRail visible={showRail} />
       <ConsentDialog />

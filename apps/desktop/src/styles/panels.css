@@ -9,6 +9,18 @@
   position: absolute; top: var(--titlebar-h); bottom: 0; right: var(--side-group-rail-w); width: var(--side-w, 520px); z-index: 20;
   box-shadow: var(--shadow-pop);
 }
+/* A flow's draft in the centre and the chat on its right. The same elements at other places: the session view keeps the
+   middle column free and the panel lies in it. `display: contents` puts the project's views and the panel in one grid. */
+.app-shell.side-document { grid-template-rows: var(--titlebar-h) auto auto minmax(0, 1fr); }
+.app-shell.side-document > .rail { grid-row: 2 / -1; }
+.app-shell.side-document > .side-group-rail { grid-area: 2 / 3 / -1 / 4; }
+.app-shell.side-document > .app-main { display: contents; }
+.app-shell.side-document .project-views { grid-area: 2 / 2; background: var(--bg-surface); }
+.app-shell.side-document .what-waits { grid-area: 3 / 2; }
+.app-shell.side-document .project-content { grid-area: 4 / 2; background: var(--bg-surface); }
+.app-shell.side-document > .side-panel { grid-area: 4 / 2; z-index: 1; margin: 0 var(--document-chat) 0 var(--document-left); border-right: 1px solid var(--border); border-left: 0; }
+.app-shell.side-document .session-main { margin-left: calc(100% - var(--document-chat)); }
+.app-shell.side-document .side-resize { left: auto; right: -3px; }
 .side-group-rail {
   display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0;
   background: var(--bg-canvas); border-left: 1px solid var(--border); min-height: 0;
