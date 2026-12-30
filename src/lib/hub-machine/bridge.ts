@@ -404,27 +404,17 @@ export class MachineBridge {
             const profile = this.profiles.get(m.checkoutId);
             let headSha = '0'.repeat(40), clean = false, available = true;
             try {
-                const b = captureBaseline(m.cwd, { requireClean: true });
-                headSha = b.head;
-                clean = true;
+                // Sizes and Git state only: reading a large checkout here would hold up the connection it is published on.
+                const seen = observeCheckout(m.cwd);
+                if (seen.operation)
+                    throw new MachineError('git-operation-active');
+                assertSnapshotFits(m.cwd);
+                headSha = seen.head;
+                clean = seen.clean;
             }
             catch (cause) {
-                let failure = machineFailure(cause);
-                // Report existing edits without hiding the checkout or its profile, unless no session could start in it.
-                if (failure.code === 'checkout-dirty') {
-                    try {
-                        const head = currentCheckoutHead(m.cwd);
-                        assertSnapshotFits(m.cwd);
-                        headSha = head;
-                    }
-                    catch (refused) {
-                        failure = machineFailure(refused);
-                    }
-                }
-                if (failure.code !== 'checkout-dirty') {
-                    available = false;
-                    this.errors.set(m.checkoutId, failure.code);
-                }
+                available = false;
+                this.errors.set(m.checkoutId, machineFailure(cause).code);
             }
             const reason = this.errors.get(m.checkoutId);
             this.reportReadiness(m.checkoutId, profile && available ? undefined : reason ?? 'adapter-unsupported');

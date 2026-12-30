@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { SNAPSHOT_QUOTA, acquireCheckoutLease, assertSnapshotFits, captureBaseline, observeCheckout, verifyBaseline } from './checkout-lease';
+import { acquireCheckoutLease, assertSnapshotFits, captureBaseline, observeCheckout, verifyBaseline } from './checkout-lease';
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0))
     rmSync(d, { recursive: true, force: true }); });
@@ -82,20 +82,52 @@ test('a checkout observation sees HEAD, cleanliness and an active Git operation 
 test('the size check refuses exactly where a baseline capture of the same edited checkout does', () => {
     const cwd = repo();
     const verdict = (check: () => unknown) => { try { check(); return 'fits'; } catch (cause) { return (cause as Error).message; } };
-    const both = () => [verdict(() => assertSnapshotFits(cwd)), verdict(() => captureBaseline(cwd, { requireClean: false }))];
+    const quota = { bytes: 4096, entries: 20 };
+    const both = () => [verdict(() => assertSnapshotFits(cwd, quota)), verdict(() => captureBaseline(cwd, { requireClean: false, quota }))];
     const large = path.join(cwd, 'large.bin');
-    const free = SNAPSHOT_QUOTA.bytes - 'baseline'.length;
+    const free = quota.bytes - 'baseline'.length;
     writeFileSync(large, Buffer.alloc(free, 1));
     expect(both()).toEqual(['fits', 'fits']);
     writeFileSync(large, Buffer.alloc(free + 1, 1));
     expect(both()).toEqual(['quota-exceeded', 'quota-exceeded']);
     rmSync(large);
     mkdirSync(path.join(cwd, 'many'));
-    for (let i = 0; i < SNAPSHOT_QUOTA.entries - 1; i++) writeFileSync(path.join(cwd, 'many', `${i}`), '');
+    for (let i = 0; i < quota.entries - 1; i++) writeFileSync(path.join(cwd, 'many', `${i}`), '');
     expect(both()).toEqual(['fits', 'fits']);
     writeFileSync(path.join(cwd, 'many', 'one-more'), '');
     expect(both()).toEqual(['quota-exceeded', 'quota-exceeded']);
     // A tracked file that is gone still takes an entry but no bytes, for both.
     rmSync(path.join(cwd, 'a.txt'));
     expect(both()).toEqual(['quota-exceeded', 'quota-exceeded']);
+});
+test('a checkout over the former 20 MiB and 10,000 entry limits is captured', () => {
+    const cwd = repo();
+    writeFileSync(path.join(cwd, 'large.bin'), Buffer.alloc(21 * 1024 * 1024, 1));
+    mkdirSync(path.join(cwd, 'many'));
+    for (let i = 0; i < 10_001; i++) writeFileSync(path.join(cwd, 'many', `${i}`), '');
+    assertSnapshotFits(cwd);
+    expect(captureBaseline(cwd, { requireClean: false }).usage).toEqual({ bytes: 21 * 1024 * 1024 + 'baseline'.length, entries: 10_003 });
 }, 30_000);
+test('a repeated capture reuses settled hashes and still sees an edit that keeps size and mtime', async () => {
+    const cwd = repo(), file = path.join(cwd, 'a.txt');
+    const capture = () => captureBaseline(cwd, { requireClean: false, verifyCommitContents: true });
+    const first = capture();
+    // Past the settling time the next capture stores the hash and the one after it reuses the stored one.
+    await Bun.sleep(2100);
+    expect(capture()).toEqual(first);
+    expect(capture()).toEqual(first);
+    // A capture that needed no blob id does not leave a stored hash that later passes for one.
+    captureBaseline(cwd, { requireClean: false });
+    expect(capture().matchesCommit).toBe(true);
+    const before = statSync(file);
+    writeFileSync(file, 'BASELINE');
+    utimesSync(file, before.atime, before.mtime);
+    expect(verifyBaseline(cwd, first)).toBe(false);
+    // Two edits within one timestamp tick: a fresh file is read again every time.
+    const upper = capture();
+    writeFileSync(file, 'bASELINE');
+    utimesSync(file, before.atime, before.mtime);
+    expect(verifyBaseline(cwd, upper)).toBe(false);
+    writeFileSync(file, 'baseline');
+    expect(verifyBaseline(cwd, first)).toBe(true);
+}, 15_000);

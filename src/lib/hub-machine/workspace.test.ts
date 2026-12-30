@@ -81,3 +81,13 @@ test('a genuine foreign edit still fences the session alongside keryx runtime da
   writeRuntimeData(cwd);foreign(cwd);expect((await workspace.verify(first.value.baseline)).ok).toBe(false);}finally{rmSync(cwd,{recursive:true,force:true});}
  }
 });
+test('a patch that would take the snapshot over its quota is refused before it writes, and the checkout stays usable',async()=>{
+ const cwd=fixture();try{
+  const patch=(text:string)=>({patch:`diff --git a/new.txt b/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1 @@\n+${text}\n`});
+  const small=createOwnedWorkspace(cwd,()=>{},undefined,{bytes:'initial'.length+5,entries:10});
+  expect(await small.beforeEffect('apply_patch',patch('too long'))).toMatchObject({ok:false,error:{code:'quota-exceeded'},wroteNothing:true});
+  expect((await small.checkpoint()).ok).toBe(true);expect((await small.beforeEffect('apply_patch',patch('ok'))).ok).toBe(true);
+  const full=createOwnedWorkspace(cwd,()=>{},undefined,{bytes:1000,entries:1});
+  expect(await full.beforeEffect('apply_patch',patch('ok'))).toMatchObject({ok:false,error:{code:'quota-exceeded'},wroteNothing:true});
+ }finally{rmSync(cwd,{recursive:true,force:true});}
+});
