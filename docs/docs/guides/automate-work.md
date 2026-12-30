@@ -128,7 +128,7 @@ keryx schedule publish <id>       # shows the whole change, asks, then sends it
 keryx schedule discard <id>       # drops it
 ```
 
-In Keryx Desktop, type `/schedules proposals`.
+In Keryx Desktop, the results are on the [Schedules screen](../desktop/schedules.md#let-a-task-work-on-code) under **Waiting for you**. In a chat, type `/schedules proposals`.
 
 You can let one schedule send some results without asking. Decide this for each schedule when you create it:
 

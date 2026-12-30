@@ -40,7 +40,12 @@ button:is(.schedules-name, .schedules-summary):focus-visible { outline: 2px soli
 .schedules-card > :last-child { margin-bottom: 0; }
 .schedules-card .field-check input { flex: none; width: auto; margin: 0; padding: 0; accent-color: var(--accent); }
 .schedules-templates { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); }
+.schedules-kind { margin-bottom: var(--sp-3); }
+.schedules-kind [aria-pressed="true"] { background: var(--bg-surface); color: var(--fg); box-shadow: inset 0 -2px var(--accent-text), var(--shadow-1); }
+.schedules-allow { margin-top: var(--sp-3); }
+.schedules-said { white-space: pre-wrap; overflow-wrap: anywhere; }
 .schedules-prompt { min-height: 280px; line-height: var(--lh); }
+.schedules-prompt[data-notes] { min-height: 120px; }
 .schedules-count { display: flex; justify-content: space-between; gap: var(--sp-3); }
 .schedules-count > :last-child { flex: none; font-variant-numeric: tabular-nums; }
 .schedules-count [data-over] { color: var(--danger); font-weight: 600; }

@@ -36,6 +36,21 @@ The same works for a stored task: "make the overview run at 8". In the assistant
 
 `/schedule` alone still opens the short form in the chat, and `/schedule` with flags still works as in the shell.
 
+## Let a task work on code
+
+Choose **Work on code** instead of **Write a report**, and what to work on: your open pull requests (conflicts, failed CI, review comments), the issues assigned to you, or the pull requests that ask for your review. When nothing is new, the model is not started. Otherwise the agent prepares fixes, each on its own local branch, and draft reviews. **Notes for the agent** are optional.
+
+**May do without asking me** is off for a new task. You can allow two things, for this task only:
+
+| Permission | What the task may then do alone |
+|---|---|
+| **Push fixes to the branches of my own pull requests** | Push a fix to the branch of a pull request you opened |
+| **Publish reviews as comments in my name** | Publish a finished review as a comment |
+
+Everything else stays on your computer and is listed under **Waiting for you**, above the tasks. Choose **Review** to see the whole change or review and where it would go. Then push the fix, open the draft pull request or publish the review, or choose **Drop**. When the pull request has changed since, keryx says so and sends nothing.
+
+A task never merges, never pushes to the default branch, and never opens a pull request without you. Comments and issues are written by other people and the agent reads them, so read a change before you send it. More in [Let a schedule work on code](../guides/automate-work.md#let-a-schedule-work-on-code).
+
 ## What a task may do
 
 | Field | What it decides |

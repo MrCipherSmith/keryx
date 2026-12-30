@@ -1205,7 +1205,7 @@ async function handle(ws: ServerWebSocket<Conn>, cmd: string, args: Json): Promi
       // As src-tauri/src/schedules.rs: one JSON request on stdin, one JSON answer on stdout.
       const child = Bun.spawn([...KERYX_CMD, "schedule", "desktop"], {
         cwd: homedir(), env: { ...process.env, KERYX_DESKTOP_SCHEDULES: "1" },
-        stdin: new Blob([JSON.stringify(args.request)]), stdout: "pipe", stderr: "pipe", signal: AbortSignal.timeout(90_000),
+        stdin: new Blob([JSON.stringify(args.request)]), stdout: "pipe", stderr: "pipe", signal: AbortSignal.timeout(300_000),
       });
       const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
       if (code !== 0) throw new Error(stderr.trim() || `keryx exited with ${code}`);

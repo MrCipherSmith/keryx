@@ -9,6 +9,7 @@ import type { ChatTask } from "./discuss";
 import { RunReport, type OpenRun } from "./RunReport";
 import { RunRows, type TaskRun } from "./RunRows";
 import { costText, hasNewReport, lastTelling, markSeen, runLabel, seenReports, taskKey, type SeenReports } from "./runs";
+import { ResultDialog, WaitingResults, type Waiting } from "./WaitingResults";
 import { TaskEditor } from "./TaskEditor";
 import { momentText, timingPhrase } from "./timing";
 
@@ -48,6 +49,7 @@ export function SchedulesView({ visible, projects, projectNames, current, onCont
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [seen, setSeen] = useState<SeenReports>(seenReports);
   const [openRun, setOpenRun] = useState<OpenRun | null>(null);
+  const [openResult, setOpenResult] = useState<Waiting | null>(null);
   const [startedAt, setStartedAt] = useState(0);
 
   // The chat may name a project that Desktop has not opened yet.
@@ -169,6 +171,8 @@ export function SchedulesView({ visible, projects, projectNames, current, onCont
   }
 
   const rows = (data ?? []).flatMap((project) => project.schedules.map((schedule) => ({ project, schedule })));
+  const waitingResults: Waiting[] = (data ?? []).flatMap((project) => (project.results ?? []).map((result) => ({ ...result, project: project.path })))
+    .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
   const unread = (data ?? []).filter((project) => project.error !== undefined);
   const history = screen.kind === "history";
   const runs: TaskRun[] = rows.flatMap(({ project, schedule }) => schedule.runs.map((run) => ({ ...run, project: project.path, task: schedule.name })))
@@ -197,6 +201,8 @@ export function SchedulesView({ visible, projects, projectNames, current, onCont
         {projects === "failed" ? <Banner tone="danger" role="alert">Desktop could not read its list of projects. Restart the app and try again.</Banner> : null}
         {error ? <Banner tone="danger" role="alert">{error}</Banner> : null}
         {unread.map((project) => <Banner key={project.path} tone="warn">{nameOf(project.path)}: {project.error}</Banner>)}
+        {data?.map((project) => project.resultsError ? <Banner key={project.path} tone="warn">{nameOf(project.path)}, results of tasks: {project.resultsError}</Banner> : null)}
+        {history ? null : <WaitingResults results={waitingResults} nameOf={nameOf} onOpen={setOpenResult} />}
         {first && projects !== "failed" ? <div className="schedules-loading"><Spinner size={18} label="Reading schedules" /></div> : null}
         {data && rows.length === 0 && !error ? (
           <EmptyState icon="clock" title={data.length === 0 ? "No projects yet" : "No tasks yet"}
@@ -222,6 +228,10 @@ export function SchedulesView({ visible, projects, projectNames, current, onCont
         {rows.length > 0 && history ? <p className="field-hint">The latest 20 runs of each task.</p> : null}
       </div>
       {report}
+      {openResult ? (
+        <ResultDialog key={openResult.id} result={openResult} request={request} onClose={() => setOpenResult(null)}
+          onDecided={() => { setOpenResult(null); void load(); }} />
+      ) : null}
     </div>
   );
 }

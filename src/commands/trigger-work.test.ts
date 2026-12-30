@@ -19,6 +19,8 @@ import { confirmSchedule, draftSchedule, pauseStoredSchedule, type ScheduleReque
 import { loadTriggersConfig } from "../trigger/config";
 import { listProposals, type WorkProposal } from "../trigger/work-proposals";
 import { requestFromArgs, scheduleCommand } from "./schedule";
+import { runScheduleDesktop } from "./schedule-desktop";
+import type { ScheduleDesktopAnswers, ScheduleDesktopRequest } from "./schedule-desktop-contract";
 import type { PublishDeps } from "./schedule-proposals";
 import { runTriggerOnce } from "./trigger";
 import type { WorkDeps } from "./trigger-work";
@@ -327,6 +329,40 @@ describe("a working schedule without permissions", () => {
     expect(git(root, "branch", "--list", "keryx/*")).toBe("");
     expect((await results())[0]!.status).toBe("discarded");
     expect((await fire({ ci: true })).outcome).toBe("skipped-no-work");
+  });
+
+  test("the Schedules screen: the waiting result, its card, and a send only of what was shown", async () => {
+    await create();
+    await fire({ ci: true });
+    const [result] = await results();
+    const id = result!.id;
+    const ask = (request: object, world: World = {}) => runScheduleDesktop({ project: root, ...request } as ScheduleDesktopRequest, { host: HOST, publish: publishDeps(world) }) as Promise<never>;
+    const waiting = async () => (await ask({ action: "list", projects: [root] }) as ScheduleDesktopAnswers["list"]).projects[0]!;
+    expect((await waiting()).results).toMatchObject([{ id, schedule: "watch", kind: "pr-fix", number: 12, summary: "Changed the word." }]);
+    const shown = await ask({ action: "result-card", id }) as ScheduleDesktopAnswers["result-card"];
+    expect(shown.title).toContain("#12");
+    expect(shown.card.join("\n")).toContain("+three");
+    const before = tip("feature");
+    expect(await ask({ action: "result-publish", id, digest: "another card" }).catch((e: Error) => e.message)).toContain("Nothing was sent");
+    expect(await ask({ action: "result-card", id }, { login: "other" }).catch((e: Error) => e.message)).toContain("prepared as me");
+    expect(tip("feature")).toBe(before);
+    expect(await ask({ action: "result-publish", id, digest: shown.digest })).toEqual({ url: "https://github.com/me/app/pull/12" } as never);
+    expect(tip("feature")).toBe(result!.change!.commit);
+    expect((await waiting()).results).toEqual([]);
+
+    const file = path.join(triggerDataDir(root), "work", `${id}.json`);
+    writeFileSync(file, readFileSync(file, "utf8").replace('"published"', '"pending"'));
+    expect(await waiting()).toMatchObject({ results: [], resultsError: expect.stringContaining("is not what a schedule on this machine wrote") });
+  });
+
+  test("the Schedules screen: a discarded result is dropped and nothing is sent", async () => {
+    await create();
+    await fire({ ci: true });
+    const before = tip("feature");
+    const { id } = (await results())[0]!;
+    expect(await runScheduleDesktop({ action: "result-discard", project: root, id }, { host: HOST })).toEqual({ id });
+    expect((await results())[0]!.status).toBe("discarded");
+    expect(tip("feature")).toBe(before);
   });
 
   test("Desktop: the list, the card as the confirmation, and the send", async () => {

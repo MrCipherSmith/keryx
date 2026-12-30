@@ -45,6 +45,7 @@ import {
 } from "../trigger/schedules";
 import { readScheduleReport } from "../trigger/store";
 import { createTriggerRunNow, type RunNowSpawn } from "../tui/trigger-run-now";
+import { discardProposal, listProposals, previewProposal, publishProposal, type PublishDeps } from "./schedule-proposals";
 import { readScheduleRun, runIdOf } from "./schedule-runs";
 import { defaultCheckCredential, defaultCheckEffort, scheduleEffortLevels } from "./schedule-checks";
 import { dispatchLockPath } from "./trigger-dispatch";
@@ -57,6 +58,7 @@ import {
   type DesktopScheduleProject,
   type DesktopScheduleRun,
   type DesktopTaskRequest,
+  type DesktopWaitingResult,
   type ScheduleDesktopAnswers,
   type ScheduleDesktopRequest,
   type ScheduleDraftInput,
@@ -64,6 +66,7 @@ import {
 
 const RUNS_PER_SCHEDULE = 20;
 const SUMMARY_CHARS = 200;
+const RESULT_CHARS = 4000;
 
 /** Seams for tests. Production passes none. */
 export interface ScheduleDesktopDeps extends Pick<DraftContext, "host" | "now" | "resolveProgram" | "accountOf" | "checkCredential" | "checkEffort"> {
@@ -71,6 +74,7 @@ export interface ScheduleDesktopDeps extends Pick<DraftContext, "host" | "now" |
   readonly spawn?: RunNowSpawn;
   readonly modelChoices?: () => Promise<readonly AcpModelChoice[]>;
   readonly configDir?: string;
+  readonly publish?: PublishDeps;
 }
 
 /** A refusal the operator reads, as opposed to a fault. */
@@ -177,6 +181,11 @@ export function parseScheduleDesktopRequest(raw: unknown): ScheduleDesktopReques
       return { action, ...draftInput(raw) };
     case "confirm":
       return { action, ...draftInput(raw), digest: text(raw, "digest"), trial: raw["trial"] === true };
+    case "result-card":
+    case "result-discard":
+      return { action, project: projectRoot(raw["project"]), id: text(raw, "id") };
+    case "result-publish":
+      return { action, project: projectRoot(raw["project"]), id: text(raw, "id"), digest: text(raw, "digest") };
     case "pause":
     case "resume":
     case "remove":
@@ -229,6 +238,18 @@ function requestOf(row: ScheduleSummary): TaskRequest {
   return request;
 }
 
+/** The results that wait for the operator. One that cannot be read is said to be there, never dropped. */
+async function readResults(root: string): Promise<Pick<DesktopScheduleProject, "results" | "resultsError">> {
+  const reads = await listProposals(root).catch((error: unknown) => [{ ok: false as const, id: "", reason: errorText(error) }]);
+  const results = reads.flatMap((read): DesktopWaitingResult[] => {
+    if (!read.ok || read.proposal.status !== "pending") return [];
+    const { id, schedule, kind, number, title, url, reason, summary, createdAt } = read.proposal;
+    return [{ id, schedule, kind, number, title: line(title), url, reason: line(reason), summary: summary.slice(0, RESULT_CHARS).split("\n").map(cardSafe).join("\n"), at: createdAt }];
+  });
+  const unread = reads.flatMap((read) => (read.ok ? [] : [line(read.reason)]));
+  return { results, ...(unread.length > 0 ? { resultsError: unread.join("; ") } : {}) };
+}
+
 async function readProject(root: string, deps: ScheduleDesktopDeps): Promise<DesktopScheduleProject> {
   try {
     projectRoot(root);
@@ -236,9 +257,10 @@ async function readProject(root: string, deps: ScheduleDesktopDeps): Promise<Des
     // Schedules whose run record is damaged are still listed; saying "never ran" would be wrong.
     const unreadable = read.state === "unreadable" ? `the run history could not be read: ${read.reason}` : undefined;
     const records = read.state === "present" ? read.records.filter((r) => r.outcome !== "reserved" && r.outcome !== "reservation-resolved") : [];
-    const [rows, repos] = await Promise.all([
+    const [rows, repos, waiting] = await Promise.all([
       listSchedules(root, { records, ...(deps.host !== undefined ? { host: deps.host } : {}), ...(deps.now !== undefined ? { now: deps.now } : {}) }),
       reviewRepositories(root).catch(() => []),
+      readResults(root),
     ]);
     const schedules = await Promise.all(rows.map(async (row): Promise<DesktopSchedule> => {
       const running = await isLockHeld(dispatchLockPath(root, `schedule-${row.name}`));
@@ -256,7 +278,7 @@ async function readProject(root: string, deps: ScheduleDesktopDeps): Promise<Des
         runs: await Promise.all(records.filter((r) => r.trigger === row.name).slice(-RUNS_PER_SCHEDULE).reverse().map((r) => runRow(root, r))),
       };
     }));
-    return { path: root, repos, schedules, ...(unreadable !== undefined ? { error: unreadable } : {}) };
+    return { path: root, repos, schedules, ...waiting, ...(unreadable !== undefined ? { error: unreadable } : {}) };
   } catch (error) {
     return { path: root, repos: [], schedules: [], error: errorText(error) };
   }
@@ -337,6 +359,15 @@ function digestOf(draft: ScheduleDraft): string {
   return createHash("sha256").update(JSON.stringify([draft.entry, draft.cron, draft.edit?.previousHash])).digest("hex");
 }
 
+const cardDigest = (title: string, lines: readonly string[]): string => createHash("sha256").update(JSON.stringify([title, lines])).digest("hex");
+
+/** Send one waiting result, if what would go out is still what the operator saw. */
+async function publishResult({ project, id, digest }: Extract<ScheduleDesktopRequest, { action: "result-publish" }>, deps: ScheduleDesktopDeps): Promise<ScheduleDesktopAnswers["result-publish"]> {
+  const sent = await publishProposal(project, id, { by: "operator", confirm: async (title, lines) => cardDigest(title, lines) === digest }, deps.publish);
+  if (sent === undefined) throw new Refused(["Something changed after this was shown. Nothing was sent. Open the result again."]);
+  return sent.resultUrl !== undefined ? { url: sent.resultUrl } : {};
+}
+
 /** Start one run in the background; it outlives this process. */
 async function startRun(root: string, name: string, deps: ScheduleDesktopDeps): Promise<void> {
   const runner = createTriggerRunNow({ root, ...(deps.spawn !== undefined ? { spawn: deps.spawn } : {}) });
@@ -394,6 +425,14 @@ export async function runScheduleDesktop(request: ScheduleDesktopRequest, deps: 
     }
     case "confirm":
       return confirm(request, deps);
+    case "result-card": {
+      const { title, lines } = await previewProposal(request.project, request.id, deps.publish);
+      return { title, card: lines, digest: cardDigest(title, lines) };
+    }
+    case "result-publish":
+      return publishResult(request, deps);
+    case "result-discard":
+      return { id: (await discardProposal(request.project, request.id, deps.now?.())).id };
     case "pause":
       await pauseStoredSchedule(request.project, request.name, host);
       return { name: request.name };
