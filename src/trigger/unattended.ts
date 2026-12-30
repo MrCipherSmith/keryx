@@ -124,6 +124,8 @@ const FORBIDDEN_FLOW_VERBS: readonly RegExp[] = [
   /\bcrontab\b/,
   /\blaunchctl\b/,
   /\bloginctl\b/,
+  // The Schedules screen's JSON command drafts, stores and starts schedules too.
+  /\bschedule\s+desktop\b/,
 ];
 
 /**
