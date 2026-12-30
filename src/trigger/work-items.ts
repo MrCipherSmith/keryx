@@ -13,7 +13,10 @@ import type { WorkConfig } from "./work-config";
 export const WORK_MAX_ATTEMPTS = 2;
 
 const FULL_SHA = /^[0-9a-f]{40}$/;
-/** Who may ask for a change through a comment. Anyone can comment on a public repository. */
+/**
+ * Who may ask for a change through a comment. Anyone can comment on a public repository. A member or a
+ * collaborator may still have read access only, so `mayAsk` checks the permission itself afterwards.
+ */
 const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
 export interface FeedbackNote {
@@ -122,7 +125,7 @@ const login = (value: unknown): string => text(rec(value)["login"]);
 const same = (a: string, b: string): boolean => a.length > 0 && a.toLowerCase() === b.toLowerCase();
 const digest = (parts: readonly string[]): string => createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
 
-function feedbackOf(pr: Raw, viewer: string, head: string, answered: ReadonlySet<string>): FeedbackNote[] {
+function feedbackOf(pr: Raw, viewer: string, counts: (note: FeedbackNote) => boolean, head: string): FeedbackNote[] {
   const notes: FeedbackNote[] = [];
   for (const thread of nodes(pr["reviewThreads"])) {
     const last = nodes(thread["last"])[0];
@@ -143,10 +146,10 @@ function feedbackOf(pr: Raw, viewer: string, head: string, answered: ReadonlySet
     if (!TRUSTED.has(text(review["authorAssociation"])) || text(review["body"]).trim() === "") continue;
     notes.push({ id: text(review["id"]), author: login(review["author"]), body: text(review["body"]).slice(0, 8000) });
   }
-  return notes.filter((note) => !answered.has(note.id)).slice(0, 20);
+  return notes.filter(counts).slice(0, 20);
 }
 
-function prItem(pr: Raw, viewer: string, defaultBranch: string, answered: ReadonlySet<string>): PrFixItem | undefined {
+function prItem(pr: Raw, viewer: string, defaultBranch: string, counts: (note: FeedbackNote) => boolean): PrFixItem | undefined {
   const number = pr["number"];
   const head = text(pr["headRefOid"]);
   const base = text(pr["baseRefOid"]);
@@ -158,7 +161,7 @@ function prItem(pr: Raw, viewer: string, defaultBranch: string, answered: Readon
   const rollup = text(rec(rec(nodes(pr["commits"])[0]?.["commit"])["statusCheckRollup"])["state"]);
   // A conflict is resolved alone: until then CI and the comments are about code that will change.
   const ci = !conflict && (rollup === "FAILURE" || rollup === "ERROR");
-  const feedback = conflict ? [] : feedbackOf(pr, viewer, head, answered);
+  const feedback = conflict ? [] : feedbackOf(pr, viewer, counts, head);
   if (!conflict && !ci && feedback.length === 0) return undefined;
   const causes = [...(conflict ? ["conflict"] : []), ...(ci ? ["ci"] : []), ...feedback.map((note) => note.id)];
   return {
@@ -192,10 +195,11 @@ function reviewItem(pr: Raw, viewer: string): ReviewItem | undefined {
 
 /**
  * Read `gh api graphql` output. Throws with a reason when it is not the answer asked for.
+ * `mayAsk`: whether this account may start work with a comment; the dispatcher asks GitHub for its permission.
  * `answered`: comments a published fix already answered. Their threads stay open on GitHub until a person
  * resolves them, and each push makes a new head, so without this one comment would be fixed forever.
  */
-export function parseWorkSnapshot(output: string, work: WorkConfig, answered: ReadonlySet<string> = new Set()): WorkSnapshot {
+export function parseWorkSnapshot(output: string, work: WorkConfig, answered: ReadonlySet<string> = new Set(), mayAsk: (login: string) => boolean = () => true): WorkSnapshot {
   let parsed: unknown;
   try {
     parsed = JSON.parse(output);
@@ -219,7 +223,7 @@ export function parseWorkSnapshot(output: string, work: WorkConfig, answered: Re
     userId: typeof viewer["databaseId"] === "number" ? viewer["databaseId"] : undefined,
     defaultBranch,
     items: [
-      ...nodes(data["prs"]).map((pr) => prItem(pr, me, defaultBranch, answered)),
+      ...nodes(data["prs"]).map((pr) => prItem(pr, me, defaultBranch, (note) => !answered.has(note.id) && (same(note.author, me) || mayAsk(note.author)))),
       ...nodes(data["reviews"]).map((pr) => reviewItem(pr, me)),
       ...nodes(data["issues"]).map((issue) => issueItem(issue, me, defaultBranch, tip)),
     ].filter(expected),

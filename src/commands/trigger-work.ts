@@ -26,8 +26,10 @@ import { shellExecTool, type CommandRunner } from "../harness/tool/builtin/shell
 import type { NormalizedMessage, ProviderPort } from "../harness/provider/types";
 import { planUnattendedSandbox, type UnattendedSandboxInput, type UnattendedSandboxPlan } from "../harness/process/sandbox/unattended";
 import { withFileLock } from "../lib/fs";
+import { withGithubEnv } from "../lib/github-env-scope";
 import { ensureLocksDir } from "../lib/maintenance-lock";
 import { loadShellConfig } from "../lib/shell-config";
+import { projectGithubEnvironment } from "../review/project-github-env";
 import { runAutonomousReview, type AutonomousRunOptions, type AutonomousRunResult } from "../review/autonomous-run";
 import { loadActiveRemoteConfig } from "../remote/channel-record";
 import { enqueueDelivery } from "../scheduler/digest-delivery";
@@ -54,7 +56,7 @@ import {
 } from "./trigger-dispatch";
 import { ensureScratchParent } from "./unattended-scratch";
 import { publishProposal, type PublishDeps } from "./schedule-proposals";
-import { openWorkCheckout, type WorkCheckout, type WorkGitOptions } from "./work-git";
+import { dropWorkBranch, openWorkCheckout, type WorkCheckout, type WorkGitOptions } from "./work-git";
 
 /** Seams for tests. Production passes none. */
 export interface WorkDeps {
@@ -151,7 +153,7 @@ export async function runWorkDispatch(projectRoot: string, entry: TriggerEntry, 
 async function runLocked(projectRoot: string, entry: TriggerEntry, action: AgentTaskAction, deps: WorkDeps, runId: string, now: () => Date): Promise<AgentTaskResult> {
   const { work, dispatch } = action;
   if (work === undefined) throw new Error(`schedule "${entry.name}" has no work block`);
-  const env = deps.env ?? process.env;
+  let env = deps.env ?? process.env;
   const changed = await confirmedContentProblem(projectRoot, entry);
   if (changed !== undefined) return refusal(runId, changed.code, changed.reason, action);
   const binaries = await verifyGrantedBinaries(projectRoot, action, env["PATH"]);
@@ -163,6 +165,14 @@ async function runLocked(projectRoot: string, entry: TriggerEntry, action: Agent
   const stopped = (outcome: TriggerRunOutcomeKind, detail: string, exitCode: 0 | 1): AgentTaskResult => ({
     outcome, detail, cost: { recorded: false, reason: "no model was called" }, agentTask: record, exitCode,
   });
+  // The account selected for this project, as in `publishProposal`: the one `gh` has active may be somebody else's.
+  if (deps.env === undefined) {
+    try {
+      env = await projectGithubEnvironment(projectRoot);
+    } catch (error) {
+      return stopped("failed", `the GitHub account selected for this project cannot be used: ${errorText(error)}`, 1);
+    }
+  }
   const parent = await ensureScratchParent(triggerDispatchScratchParent());
   if (!parent.ok) return stopped("failed", `schedule "${entry.name}" not started: ${parent.reason}`, 1);
   const emptyCwd = await mkdtemp(path.join(parent.dir, "work-"));
@@ -176,7 +186,10 @@ async function runLocked(projectRoot: string, entry: TriggerEntry, action: Agent
     const answered = new Set(stored.flatMap((p) => (p.status === "published" ? p.change?.answers ?? [] : [])));
     let snapshot: WorkSnapshot;
     try {
-      snapshot = parseWorkSnapshot(await gh(workQueryArgs(work)), work, answered);
+      const answer = await gh(workQueryArgs(work));
+      const found = parseWorkSnapshot(answer, work, answered);
+      const writers = await commentersWithWrite(found, work.repo, gh);
+      snapshot = parseWorkSnapshot(answer, work, answered, (login) => writers.has(login.toLowerCase()));
     } catch (error) {
       return stopped("failed", `GitHub could not be asked for work: ${scrub(errorText(error)).slice(0, 400)}`, 1);
     }
@@ -220,7 +233,10 @@ async function runLocked(projectRoot: string, entry: TriggerEntry, action: Agent
       }
       if (result.state !== "waiting") worked += 1;
       // The new head makes the old result useless whether or not a new one came out of this run.
-      for (const id of replaces) await withPendingProposal(projectRoot, id, (old) => decideProposal(projectRoot, old, "superseded", now())).catch(() => undefined);
+      for (const id of replaces) await withPendingProposal(projectRoot, id, async (old) => {
+        await decideProposal(projectRoot, old, "superseded", now());
+        if (old.change !== undefined) await dropWorkBranch(projectRoot, old.change, context.git);
+      }).catch(() => undefined);
       results.push(result);
     }
 
@@ -287,7 +303,8 @@ function proposalBase(context: ItemContext, item: WorkItem, id: string, summary:
 async function reviewItem(context: ItemContext, item: Extract<WorkItem, { kind: "review" }>): Promise<ItemResult> {
   const { projectRoot, action, deps } = context;
   await countAttempt(projectRoot, item.key);
-  const result = await (deps.review ?? runAutonomousReview)({ cwd: projectRoot, ref: item.url, provider: action.dispatch.provider, model: action.dispatch.model });
+  const result = await withGithubEnv(context.env as NodeJS.ProcessEnv, () =>
+    (deps.review ?? runAutonomousReview)({ cwd: projectRoot, ref: item.url, provider: action.dispatch.provider, model: action.dispatch.model }));
   const { summary } = result;
   if (result.exitCode !== 0 || summary.package === null) return { item, state: "failed", note: `the review ended ${result.status}: ${context.scrub(summary.reason).slice(0, 300)}` };
   const f = summary.findings;
@@ -371,6 +388,19 @@ async function sendIfAllowed(context: ItemContext, item: WorkItem, proposal: Wor
   } catch (error) {
     return held(context.scrub(errorText(error)).slice(0, 300));
   }
+}
+
+/** The commenters GitHub says can push here. One it does not answer for starts no work. */
+async function commentersWithWrite(found: WorkSnapshot, repo: string, gh: (args: readonly string[]) => Promise<string>): Promise<ReadonlySet<string>> {
+  const own = found.login.toLowerCase();
+  const authors = new Set(found.items.flatMap((item) => (item.kind === "pr-fix" ? item.feedback.map((note) => note.author.toLowerCase()) : [])).filter((login) => login !== own));
+  const writers = new Set<string>();
+  for (const login of authors) {
+    if (!/^[a-z0-9-]{1,39}$/.test(login)) continue;
+    const permission = (await gh(["api", `repos/${repo}/collaborators/${login}/permission`, "--jq", ".permission"]).catch(() => "")).trim();
+    if (permission === "admin" || permission === "write") writers.add(login);
+  }
+  return writers;
 }
 
 /** The end of the newest failed run of each workflow at `head`. Empty while GitHub has none to give. */

@@ -290,7 +290,7 @@ async function proposalView(cwd: string, id: string, deps: PublishDeps): Promise
     title: `Result ${id}`,
     rows: [viewRow(id, proposalLine(proposal), {
       status: proposal.status, ...(blocked !== "" ? { detail: `Cannot be sent: ${blocked}` } : {}),
-      actions: pending ? [...(blocked === "" ? [action("Publish", `/schedules publish ${id}`, body)] : []), discardAction(id)] : [],
+      actions: pending ? [...(blocked === "" ? [action("Publish", `/schedules publish confirmed ${id}`, body)] : []), discardAction(id)] : [],
     })],
     body,
   };
@@ -303,8 +303,16 @@ async function decideResult(host: ShellCommandHost, sub: "publish" | "discard", 
     await discardProposal(host.cwd, id);
     return { text: `${id} dropped. Nothing was sent.\n` };
   }
-  const sent = await publishProposal(host.cwd, id, { by: "operator", confirm: async () => true }, host.publishOverrides);
-  return { text: `${id} sent. ${sent?.resultUrl ?? ""}\n` };
+  const confirmed = /^confirmed\s+(\S+)$/.exec(id)?.[1];
+  if (confirmed === undefined) {
+    // Typed by hand: the card is the question, as for `/schedule`.
+    const card = await previewProposal(host.cwd, id, host.publishOverrides);
+    const confirm = [card.title, ...card.lines].join("\n");
+    const command = `/schedules publish confirmed ${id}`;
+    return { text: `${confirm}\n\nNothing is sent yet. To send it, run:\n${command}\n`, confirmAction: { label: "Publish", confirm, command } };
+  }
+  const sent = await publishProposal(host.cwd, confirmed, { by: "operator", confirm: async () => true }, host.publishOverrides);
+  return { text: `${confirmed} sent. ${sent?.resultUrl ?? ""}\n` };
 }
 
 export async function runSchedules(host: ShellCommandHost, args: string): Promise<ShellCommandOutcome> {

@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { NormalizedEvent, NormalizedRequest, ProviderPort } from "../harness/provider/types";
 import type { UnattendedSandboxInput, UnattendedSandboxPlan } from "../harness/process/sandbox/unattended";
+import { bindProjectGithubAccount } from "./review-accounts";
 import { runSchedules } from "../acp/shell-views-ops";
 import type { ShellCommandHost } from "../acp/shell-command-runners";
 import type { AutonomousRunResult } from "../review/autonomous-run";
@@ -78,7 +79,7 @@ afterEach(async () => {
   await rm(base, { recursive: true, force: true });
 });
 
-interface World { ci?: boolean; conflict?: boolean; comment?: string; issue?: boolean; review?: boolean; login?: string }
+interface World { permission?: string; ci?: boolean; conflict?: boolean; comment?: string; issue?: boolean; review?: boolean; login?: string }
 
 /** GitHub as the run and the publish command see it, read from the bare repository. */
 function github(world: World): { gh: (args: readonly string[]) => Promise<string>; calls: string[] } {
@@ -107,6 +108,7 @@ function github(world: World): { gh: (args: readonly string[]) => Promise<string
         reviews: { nodes: world.review ? [{ number: 7, title: "Theirs", url: "https://github.com/me/app/pull/7", state: "OPEN", headRefOid: "c".repeat(40), author: { login: "ann" } }] : [] },
       } });
     }
+    if (line === "api repos/me/app/collaborators/ann/permission --jq .permission") return `${world.permission ?? "write"}\n`;
     if (line.startsWith("run list")) return JSON.stringify([{ databaseId: 1, conclusion: "failure", workflowName: "ci" }]);
     if (line.startsWith("run view")) return "expected three";
     if (line === "api user --jq .login") return `${world.login ?? "me"}\n`;
@@ -303,6 +305,18 @@ describe("a working schedule without permissions", () => {
     expect(git(root, "show", `${change.commit}:a.txt`)).not.toContain("<<<<");
   });
 
+  test("a new head replaces the waiting result and drops its branch", async () => {
+    await create();
+    await fire({ ci: true });
+    const [old] = await results();
+    git(root, "push", "-q", remote, `${git(root, "commit-tree", "-p", tip("feature"), "-m", "mine", `${tip("feature")}^{tree}`)}:refs/heads/feature`);
+    git(remote, "update-ref", "refs/pull/12/head", tip("feature"));
+    await fire({ ci: true });
+    const all = await results();
+    expect(all.find((p) => p.id === old!.id)!.status).toBe("superseded");
+    expect(git(root, "for-each-ref", "--format=%(refname:short)", "refs/heads/keryx")).toBe(all.find((p) => p.status === "pending")!.change!.branch);
+  });
+
   test("discard drops the branch and sends nothing", async () => {
     await create();
     await fire({ ci: true });
@@ -326,7 +340,10 @@ describe("a working schedule without permissions", () => {
     process.env["KERYX_TOOL_CALL"] = "1";
     expect(await runSchedules(host, `publish ${result!.id}`)).toMatchObject({ refused: true });
     delete process.env["KERYX_TOOL_CALL"];
-    expect((await runSchedules(host, `publish ${result!.id}`)).text).toContain("sent.");
+    const typed = await runSchedules(host, `publish ${result!.id}`);
+    expect(typed.confirmAction).toMatchObject({ command: publish.command, confirm: publish.confirm! });
+    expect(tip("feature")).not.toBe(result!.change!.commit);
+    expect((await runSchedules(host, `publish confirmed ${result!.id}`)).text).toContain("sent.");
     expect(tip("feature")).toBe(result!.change!.commit);
   });
 });
@@ -356,6 +373,44 @@ describe.skipIf(!sandboxWorks)("in the real sandbox", () => {
     const change = (await results())[0]!.change!;
     expect(git(root, "log", "-1", "--format=%P", change.commit)).toBe(tip("feature"));
     expect(change.commands).toHaveLength(1);
+  });
+});
+
+describe("who is asked and who may ask", () => {
+  test("a commenter who can only read starts no work", async () => {
+    await create({ allow: ["push-fixes"] });
+    for (const permission of ["read", "none", ""]) expect((await fire({ comment: "c1", permission })).outcome).toBe("skipped-no-work");
+    expect((await fire({ comment: "c1" })).outcome).toBe("ok");
+  });
+
+  test("the card and the run use the account selected for the project, not the one gh has active", async () => {
+    const bin = path.join(base, "bin", "gh");
+    writeFileSync(bin, `#!/bin/sh
+case "$*" in
+  "auth token --hostname github.com --user work") echo fixture-account-work ;;
+  "api user --jq .login") [ "$GH_TOKEN" = fixture-account-work ] && echo work || echo personal ;;
+  "api graphql"*) printf %s "$GH_TOKEN" > "$(dirname "$0")/used"
+    echo '{"data":{"viewer":{"login":"work"},"repository":{"id":"R_1"}}}' ;;
+esac
+`);
+    const oldPath = process.env["PATH"];
+    const oldToken = process.env["GH_TOKEN"];
+    process.env["PATH"] = `${path.dirname(bin)}:${oldPath}`;
+    delete process.env["GH_TOKEN"];
+    try {
+      git(root, "remote", "add", "origin", "https://github.com/me/app.git");
+      await bindProjectGithubAccount(root, "work");
+      await rm(path.join(base, "bin", "used"));
+      const drafted = await draftSchedule({ name: "watch", cadence: "hourly", prompt: "", provider: "scripted", model: "m", repos: ["me/app"], work: { sources: ["prs"] } }, { projectRoot: root, host: HOST });
+      if (!drafted.ok) throw new Error(drafted.problems.join("; "));
+      expect(drafted.draft.card.join("\n")).toContain("account: gh: work");
+      await confirmSchedule(root, drafted.draft, HOST);
+      await runTriggerOnce(root, "watch", { work: { makeProvider: () => model("three") } });
+      expect(readFileSync(path.join(base, "bin", "used"), "utf8")).toBe("fixture-account-work");
+    } finally {
+      process.env["PATH"] = oldPath;
+      if (oldToken !== undefined) process.env["GH_TOKEN"] = oldToken;
+    }
   });
 });
 

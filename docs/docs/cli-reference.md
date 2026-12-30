@@ -3392,12 +3392,14 @@ previous run alive refuses. The run's `report.md` is copied to
 
 **Work on code (`add --work`).** A schedule that repairs your pull requests, fixes issues and prepares
 reviews in one repository: this project's own, or the one `--repo` names, which must be the repository
-this checkout is a clone of. Each fire makes one GitHub request with no model call. When nothing is new
+this checkout is a clone of. It uses the GitHub
+account selected for the project, else the one `gh` has active; the card names it. Each fire asks
+GitHub what is new with no model call. When nothing is new
 the run is `skipped-no-work`; otherwise it works on at most `--max-items` items (default 3, at most 10).
 
 | Source | What it finds |
 |---|---|
-| `prs` | Your own open pull requests with a merge conflict, failed CI, or an open review comment from someone with write access. Pull requests from forks are left alone. |
+| `prs` | Your own open pull requests with a merge conflict, failed CI, or an open review comment from someone who can push to the repository; keryx asks GitHub for each commenter's permission. Pull requests from forks are left alone. |
 | `issues` | Open issues assigned to you that no open pull request closes. `--issue-label` narrows them. |
 | `reviews` | Open pull requests that ask for your review. |
 
@@ -3420,7 +3422,7 @@ the run is `skipped-no-work`; otherwise it works on at most `--max-items` items 
   result you discarded is not offered again until something changes.
 
 The mode is `trust` by default (`ask` would deny every edit). `--max-seconds` counts per item. In Keryx
-Desktop the same results are under `/schedules proposals`.
+Desktop the same results are under `/schedules proposals`; `/schedules publish <id>` shows the change first there too.
 
 **Gate (`add --gate`).** A gate is a command keryx runs before each model turn to find out
 whether there is work, so a schedule that fires often costs nothing when nothing changed.

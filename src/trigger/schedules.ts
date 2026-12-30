@@ -65,6 +65,7 @@ import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import { cardSafe } from "../lib/card-safe";
 import { normalizeWorkConfig, workCardLines, workPermissionLines, WORK_DEFAULT_MAX_SECONDS, WORK_TOOL_IDS, type WorkConfig, type WorkPermission, type WorkSource } from "./work-config";
 import { reviewRepositories } from "../review/board-github";
+import { projectGithubEnvironment } from "../review/project-github-env";
 
 /** Shown on the card whenever the shell gets the host network. Kept in step with trigger-dispatch's NETWORK_ON_WARNING. */
 export const FULL_NETWORK_CARD_WARNING =
@@ -204,13 +205,14 @@ export function resolveOnPath(program: string, pathEnv: string | undefined = pro
  * time), and (flow 295 N2) from a fresh empty directory, never from the project, so no
  * committed `.tool-versions`/`.mise.toml`/`.envrc` can steer it.
  */
-function defaultAccountOf(): (program: string, bin: string) => Promise<string | undefined> {
+function defaultAccountOf(env: () => Promise<NodeJS.ProcessEnv>): (program: string, bin: string) => Promise<string | undefined> {
   return async (program, bin) => {
     if (program !== "gh") return undefined;
+    const asked = await env();
     const cwd = mkdtempSync(path.join(tmpdir(), "keryx-account-"));
     try {
       return await new Promise<string | undefined>((resolve) => {
-        execFile(bin, ["api", "user", "--jq", ".login"], { cwd, timeout: 10_000 }, (error, stdout) => {
+        execFile(bin, ["api", "user", "--jq", ".login"], { cwd, env: asked, timeout: 10_000 }, (error, stdout) => {
           resolve(error === null && stdout.trim().length > 0 ? stdout.trim() : undefined);
         });
       });
@@ -317,7 +319,9 @@ export async function draftSchedule(asked: ScheduleRequest, ctx: DraftContext): 
       }
     }
   }
-  const accountOf = ctx.accountOf ?? defaultAccountOf();
+  const accountOf = ctx.accountOf ??
+    // Work runs as the account selected for this project; other schedules run as the one `gh` has active.
+    defaultAccountOf(async () => (request.work !== undefined ? projectGithubEnvironment(ctx.projectRoot) : process.env));
   const accounts: string[] = [];
   for (const [program, bin] of Object.entries(bins)) {
     const account = await accountOf(program, bin).catch(() => undefined);
