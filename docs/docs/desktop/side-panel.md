@@ -17,7 +17,7 @@ Select the open group again to close the panel. It remembers the group and its t
 
 ![Session group, Overview tab: project, branch, commit, versions, provider, model, permission mode, token use and plan](../images/desktop/side-panel-session.png){ width="480" }
 
-**Overview** shows the project and branch, the model and permission mode, how full the context is, and the tokens of the session, the last turn and the last model call. **Agents** lists subagents, **Tasks** background commands, and **Schedules** the scheduled runs, where the session supports them.
+**Overview** shows the project and branch, the model and permission mode, how full the context is, and the tokens of the session, the last turn and the last model call. **Agents** lists subagents, **Tasks** background commands, and **Schedules** the scheduled tasks of this project, where the session supports them. The tasks of all projects are on the [Schedules screen](schedules.md).
 
 ## See what changed
 

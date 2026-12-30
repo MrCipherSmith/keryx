@@ -231,6 +231,8 @@ the chain **card, flow, pull request** (the pull request link comes from the flo
   in Telegram and is recorded as made by `tui`.
 - **`/intake status|list|pause|resume|poll`** prints the same as the CLI subcommands, as text.
 
+![The /intake window, Waiting tab: failed CI, a review request and an issue, each with a suggested action and its keys](../images/shell/intake.png)
+
 ## Where the data lives
 
 Under `.metaproject/data/intake/`, kept out of git:

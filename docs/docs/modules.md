@@ -811,7 +811,8 @@ it never writes a trigger unattended, and every entry it creates is one
 | `trigger status [<name>]` | last recorded outcome for one or every entry |
 | `trigger schedule <name>` | print the cron line / systemd timer unit for a schedule entry |
 | `trigger resolve <runId> --spent <usd>` | close a killed dispatch's spend reservation with what it really spent |
-| `schedule add\|list\|show\|pause\|resume\|run\|remove` | create (with a confirmation card), inspect, pause/resume, run once, or delete a scheduled agent task |
+| `schedule add\|edit\|list\|show\|pause\|resume\|run\|remove` | create or change (with a confirmation card), inspect, pause/resume, run once, or delete a scheduled agent task |
+| `schedule proposals\|publish\|discard` | list, send (after you confirm) or drop what a `--work` schedule prepared |
 
 **Key files.** `commands/trigger.ts`, `commands/schedule.ts` (dispatchers),
 `trigger/config.ts` (`.metaproject/triggers.json` schema and load), `trigger/run.ts`

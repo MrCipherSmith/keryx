@@ -127,7 +127,7 @@ its credential. [Jev in review](../jev-in-review.md) explains them.
 
 | Command | What it does |
 |---|---|
-| `/schedule`, `/schedules`, `/triggers` | Create and manage scheduled tasks. |
+| `/schedule`, `/schedules`, `/triggers` | Create and manage scheduled tasks. See [Automate work](../guides/automate-work.md). |
 | `/remote-control`, `/channels`, `/approvals`, `/remote-policy`, `/rendering` | Drive the session from Telegram or the Team Hub. See [Drive keryx remotely](../guides/drive-keryx-remotely.md). |
 | `/intake` | Work cards from GitHub. See [Work intake](../guides/work-intake.md). |
 | `/assistant` | The operator assistant and its requests. |

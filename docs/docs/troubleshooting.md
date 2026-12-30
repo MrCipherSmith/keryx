@@ -69,6 +69,8 @@ To refresh the graph and wiki after each merge, see [triggers](guides/automate-w
 
 **A scheduled task did not run.** The machine must be on at that time. Look at `keryx schedule show <name>` and read [the limits](guides/automate-work.md#limits).
 
+**A scheduled task fails.** `keryx schedule list` shows `FAILING` and since when, and the Schedules screen in Desktop shows **Fix**. The report names the reason, such as a refused key. A [second model](guides/automate-work.md#when-a-run-fails) keeps the work going while a provider is down.
+
 **An MCP server does not connect.** Run `keryx mcp doctor <name>`.
 
 ## Still stuck

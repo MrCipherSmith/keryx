@@ -26,6 +26,8 @@ Use the flow-draft skill to discuss a new flow with me. My idea: gift cards for 
 
 The agent looks the idea up in the project's wiki, code graph, memory and past flows, so it starts from what the project already has. Then it offers options, asks one question at a time and argues against the choice. Everything you settle goes into a draft in `.keryx/flow-drafts/`, and keryx draws a page from it that shows the decisions, the open questions and the criteria.
 
+![A discussion in Desktop: the page of the draft in the centre with Create flow above it, and the chat on the right](../images/desktop/flows-draft.png)
+
 A flow can be created only when nothing is missing: every question has an answer, at least one fact about the project and one decision are recorded, and each criterion says how it is checked. Press **Create flow** above the page, or run:
 
 ```bash

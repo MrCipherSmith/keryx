@@ -25,7 +25,7 @@ They are in `.metaproject/skills/gdskills/`, in six groups:
 |---|---|---|
 | `core` | Finding the right skill, creating skills | `metaproject-router`, `reviewer-skill-creator` |
 | `orchestration` | Running a task from start to finish | `flow-orchestrator`, `task-implementer` |
-| `planning` | Ideas, interviews, requirements | `brainstorm`, `prd-creator` |
+| `planning` | Ideas, interviews, requirements | `brainstorm`, `flow-draft`, `prd-creator` |
 | `review` | One reviewer per subject, and the one that runs them | `review-orchestrator`, `review-logic`, `review-frontend` |
 | `quality` | Tests, causes of bugs, UI, documents | `tests-creator`, `root-cause`, `ui-craft` |
 | `platform` | Agent instruction files, schedules | `scheduled-tasks`, `condition-watch` |
