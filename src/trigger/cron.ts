@@ -148,7 +148,13 @@ export function cronToOnCalendar(expression: string): Translation {
   return { ok: true, value: `${weekday}${date} ${time}` };
 }
 
-/** launchd `StartCalendarInterval` dicts. At most 256 entries; beyond that the cadence is refused for launchd. */
+/**
+ * The most `StartCalendarInterval` dicts keryx writes. launchd documents no limit of its own; this one keeps
+ * the plist readable (under 200 KB) and still holds every 5 minutes around the clock on five named weekdays.
+ */
+const LAUNCHD_MAX_INTERVALS = 2000;
+
+/** launchd `StartCalendarInterval` dicts. Past {@link LAUNCHD_MAX_INTERVALS} the cadence is refused for launchd. */
 export function cronToLaunchdIntervals(expression: string): { ok: true; value: Record<string, number>[] } | { ok: false; reason: string } {
   const parsed = parseCron(expression);
   if (!parsed.ok) return parsed;
@@ -166,7 +172,7 @@ export function cronToLaunchdIntervals(expression: string): { ok: true; value: R
   for (const [key, values] of axes) {
     if (values === undefined) continue;
     combos = combos.flatMap((c) => values.map((v) => ({ ...c, [key]: v })));
-    if (combos.length > 256) return { ok: false, reason: `"${expression}" expands to more than 256 launchd calendar intervals` };
+    if (combos.length > LAUNCHD_MAX_INTERVALS) return { ok: false, reason: `"${expression}" expands to more than ${LAUNCHD_MAX_INTERVALS} launchd calendar intervals` };
   }
   return { ok: true, value: combos };
 }
@@ -216,13 +222,76 @@ export function nextCronRuns(expression: string, from: Date, count: number): Dat
   return out;
 }
 
+/** "weekdays", "on mondays and fridays", "mon, wed", "monday-friday" as a cron weekday field; undefined when it names no days. */
+function parseDays(text: string): string | undefined {
+  const list = text.replace(/^(?:every|on|each) /, "");
+  if (/^weekdays?$/.test(list)) return "1-5";
+  if (/^weekends?$/.test(list)) return "0,6";
+  const indexOf = (word: string): number => (/^(?:sun(?:day)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs(?:day)?)?|fri(?:day)?|sat(?:urday)?)s?$/.test(word) ? DAY_NAMES.indexOf(word.slice(0, 3)) : -1);
+  const days = new Set<number>();
+  for (const part of list.split(/ ?, ?(?:and )?| and /)) {
+    const [first, last, more] = part.split(/ ?- ?/).map(indexOf);
+    if (first === undefined || first < 0 || last === -1 || more !== undefined) return undefined;
+    // A range may run over the end of the week: "fri-mon".
+    for (let day = first; ; day = (day + 1) % 7) {
+      days.add(day);
+      if (day === (last ?? first)) break;
+    }
+  }
+  const sorted = [...days].sort((a, b) => a - b).join(",");
+  return sorted === "1,2,3,4,5" ? "1-5" : sorted;
+}
+
+/** "every N minutes|hours" limited to a part of the day, to some weekdays, or both. Undefined when `lower` is not such a phrase. */
+function parseWindow(raw: string, lower: string): { readonly cron: string } | { readonly reason: string } | undefined {
+  const phrase = /^every (\d{1,3}) ?(m|min|mins|minute|minutes|h|hr|hrs|hour|hours) (.+)$/.exec(lower);
+  if (phrase === null) return undefined;
+  const n = Number(phrase[1]);
+  const minutes = phrase[2]!.startsWith("m");
+  const times = /(?:^| )(?:from|between) (\d{1,2})(?::(\d{2}))? ?(?:to|till|until|and|-) ?(\d{1,2})(?::(\d{2}))?(?= |$)/.exec(phrase[3]!);
+  const rest = (times === null ? phrase[3]! : phrase[3]!.replace(times[0], "")).trim();
+  const days = rest.length === 0 ? "*" : parseDays(rest);
+  if (days === undefined) return undefined;
+  if (minutes && (n < 5 || n > 30 || 60 % n !== 0)) return { reason: `every ${n} minutes: use a divisor of 60 from 5 to 30 (5, 10, 15, 20, 30) so runs are evenly spaced` };
+  if (!minutes && (n < 1 || n > 23)) return { reason: `every ${n} hours: use 1 to 23` };
+  if (times === null) {
+    if (!minutes && 24 % n !== 0) return { reason: `every ${n} hours: use a divisor of 24 (1, 2, 3, 4, 6, 8, 12) so runs are evenly spaced` };
+    return { cron: minutes ? `*/${n} * * * ${days}` : `0 ${n === 1 ? "*" : `*/${n}`} * * ${days}` };
+  }
+  const [from, fromMinute, to, toMinute] = [times[1], times[2] ?? "0", times[3], times[4] ?? "0"].map(Number) as [number, number, number, number];
+  if (from > 23 || to > 24 || fromMinute > 59 || toMinute > 59 || (to === 24 && toMinute > 0)) return { reason: `"${raw}": the times must be HH:MM, 00:00-24:00` };
+  if (minutes && (fromMinute > 0 || toMinute > 0)) return { reason: `"${raw}": with minutes, the window starts and ends on a full hour (09:00, 21:00)` };
+  const start = from * 60 + fromMinute;
+  const overnight = to * 60 + toMinute <= start;
+  const end = to * 60 + toMinute + (overnight ? 24 * 60 : 0);
+  if (end - start === 24 * 60) return { reason: `"${raw}": the window starts and ends at the same time` };
+  // Cron names a calendar day, so the hours after midnight would belong to the wrong one.
+  if (overnight && end > 24 * 60 && days !== "*") return { reason: `"${raw}": a window over midnight cannot be limited to some days — make two schedules, one up to 24:00 and one from 00:00` };
+  const hours: number[] = [];
+  for (let at = start; at < end; at += minutes ? 60 : n * 60) hours.push(Math.floor(at / 60) % 24);
+  return { cron: `${minutes ? `*/${n}` : fromMinute} ${hourField(hours)} * * ${days}` };
+}
+
+/** Hours as a cron field, neighbours folded into ranges: 9-20, or 0-7,20-23. */
+function hourField(hours: readonly number[]): string {
+  const sorted = [...hours].sort((a, b) => a - b);
+  const runs: [number, number][] = [];
+  for (const hour of sorted) {
+    const last = runs.at(-1);
+    if (last !== undefined && last[1] === hour - 1) last[1] = hour;
+    else runs.push([hour, hour]);
+  }
+  return runs.map(([a, b]) => (a === b ? `${a}` : b === a + 1 ? `${a},${b}` : `${a}-${b}`)).join(",");
+}
+
 export type CadenceParse = { readonly ok: true; readonly cron: string; readonly phrase: string } | { readonly ok: false; readonly reason: string };
 
 /**
  * Turn what an operator says into cron, deterministically: a five-field cron
  * expression as is, `@hourly`/`@daily`/`@weekly`, "every N minutes|hours",
  * "hourly", "daily [at HH:MM]", "every day at HH:MM", "weekdays at HH:MM",
- * "every monday at HH:MM".
+ * "every monday and friday at HH:MM", and "every N minutes|hours [from HH:MM to HH:MM] [on <days>]".
+ * The end of a window is not in it: "every 10 minutes from 09:00 to 21:00" runs last at 20:50.
  */
 export function parseCadence(text: string): CadenceParse {
   const raw = text.trim();
@@ -250,6 +319,8 @@ export function parseCadence(text: string): CadenceParse {
     }
     return done(n === 1 ? "0 * * * *" : `0 */${n} * * *`);
   }
+  const window = parseWindow(raw, lower);
+  if (window !== undefined) return "reason" in window ? { ok: false, reason: window.reason } : done(window.cron);
   const at = /(?:^| )at (\d{1,2})(?::(\d{2}))?$/.exec(lower);
   const hour = at !== null ? Number(at[1]) : 9;
   const minute = at !== null && at[2] !== undefined ? Number(at[2]) : 0;
@@ -257,12 +328,12 @@ export function parseCadence(text: string): CadenceParse {
   const head = at !== null ? lower.slice(0, at.index).trim() : lower;
   if (head === "daily" || head === "every day") return done(`${minute} ${hour} * * *`);
   if (head === "weekdays" || head === "every weekday" || head === "on weekdays") return done(`${minute} ${hour} * * 1-5`);
-  const day = /^(?:every |on )?(sunday|monday|tuesday|wednesday|thursday|friday|saturday)s?$/.exec(head);
-  if (day !== null) return done(`${minute} ${hour} * * ${DAY_NAMES.indexOf(day[1]!.slice(0, 3))}`);
+  const days = parseDays(head);
+  if (days !== undefined) return done(`${minute} ${hour} * * ${days}`);
   return {
     ok: false,
     reason:
       `"${raw}" is not a cadence keryx understands — use a cron expression, "every N hours", "every N minutes", ` +
-      '"hourly", "daily at HH:MM", "weekdays at HH:MM" or "every monday at HH:MM"',
+      '"every 10 minutes from 09:00 to 21:00 on weekdays", "hourly", "daily at HH:MM", "weekdays at HH:MM" or "every monday and friday at HH:MM"',
   };
 }

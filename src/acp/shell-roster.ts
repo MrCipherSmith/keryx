@@ -213,6 +213,7 @@ const CARRIES_ORIGIN: ReadonlySet<string> = new Set([
   "project_session_stop",
   // An unattended run cannot ask at all.
   "schedule_create",
+  "schedule_edit",
   "schedule_run",
 ]);
 

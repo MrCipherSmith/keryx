@@ -13,7 +13,8 @@
 // SIDEBAR_TEXT_WIDTH. Colours come from theme slots and are repainted on a theme switch
 // (`guardedThemeRepaint`). A click on a row opens that schedule's detail modal.
 
-import { nextCronRuns } from "../trigger/cron";
+import type { TriggerFire } from "../trigger/config";
+import { describeOnce, nextFireRuns, onceIsDue, onceState } from "../trigger/once";
 import { isScheduleInstalled } from "../trigger/install";
 import type { TriggerRunRecord } from "../trigger/record";
 import { guardedThemeRepaint, isRenderableGone } from "./theme-repaint";
@@ -60,9 +61,17 @@ export function scheduleOutcomeRole(outcome: TriggerRunRecord["outcome"]): TextR
   return outcome === "reservation-resolved" ? "attention" : outcomeRole(outcome);
 }
 
-/** `14:00` today, `Tue 09:30` otherwise, `—` when none is due within a year. Local time, like the timer. */
-export function formatNextRun(cron: string, now: Date): string {
-  const next = nextCronRuns(cron, now, 1)[0];
+/**
+ * `14:00` today, `Tue 09:30` otherwise, `—` when none is due within a year. Local time, like the timer.
+ * A one-time schedule more than six days ahead shows its date (a weekday alone would name the wrong week),
+ * and one whose time has passed says `done`, `due` (the machine was off; it can still start) or `missed`.
+ */
+export function formatNextRun(fire: TriggerFire, now: Date, last?: TriggerRunRecord): string {
+  const next = nextFireRuns(fire, now, 1)[0];
+  if (fire.kind === "schedule" && fire.once !== undefined) {
+    if (next === undefined) return onceState(fire.once, last?.outcome === "no-op" ? undefined : last?.at, now);
+    if (next.getTime() - now.getTime() > 6 * 24 * 60 * 60 * 1000) return describeOnce(fire.once);
+  }
   if (next === undefined) return "—";
   const hhmm = `${String(next.getHours()).padStart(2, "0")}:${String(next.getMinutes()).padStart(2, "0")}`;
   const sameDay = next.getFullYear() === now.getFullYear() && next.getMonth() === now.getMonth() && next.getDate() === now.getDate();
@@ -109,11 +118,10 @@ export function projectSchedulesPanel(
   if (scheduled.length === 0) return { visible: false, rows: [] };
   const rows = scheduled.map((item): SchedulesPanelRow => {
     const { entry } = item;
-    const cron = entry.fire.kind === "schedule" ? entry.fire.cron : "";
     // L4: an active schedule whose timer files are gone never fires — say so, not a time.
     const missing = entry.enabled && options.notInstalled?.has(entry.name) === true;
-    const state = !entry.enabled ? "paused" : missing ? "not installed" : formatNextRun(cron, options.now);
     const latest = latestOutcome(item);
+    const state = !entry.enabled ? "paused" : missing ? "not installed" : formatNextRun(entry.fire, options.now, latest);
     const last = compactOutcome(latest);
     const middle = ` ${state} `;
     // Keep the state and the outcome whole where possible; shorten the NAME first.
@@ -151,6 +159,8 @@ export interface SchedulesPanelOptions {
 async function defaultIsInstalled(cwd: string, item: TriggerEntryView): Promise<boolean> {
   const { entry } = item;
   if (entry.source !== "store" || entry.fire.kind !== "schedule") return true;
+  // A one-time schedule whose time has come has no timer any more, by design.
+  if (onceIsDue(entry.fire, new Date())) return true;
   // Flow 389: a digest has no OS timer; `keryx serve` runs it, so a missing timer is not a fault.
   if (entry.action.kind === "agent-task" && entry.action.digest !== undefined) return true;
   return isScheduleInstalled(cwd, entry.name, entry.fire.cron, {}, entry.install).catch(() => true);

@@ -32,7 +32,8 @@ export interface ShellViewOption {
 export interface ShellViewField {
   readonly id: string;
   readonly label: string;
-  readonly kind: "text" | "secret" | "choice" | "toggle" | "number" | "time";
+  /** `multiline` is a text that keeps its line breaks; a client that does not know it shows a one-line input. */
+  readonly kind: "text" | "multiline" | "secret" | "choice" | "toggle" | "number" | "time";
   readonly options?: readonly (string | ShellViewOption)[];
   /** Prefilled content; the client starts the field with it. */
   readonly value?: string | boolean;

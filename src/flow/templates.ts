@@ -179,7 +179,7 @@ git ignores its folder. Never commit the package to a side branch, edit
 
 Spend, confirmations, signatures and gate outcomes across flows:
 \`keryx governance report\`. Recurring or one-off unattended agent turns:
-\`keryx schedule add|list|show|pause|resume|run|remove\`.
+\`keryx schedule add|edit|list|show|pause|resume|run|remove\`.
 
 ## Entry
 
@@ -256,7 +256,7 @@ entries; \`status [<name>]\` shows the last recorded outcome; \`run <name>\`
 performs one pass by hand; \`schedule <name>\` prints the cron/systemd line for
 an external scheduler (keryx runs no daemon of its own); \`install\`/
 \`uninstall\` manage the git hook blocks for event-fired entries.
-\`keryx schedule add|list|show|pause|resume|run|remove\` (or \`/schedule\` in the
+\`keryx schedule add|edit|list|show|pause|resume|run|remove\` (or \`/schedule\` in the
 shell) is the operator's own route to a recurring or one-off unattended agent
 turn — always confirmed at a terminal, never created from an agent's shell.
 Its \`network: allowlist\` mode (Linux only) restricts the agent's own shell to

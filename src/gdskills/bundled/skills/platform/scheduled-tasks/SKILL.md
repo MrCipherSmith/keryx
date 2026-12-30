@@ -27,16 +27,16 @@ operator reads in the shell's Schedules section.
 
 ### Step 1: Pin down the request
 - **Cadence**: cron, or a phrase keryx translates itself — `every N hours`
-  (a divisor of 24), `every N minutes` (5-30), `hourly`, `daily at HH:MM`,
-  `weekdays at HH:MM`, `every monday at HH:MM`. Never invent cron from a vague
-  "sometimes". Ask.
+  (a divisor of 24), `every N minutes` (5-30), `hourly`, `daily at HH:MM`, `every monday and friday
+  at HH:MM`, or part of the day: `every 10 minutes from 09:00 to 21:00 on weekdays` (last run 20:50).
+  Never invent cron from a vague "sometimes". Ask.
 - **Prompt**: the task in the operator's words, written for an agent that runs
   alone and whose final message is the report.
 - **Permission mode**: ASK which one the unattended run uses: `ask` (commands
   needing approval are DENIED), `trust` (non-destructive commands run in the
   sandbox) or `auto` (all but credential-touching ones run in the sandbox).
-- **Cost** (optional): `rates` (USD per million tokens) only prices the report; `ceilingUsd` is
-  informational. Cost is never a limit. If rates are unknown, leave them out; never guess them.
+- **Cost and effort** (optional): `rates` only prices the report and `ceilingUsd` is informational,
+  never a limit; never guess rates. `effort` only when the operator asks for more or less reasoning.
 - **Gate**: when most runs would find nothing to do, follow condition-watch: a script decides first.
 - **Work on code**: for "watch my PRs and fix them", "fix issues assigned to me" or "review when asked", use `work`
   (`sources`: `prs`, `issues`, `reviews`) in the project's own repository, with no gate and no network. Results wait for the
@@ -58,7 +58,7 @@ operator reads in the shell's Schedules section.
 Call `schedule_create`. The operator then sees a confirmation card: cadence and
 next runs, prompt, runner, permission mode, network, every granted tool with its binary
 and account, and exactly what gets installed. You do not confirm it. Only the
-operator can, and every permission mode asks, `auto` included. Changing an existing schedule works the same way (`schedule_pause`, `schedule_resume`, `schedule_run`, `schedule_remove`): the operator answers a card; never send them to a terminal.
+operator can, and every permission mode asks, `auto` included. To change one, call `schedule_edit` with its name and only the settings that change; do not remove and re-create it. `schedule_pause`, `schedule_resume`, `schedule_run` and `schedule_remove` work the same way: the operator answers a card; never send them to a terminal.
 
 ### Step 4: Report back
 After the operator's answer, say what was scheduled and when it next runs, or

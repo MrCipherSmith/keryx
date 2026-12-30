@@ -177,6 +177,7 @@ describe("keryx schedule add --gate flags", () => {
     expect(() => requestFromArgs([...base, "--gate", "gh", "--gate-arg", "--yes"])).toThrow(/--gate-arg=--yes/);
   });
   test("gate options without --gate are refused", () => {
-    expect(() => requestFromArgs([...base, "--gate-arg", "x"])).toThrow(/belong to a gate/);
+    expect(() => requestFromArgs([...base, "--gate-arg", "x"])).toThrow(/belongs to a gate program/);
+    expect(() => requestFromArgs([...base, "--gate-timeout", "5"])).toThrow(/belong to a gate/);
   });
 });

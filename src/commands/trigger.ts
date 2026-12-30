@@ -59,8 +59,13 @@ import type { FlowService } from "../flow/types";
 import type { NextTaskDecision } from "../flow/machine";
 import type { TriggerAgentTaskRecord, TriggerDispatchRecord } from "../trigger/record";
 import { runFlowNextDispatch, type DispatchDeps, type DispatchResult } from "./trigger-dispatch";
-import { runAgentTaskDispatch, type AgentTaskDeps } from "./trigger-agent-task";
+import { runAgentTaskDispatch, type AgentTaskDeps, type AgentTaskResult } from "./trigger-agent-task";
 import { runDigestDispatch, type DigestDeps } from "../scheduler/digest-run";
+import { settleFailureNotice, type FailureNoticeDeps } from "./schedule-failure-notice";
+import type { ScheduleHost } from "../trigger/install";
+import { onceIsDue, oncePassedReason } from "../trigger/once";
+import type { ScheduleProblem } from "../trigger/schedule-failures";
+import { finishOneTimeSchedule } from "../trigger/schedules";
 import { runReviewDispatch, type ReviewScheduleDeps } from "./trigger-review";
 import { runWorkDispatch, type WorkDeps } from "./trigger-work";
 import {
@@ -87,6 +92,12 @@ export interface TriggerRunOverrides {
   readonly review?: ReviewScheduleDeps;
   /** Seams for a schedule that works on code (an `agent-task` carrying `action.work`). */
   readonly work?: WorkDeps;
+  /** Seams for telling the operator about a failed run. */
+  readonly failureNotice?: FailureNoticeDeps;
+  /** The scheduler a finished one-time schedule's timer is taken out of (default: this machine's). */
+  readonly host?: ScheduleHost;
+  /** The clock a one-time schedule's time is compared with. */
+  readonly now?: () => Date;
 }
 
 /** One `keryx trigger run <name>` pass against `projectRoot`, with optional seams (tests). */
@@ -563,6 +574,24 @@ async function runAgentTask(
   // refuses or stops an agent-task tick; the run's report carries its cost.
   const isDigest = action.digest !== undefined;
   const isReview = action.review !== undefined;
+  const startedAt = (overrides.now ?? (() => new Date()))();
+  const once = entry.fire.kind === "schedule" && entry.fire.once !== undefined;
+  // Read once, at the start: a trial run before the time does not use the one-time schedule up,
+  // even when it is still working as the time comes.
+  const due = entry.fire.kind === "schedule" && onceIsDue(entry.fire, startedAt);
+  const tooLate = entry.fire.kind === "schedule" ? oncePassedReason(entry.fire, startedAt) : undefined;
+  if (tooLate !== undefined) {
+    const detail = `not run: ${tooLate}. Create the schedule again with a new time.`;
+    console.log(`keryx trigger run ${name}: dispatch-refused — ${detail}`);
+    await recordRun(projectRoot, entry, {
+      outcome: "dispatch-refused",
+      detail,
+      cost: { recorded: false, reason: "the run was refused before any model call" },
+      agentTask: { runId: `once-${startedAt.getTime().toString(36)}`, refusal: "one-time-passed" },
+    });
+    await takeDownTimer(projectRoot, entry, overrides.host);
+    return;
+  }
   let result;
   try {
     result = isDigest
@@ -581,18 +610,50 @@ async function runAgentTask(
       detail: `agent task failed: ${message}`,
       cost: { recorded: false, reason: "the run failed before its cost could be measured" },
     });
+    if (!isDigest) {
+      const runId = `crash-${startedAt.getTime().toString(36)}`;
+      await settleFailureNotice(projectRoot, entry, { runId, outcome: "failed", problem: { kind: "crash", text: message } }, overrides.failureNotice);
+    }
+    if (due) await takeDownTimer(projectRoot, entry, overrides.host);
     return;
   }
   const line = `keryx trigger run ${name}: ${result.outcome} — ${result.detail}`;
   if (result.exitCode === 0) console.log(line);
   else console.error(line);
   if (result.exitCode !== 0) process.exitCode = result.exitCode;
+  // A digest tells the operator about its own failures, in the message it sends.
+  const failureNotice = isDigest
+    ? undefined
+    : await settleFailureNotice(projectRoot, entry, { runId: result.agentTask.runId, outcome: result.outcome, problem: problemOf(result, once) }, overrides.failureNotice);
   await recordRun(projectRoot, entry, {
     outcome: result.outcome,
     detail: result.detail,
     cost: result.cost,
-    agentTask: result.agentTask,
+    agentTask: { ...result.agentTask, ...(failureNotice !== undefined ? { failureNotice } : {}) },
   });
+  if (due) await takeDownTimer(projectRoot, entry, overrides.host);
+}
+
+/** What went wrong with a finished run, or `undefined` when nothing the operator must hear about did. */
+function problemOf(result: AgentTaskResult, once: boolean): ScheduleProblem | undefined {
+  if (result.problem !== undefined) return result.problem;
+  const { outcome, detail } = result;
+  const refusal = result.agentTask.refusal;
+  // The previous run is still working and the next fire comes by itself, except for a one-time run.
+  if (refusal === "dispatch-locked" && !once) return undefined;
+  if (refusal !== undefined) return { kind: refusal, text: detail };
+  if (outcome === "gate-failed" || outcome === "gate-unreachable") return { kind: outcome, text: result.agentTask.gate?.reason ?? detail };
+  return outcome === "failed" ? { kind: "failed", text: detail } : undefined;
+}
+
+/** The one run of a one-time schedule is over: its timer goes, its entry and report stay. */
+async function takeDownTimer(projectRoot: string, { name, fire }: TriggerEntry, host: ScheduleHost | undefined): Promise<void> {
+  try {
+    if (fire.kind === "schedule") await finishOneTimeSchedule(projectRoot, name, fire.once, host);
+  } catch (error) {
+    // Harmless: a timer left behind fires in a year and is refused as too late.
+    console.error(`keryx trigger run ${name}: the one-time timer could not be removed (${error instanceof Error ? error.message : String(error)}); \`keryx schedule remove ${name}\` does it`);
+  }
 }
 
 function describeNextTaskDecision(flowId: string, decision: NextTaskDecision): string {

@@ -480,6 +480,7 @@ async function workTurn(context: ItemContext, checkout: WorkCheckout, prompt: st
       unattended: true,
       maxOutputTokens: resolveAgentMaxOutputTokens({ env: process.env, providerMaxOutputTokens: modelParams.maxOutputTokens, globalMaxOutputTokens: config.maxOutputTokens }),
       modelParams,
+      ...(dispatch.effort !== undefined ? { reasoningEffort: dispatch.effort, reasoningEffortSource: "session" as const } : {}),
       maxRounds: resolveAgentMaxRounds(process.env, "ask"),
       planFollowThrough: false,
       hardDeny: unattendedRefusal,

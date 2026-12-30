@@ -15,9 +15,19 @@ All notable changes to `keryx` are documented here. The format follows
 - `keryx schedule show` prints the schedule's gate.
 - A schedule can work on code. `keryx schedule add --work prs,issues,reviews` watches your open pull requests, the issues assigned to you and the review requests, and prepares fixes on local branches and draft reviews. When nothing is new, no model starts.
 - Nothing from such a schedule reaches GitHub without you: `keryx schedule proposals`, `publish <id>` and `discard <id>`, or `/schedules proposals` in Keryx Desktop. For each schedule you can allow two things in advance with `--allow`: `push-fixes` (to the branch of your own pull request) and `publish-reviews`. It never merges and never pushes to the default branch.
+- Change a schedule without creating it again: `keryx schedule edit <name>` with only the flags to change, `/schedule edit <name>` in the shell, **Edit** in Keryx Desktop's Schedules tab, or ask the agent. The card shows what changes, before and after. The run history stays, and a paused schedule stays paused.
+- `--effort` sets how much the model reasons in a scheduled run. keryx accepts only the levels the model takes.
+- Schedules can run in a part of the day and on some days: `every 10 minutes from 09:00 to 21:00 on weekdays`, `every monday and friday at 10:00`.
+- `--prompt-file` reads a schedule's task from a file. A task may now have 20,000 characters (before: 4,000).
+- A scheduled run that fails tells you once, with a notification on this machine and in Telegram when it is connected (`keryx serve` sends it). It stays quiet until the schedule works again or fails for another kind of reason. `keryx schedule list` shows `FAILING`.
+- A fallback model for a schedule: `--fallback-model`, with `--fallback-provider` for another provider. It does the run when the first model does not answer or its key is refused, and the report says so.
+- One-time schedules: "tomorrow at 10:00", "in 2 hours", "next friday at 10:00", "2027-01-05 10:00". The timer is removed after the run; the report stays. In Keryx Desktop's form, choose **once** under Repeat.
 
 ### Fixed
 
+- The task text of a schedule is stored exactly as you wrote it. `/schedule` dropped quotes and apostrophes ("Don't" became "Dont") and joined all lines into one; the form in Keryx Desktop had a one-line field and lost the line breaks. Schedules created before keep the text they have: open **Edit** to correct it.
+- macOS: a frequent schedule limited to weekdays, such as `*/10 9-20 * * 1-5`, was refused because it needs more than 256 calendar entries. The limit is now 2,000.
+- A scheduled run now uses the endpoint you saved for its provider, as a chat does. Before, it called the provider's default address and could fail with `auth-failed`. The same holds for `flow-next` triggers, digests and pull request repair.
 - `keryx schedule add` from a keryx installed with npm or bun refused every schedule with "keryx is running from --no-env-file, inside this project". Keryx Desktop's own keryx was not affected.
 - A scheduled run whose message was blocked by a policy hook, for example because the machine has no sandbox, was recorded as `ok` with an empty report. It is now `failed`, with the reason.
 

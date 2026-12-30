@@ -25,7 +25,7 @@ import { describeCost, describeFire, NETWORK_ON_WARNING, scheduleModeNote } from
 import { grantedToolSpec } from "../trigger/granted-tools";
 import { isScheduleInstalled, lingerStatus, planInstall, type ScheduleHost } from "../trigger/install";
 import { expectedReportRelPath, type TriggerRunRecord } from "../trigger/record";
-import { nextCronRuns } from "../trigger/cron";
+import { nextFireRuns, onceIsDue } from "../trigger/once";
 import { cardSafe } from "../lib/card-safe";
 import {
   latestReportPath,
@@ -96,7 +96,7 @@ function digestInput(item: TriggerEntryView, now: Date): Parameters<typeof diges
     name: entry.name,
     action: entry.action as AgentTaskAction,
     enabled: entry.enabled,
-    nextRun: entry.fire.kind === "schedule" && entry.enabled ? nextCronRuns(entry.fire.cron, now, 1)[0] : undefined,
+    nextRun: entry.enabled ? nextFireRuns(entry.fire, now, 1)[0] : undefined,
     last: latest === undefined ? undefined : { at: latest.at, outcome: latest.outcome, detail: cardSafe(latest.detail) },
   };
 }
@@ -121,16 +121,16 @@ export interface InstallDescription {
 /** Overview tab (unwrapped lines). */
 export function overviewLines(item: TriggerEntryView, now: Date, install: InstallDescription | undefined, digest?: DigestStatus): string[] {
   const { entry } = item;
-  const cron = entry.fire.kind === "schedule" ? entry.fire.cron : "";
   // L4: local time, as the sidebar row shows it.
-  const next = entry.enabled ? nextCronRuns(cron, now, 3).map(formatLocalDateTime) : [];
+  const next = entry.enabled ? nextFireRuns(entry.fire, now, 3).map(formatLocalDateTime) : [];
   const task = agentTask(item);
   const latest = latestOutcome(item);
+  const none = entry.fire.kind === "schedule" && entry.fire.once !== undefined ? `none: a one-time run (${formatNextRun(entry.fire, now, latest)})` : "none within a year";
   const lines = [
     `${entry.name}  [${entry.enabled ? "active" : "paused"}]  ${isLocal(item) ? "local schedule" : "declared in triggers.json (read-only here)"}`,
     "",
     `cadence    ${describeFire(entry.fire)}`,
-    `next runs  ${entry.enabled ? next.join(", ") || "none within a year" : "— (paused)"}`,
+    `next runs  ${entry.enabled ? next.join(", ") || none : "— (paused)"}`,
     `last run   ${latest === undefined ? "never ran" : cardSafe(`${formatLastOutcome(latest, now)} — ${latest.detail}`)}`,
     `installed  ${install?.installed ?? "…"}`,
     `unit       ${install?.unit ?? "…"}`,
@@ -143,6 +143,8 @@ export function overviewLines(item: TriggerEntryView, now: Date, install: Instal
   } else if (task !== undefined) {
     lines.push(
       `runner     ${task.dispatch.provider}/${task.dispatch.model}`,
+      ...(task.dispatch.effort !== undefined ? [`effort     ${task.dispatch.effort}`] : []),
+      ...(task.dispatch.fallback !== undefined ? [`fallback   ${task.dispatch.fallback.provider}/${task.dispatch.fallback.model} (when the runner does not answer or its key is refused)`] : []),
       `mode       ${task.dispatch.permissionMode} (${scheduleModeNote(task.dispatch.permissionMode)})`,
       `cost       reported in every run, never a limit; ${task.dispatch.ceilingUsd === undefined ? "no ceiling" : `ceiling $${task.dispatch.ceilingUsd} is informational`}; max ${task.dispatch.maxSeconds}s per run`,
       "",
@@ -295,7 +297,7 @@ export function defaultDescribeInstall(host: ScheduleHost = {}): (cwd: string, i
     const linger = plan.backend === "systemd" ? await lingerStatus(host) : "n/a";
     const verification = await scheduleVerification(cwd, entry.name);
     return {
-      installed: installed ? `yes (${plan.backend}: keryx-managed timer present)` : `NO — the timer files are missing (${plan.backend}); remove and add the schedule again`,
+      installed: entry.fire.kind === "schedule" && onceIsDue(entry.fire, new Date()) && !installed ? "no: the one-time run is over, so its timer was removed" : installed ? `yes (${plan.backend}: keryx-managed timer present)` : `NO — the timer files are missing (${plan.backend}); remove and add the schedule again`,
       unit: plan.unit,
       linger,
       verified: verification.ok ? "yes — signature and binary pins match what you confirmed" : `NO — ${verification.reason}`,
@@ -553,9 +555,9 @@ export function openSchedulesList(
     if (!loaded) return [...out, "Reading schedules…"];
     if (entries.length === 0) return [...out, "No schedules. Create one with /schedule, or ask: \"schedule a task every 4 hours to …\"."];
     entries.forEach((item, i) => {
-      const cron = item.entry.fire.kind === "schedule" ? item.entry.fire.cron : "";
+      const latest = latestOutcome(item);
       out.push(
-        `${i === selected ? ">" : " "} ${item.entry.name}${agentTask(item)?.digest !== undefined ? " (digest)" : ""}  [${item.entry.enabled ? "active" : "paused"}]  next ${item.entry.enabled ? formatNextRun(cron, now()) : "—"}  last ${formatLastOutcome(latestOutcome(item), now())}`,
+        `${i === selected ? ">" : " "} ${item.entry.name}${agentTask(item)?.digest !== undefined ? " (digest)" : ""}  [${item.entry.enabled ? "active" : "paused"}]  next ${item.entry.enabled ? formatNextRun(item.entry.fire, now(), latest) : "—"}  last ${formatLastOutcome(latest, now())}`,
       );
     });
     return out;

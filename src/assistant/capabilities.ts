@@ -78,6 +78,7 @@ export const CHAT_TOOL_CAPABILITIES: Readonly<Record<string, DeclaredCapability>
   errand_finish: { capability: "read", why: "ends the assistant's own errand; the operator gets its report (not with KERYX_ASSISTANT_ERRANDS=0)" },
   schedule_list: { capability: "read", why: "lists a project's schedules" },
   schedule_create: { capability: "change-with-card", why: "adds a schedule to a project; the operator always sees its card" },
+  schedule_edit: { capability: "change-with-card", why: "changes a schedule of a project; the operator always sees its card" },
 };
 
 /** An operator card (`OperatorConfirmSpec`): the operator confirms each on its own card, so every one is `change-with-card`. */

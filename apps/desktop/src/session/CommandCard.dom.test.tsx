@@ -178,6 +178,14 @@ test("a form with required fields keeps Submit disabled until each is filled, an
   expect(runs.map((r) => r.line)).toEqual(["/schedule --name nightly --ceiling 0.50"]);
 });
 
+test("a multiline field keeps its line breaks and quotes in the line it sends", async () => {
+  const form: CommandView = { title: "Schedule", form: { submit: "/schedule -- {prompt}", fields: [{ id: "prompt", label: "Task", kind: "multiline", required: true, value: "one\ntwo" }] } };
+  const runs = await render(item({ line: "/schedule", view: form }));
+  expect(host.querySelector("textarea")!.value).toBe("one\ntwo");
+  await click(button("Submit"));
+  expect(runs.map((r) => r.line)).toEqual(["/schedule -- one\ntwo"]);
+});
+
 test("showWhen hides and shows fields; a hidden field is not required, not validated and not sent", async () => {
   const form: CommandView = {
     title: "Schedule",

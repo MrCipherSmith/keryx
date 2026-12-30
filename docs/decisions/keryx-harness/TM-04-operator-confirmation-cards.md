@@ -32,7 +32,7 @@ This record replaces that hand-off. In `keryx shell` each decision is a native t
 | `flow_confirm` | `keryx flow confirm <id> [--merged]` |
 | `external_apply` | `keryx agents external apply <run-id>` |
 | `learn_accept`, `learn_promote`, `learn_graduate` | `keryx learn accept`, `promote`, `graduate apply` |
-| `schedule_create`, `schedule_resume`, `schedule_run`, `schedule_pause`, `schedule_remove` | `keryx schedule add`, `resume`, `run`, `pause`, `remove` |
+| `schedule_create`, `schedule_edit`, `schedule_resume`, `schedule_run`, `schedule_pause`, `schedule_remove` | `keryx schedule add`, `edit`, `resume`, `run`, `pause`, `remove` |
 
 The framework is `src/commands/operator-confirm-tools.ts`. The specs are in `operator-confirm-review.ts` and `operator-confirm-other.ts`.
 

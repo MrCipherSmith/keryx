@@ -3136,9 +3136,9 @@ export async function runAgentRepl(
           cwd: sessionCwd,
           defaults: () => ({ provider: deps.providerId, model: deps.modelId }),
           print: (text, tone) => agentIo.onSystem?.(`${tone === "error" ? style.red(text) : tone === "dim" ? style.dim(text) : text}\n`),
-          confirm: async (card) => {
+          confirm: async (card, question) => {
             out(`\n${indentBlock(card.join("\n"), GUTTER)}\n`);
-            out(`${GUTTER}${style.dim("Create this schedule and install its background timer? [y/N] ")}`);
+            out(`${GUTTER}${style.dim(`${question ?? "Create this schedule and install its background timer?"} [y/N] `)}`);
             return /^y(es)?$/i.test(((await readLine()) ?? "").trim());
           },
         });

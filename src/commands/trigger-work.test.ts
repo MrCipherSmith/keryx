@@ -16,6 +16,7 @@ import type { ShellCommandHost } from "../acp/shell-command-runners";
 import type { AutonomousRunResult } from "../review/autonomous-run";
 import { readTriggerRuns, triggerDataDir, type TriggerRunRecord } from "../trigger/record";
 import { confirmSchedule, draftSchedule, pauseStoredSchedule, type ScheduleRequest } from "../trigger/schedules";
+import { loadTriggersConfig } from "../trigger/config";
 import { listProposals, type WorkProposal } from "../trigger/work-proposals";
 import { requestFromArgs, scheduleCommand } from "./schedule";
 import type { PublishDeps } from "./schedule-proposals";
@@ -197,7 +198,8 @@ async function results(): Promise<WorkProposal[]> {
 const publishDeps = (world: World = {}): PublishDeps => ({ gh: github(world).gh, git: { gh: "gh", env: process.env, remoteUrl: () => remote }, env: process.env });
 async function schedule(args: string[], options: { yes?: boolean; publish?: PublishDeps; terminal?: boolean; env?: Record<string, string> } = {}): Promise<string> {
   out = [];
-  await scheduleCommand(args, { cwd: root, env: options.env ?? {}, isTerminal: options.terminal ?? true, confirm: async () => options.yes ?? true, publish: options.publish ?? publishDeps() });
+  await scheduleCommand(args, { cwd: root, env: options.env ?? {}, isTerminal: options.terminal ?? true, confirm: async () => options.yes ?? true, publish: options.publish ?? publishDeps(),
+    host: HOST, resolveProgram: () => path.join(base, "bin", "gh"), accountOf: async () => "me", checkCredential: async () => ({ ok: true }), checkEffort: () => undefined });
   return out.join("\n");
 }
 
@@ -479,5 +481,47 @@ describe("permissions", () => {
     expect(requestFromArgs(["--work", "issues", "--issue-label", "bug", ...common]).work).toEqual({ sources: ["issues"], issueLabel: "bug" });
     expect(() => requestFromArgs(["--allow", "push-fixes", "--prompt", "x", ...common])).toThrow("add --work");
     expect(() => requestFromArgs(["--work", "prs", "--digest", ...common])).toThrow("cannot be combined");
+    expect(() => requestFromArgs(["--work", "prs", "--allow=", ...common])).toThrow("--allow needs a value");
+    expect(() => requestFromArgs(["--work", "prs", "--allow", ...common])).toThrow("--allow needs a value");
+  });
+
+  test("an edit shows a permission before and after, keeps everything else, and the next run obeys it", async () => {
+    await create({ maxItems: 2, issueLabel: "bug" });
+    const work = () => {
+      const { action } = loadTriggersConfig(root).triggers[0]!;
+      return action.kind === "agent-task" ? action.work : undefined;
+    };
+    const stored = { repo: "me/app", sources: ["prs", "issues", "reviews"], issueLabel: "bug", maxItems: 2, allow: [] };
+
+    const unrelated = await schedule(["edit", "watch", "--every", "hourly", "--effort", "high"]);
+    expect(unrelated).toContain("changed (cadence, runner");
+    expect(unrelated).toMatch(/unchanged:.*what it sends without asking/);
+    expect(work()).toMatchObject(stored);
+
+    const widened = await schedule(["edit", "watch", "--allow", "push-fixes"]);
+    expect(widened).toContain("what it sends without asking:\n  - sends without asking you: nothing");
+    expect(widened).toContain("  + sends WITHOUT asking you: PUSH a fix to the branch of your own pull request");
+    expect(widened).toContain("changed (what it sends without asking)");
+    expect(work()).toMatchObject({ ...stored, allow: ["push-fixes"] });
+    const before = tip("feature");
+    expect((await fire({ ci: true })).outcome).toBe("ok");
+    expect(tip("feature")).not.toBe(before);
+
+    expect(await schedule(["edit", "watch", "--no-allow"], { yes: false })).toContain("not confirmed");
+    expect(work()?.allow).toEqual(["push-fixes"]);
+    await schedule(["edit", "watch", "--no-allow", "--no-issue-label"]);
+    expect(work()?.allow).toEqual([]);
+    expect(work()?.issueLabel).toBeUndefined();
+  });
+
+  test("an edit: a permission leaves with its source, and a schedule does not change its kind", async () => {
+    await create({ allow: ["push-fixes", "publish-reviews"] });
+    expect(await schedule(["edit", "watch", "--work", "reviews"])).toContain("what it sends without asking");
+    expect(await schedule(["show", "watch"])).toContain("sends WITHOUT asking you: PUBLISH a finished review, as a comment, in your name. ");
+    expect(await schedule(["edit", "watch", "--allow", "push-fixes"])).toContain('"push-fixes" needs the "prs" source');
+    expect(await schedule(["edit", "watch", "--fallback-model", "other"])).toContain("not to a digest, a review or a schedule that works on code");
+    await schedule(["add", "--name", "plain", "--prompt", "x", "--every", "hourly", "--provider", "p", "--model", "m"]);
+    expect(await schedule(["edit", "plain", "--allow", "push-fixes"])).toContain("this schedule is not one");
+    expect(await schedule(["edit", "plain", "--work", "prs"])).toContain("this schedule is not one");
   });
 });

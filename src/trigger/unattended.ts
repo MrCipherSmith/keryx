@@ -52,8 +52,9 @@ export const UNATTENDED_EXCLUDED_TOOLS: readonly string[] = [
   // Flow 567: spawns a whole review wave through `spawn_subagent`, so it is a subagent path too.
   "review_dispatch",
   "ask_user",
-  // Flow 295 (AC7): creating a schedule needs an operator's confirmation, and an unattended run has none.
+  // Flow 295 (AC7): creating or changing a schedule needs an operator's confirmation, and an unattended run has none.
   "schedule_create",
+  "schedule_edit",
 ];
 
 /**
@@ -117,7 +118,7 @@ const FORBIDDEN_FLOW_VERBS: readonly RegExp[] = [
   /\btrigger\s+run\b/,
   // Flow 295 (AC5): only an operator creates, installs or changes a schedule —
   // never an unattended run, whatever its grants.
-  /\bschedule\s+(?:add|remove|pause|resume|run|publish|discard|install|uninstall)\b/,
+  /\bschedule\s+(?:add|edit|remove|pause|resume|run|publish|discard|install|uninstall)\b/,
   /\btrigger\s+schedule\b/,
   /\bsystemctl\b[^\n]*\b(?:enable|disable|start|stop|daemon-reload|link|edit|mask)\b/,
   /\bcrontab\b/,
