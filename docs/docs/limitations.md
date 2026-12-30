@@ -158,7 +158,7 @@ for what has been verified on a real host.
   `bash -c '…'`) and a `cd` into a unit directory are all seen. But a same-user shell
   in `trust` mode can always spell a command so no text check sees it: a variable, a
   script file, an interpreter one-liner. The gates behind it:
-  - `keryx schedule add`, `resume` and `run` require an interactive terminal on stdin
+  - `keryx schedule add`, `edit`, `resume` and `run` require an interactive terminal on stdin
     and stdout, `--yes` included, so a pipe or an MCP/ACP client cannot create,
     re-enable or fire a schedule;
   - the terminal requirement alone is not enough, because an agent can make a
@@ -166,7 +166,7 @@ for what has been verified on a real host.
     give a nested keryx a pseudo-terminal the agent types into, and so reaches the
     `/schedule` card and the `/schedules` keys. Two things cover that path. A keryx
     started from an agent's shell inherits `KERYX_TOOL_CALL=1`, and its `/schedule`,
-    `schedule_create`, pause, resume, run-now and delete all refuse. And starting an
+    `schedule_create`, `schedule_edit`, pause, resume, run-now and delete all refuse. And starting an
     interactive keryx (`keryx`, `keryx shell`) or a terminal driver around one, or
     typing into a running session (`tmux send-keys`, `screen -X stuff`), is in the
     always-ask family: you are asked every time, and the answer is never remembered;

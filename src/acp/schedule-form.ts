@@ -19,7 +19,9 @@
 
 import { loadModelProfiles, profileKey } from "../harness/routing/model-profile";
 import { parseCadence } from "../commands/schedule-cadence";
-import { tokenizeArgs, SCHEDULE_SLASH_USAGE } from "../tui/schedule-command";
+import { scheduleEffortLevels } from "../commands/schedule-checks";
+import { storedScheduleRequest } from "../commands/schedule";
+import { promptStart, tokenizeArgs, SCHEDULE_SLASH_USAGE } from "../tui/schedule-command";
 import type { AcpModelChoice } from "./models";
 import type { ShellCommandHost } from "./shell-command-runners";
 import type { ShellView, ShellViewField } from "./shell-views";
@@ -92,9 +94,49 @@ async function connectedProviders(host: ShellCommandHost, session: { providerId:
 
 const numberOf = (value: number): string => String(value);
 
-/** The form `/schedule` opens with: every selectable value is one the shell accepts. */
-export async function scheduleFormView(host: ShellCommandHost): Promise<ShellView> {
-  const session = host.session.modelIds();
+/** The Repeat choice, and the value it needs, that say the same as `cron`; anything richer is edited as cron. */
+function repeatOf(cron: string): { readonly repeat: string; readonly values: Readonly<Record<string, string>> } {
+  const [minute = "", hour = "", ...rest] = cron.split(" ");
+  const everyDay = rest.join(" ") === "* * *";
+  const minutes = /^\*\/(\d+)$/.exec(minute)?.[1];
+  if (everyDay && hour === "*" && minutes !== undefined && SCHEDULE_MINUTE_STEPS.includes(Number(minutes))) return { repeat: "minutes", values: { minutes } };
+  const hours = hour === "*" ? "1" : /^\*\/(\d+)$/.exec(hour)?.[1];
+  if (everyDay && minute === "0" && hours !== undefined && SCHEDULE_HOUR_STEPS.includes(Number(hours))) return { repeat: "hours", values: { hours } };
+  if (/^\d+$/.test(minute) && /^\d+$/.test(hour) && (everyDay || rest.join(" ") === "* * 1-5")) {
+    return { repeat: everyDay ? "daily" : "weekdays", values: { at: `${hour.padStart(2, "0")}:${minute.padStart(2, "0")}` } };
+  }
+  return { repeat: "cron", values: { cron } };
+}
+
+/** One Effort field per provider and set of levels, shown for the models that accept exactly those. A model with no known levels gets none. */
+function effortFields(host: ShellCommandHost, allowed: readonly ProviderModels[], current: { readonly model: string; readonly effort?: string }): ShellViewField[] {
+  return allowed.flatMap(({ provider, models }) => {
+    const byLevels = new Map<string, string[]>();
+    for (const model of models) {
+      const levels = scheduleEffortLevels(provider, model, host.configDir).join(",");
+      if (levels.length > 0) byLevels.set(levels, [...(byLevels.get(levels) ?? []), model]);
+    }
+    return [...byLevels].map(([levels, accepted], index): ShellViewField => ({
+      id: `effort:${provider}:${index}`,
+      label: "Reasoning effort",
+      kind: "choice",
+      options: [{ value: "", label: "the model's own default" }, ...levels.split(",")],
+      ...(current.effort !== undefined && accepted.includes(current.model) ? { value: current.effort } : {}),
+      showWhen: { field: `model:${provider}`, equals: accepted },
+    }));
+  });
+}
+
+/**
+ * The form `/schedule` opens with: every selectable value is one the shell accepts. With `edit`, the name
+ * of a stored schedule, it opens filled in with that schedule's settings and changes it instead.
+ */
+export async function scheduleFormView(host: ShellCommandHost, edit?: string): Promise<ShellView> {
+  const stored = edit !== undefined ? storedScheduleRequest(host.cwd, edit) : undefined;
+  // A digest and a review have no task text, mode or effort of their own.
+  const freeForm = stored === undefined || (stored.digest === undefined && stored.review === undefined);
+  const session = stored !== undefined ? { providerId: stored.provider, modelId: stored.model } : host.session.modelIds();
+  const cadence = stored !== undefined ? repeatOf(stored.cadence) : { repeat: "hours", values: {} as Readonly<Record<string, string>> };
   // Every connected provider is selectable: cost is reported, never a gate.
   const allowed = await connectedProviders(host, session);
   const usage = SCHEDULE_SLASH_USAGE.join("\n");
@@ -112,50 +154,9 @@ export async function scheduleFormView(host: ShellCommandHost): Promise<ShellVie
     ...(entry.provider === chosen.provider ? { value: defaultModel } : {}),
     showWhen: { field: "provider", equals: [entry.provider] },
   }));
-  const fields: ShellViewField[] = [
-    { id: "name", label: "Name", kind: "text", required: true, placeholder: "e.g. nightly-review" },
-    { id: "repeat", label: "Repeat", kind: "choice", required: true, options: [...REPEAT_OPTIONS], value: "hours" },
-    {
-      id: "minutes",
-      label: "Every (minutes)",
-      kind: "choice",
-      required: true,
-      options: SCHEDULE_MINUTE_STEPS.map(numberOf),
-      value: minutesDefault,
-      showWhen: { field: "repeat", equals: ["minutes"] },
-    },
-    {
-      id: "hours",
-      label: "Every (hours)",
-      kind: "choice",
-      required: true,
-      options: SCHEDULE_HOUR_STEPS.map(numberOf),
-      value: hoursDefault,
-      showWhen: { field: "repeat", equals: ["hours"] },
-    },
-    {
-      id: "at",
-      label: "At (HH:MM)",
-      kind: "time",
-      required: true,
-      value: "09:00",
-      placeholder: "09:00",
-      error: `Use ${TIME_NOTE}`,
-      showWhen: { field: "repeat", equals: ["daily", "weekdays"] },
-    },
-    {
-      id: "cron",
-      label: "Cron expression",
-      kind: "text",
-      required: true,
-      placeholder: "e.g. 0 9 * * 1-5",
-      pattern: "^[0-9*/,a-zA-Z -]+$",
-      error: "Five space-separated cron fields, for example 0 9 * * 1-5",
-      showWhen: { field: "repeat", equals: ["cron"] },
-    },
-    { id: "provider", label: "Provider", kind: "choice", required: true, options: allowed.map((entry) => entry.provider), value: chosen.provider },
-    ...modelFields,
-    { id: "mode", label: "Permission mode", kind: "choice", required: true, options: [...SCHEDULE_MODE_OPTIONS], value: "trust" },
+  const efforts = freeForm ? effortFields(host, allowed, { model: defaultModel, ...(stored?.effort !== undefined ? { effort: stored.effort } : {}) }) : [];
+  // Not on an edit: stored rates belong to the stored model, and follow it (`withScheduleChanges`).
+  const rateFields: ShellViewField[] = [
     {
       id: "rateIn",
       label: "Input $/1M (optional)",
@@ -176,18 +177,71 @@ export async function scheduleFormView(host: ShellCommandHost): Promise<ShellVie
       placeholder: "USD per million output tokens; prices the report only",
       error: "Enter the price as a number, 0 or more",
     },
-    { id: "ceiling", label: "Ceiling per run, USD (optional, informational)", kind: "number", min: 0.01, step: 0.01, placeholder: "a run over it is reported, never stopped", error: "Enter an amount above 0" },
-    { id: "prompt", label: "What the agent should do", kind: "text", required: true, placeholder: "e.g. Review yesterday's commits and report risks" },
+  ];
+  const fields: ShellViewField[] = [
+    // An edit keeps the name: the timer and the run history go by it.
+    ...(stored === undefined ? [{ id: "name", label: "Name", kind: "text", required: true, placeholder: "e.g. nightly-review" } as const] : []),
+    { id: "repeat", label: "Repeat", kind: "choice", required: true, options: [...REPEAT_OPTIONS], value: cadence.repeat },
+    {
+      id: "minutes",
+      label: "Every (minutes)",
+      kind: "choice",
+      required: true,
+      options: SCHEDULE_MINUTE_STEPS.map(numberOf),
+      value: cadence.values["minutes"] ?? minutesDefault,
+      showWhen: { field: "repeat", equals: ["minutes"] },
+    },
+    {
+      id: "hours",
+      label: "Every (hours)",
+      kind: "choice",
+      required: true,
+      options: SCHEDULE_HOUR_STEPS.map(numberOf),
+      value: cadence.values["hours"] ?? hoursDefault,
+      showWhen: { field: "repeat", equals: ["hours"] },
+    },
+    {
+      id: "at",
+      label: "At (HH:MM)",
+      kind: "time",
+      required: true,
+      value: cadence.values["at"] ?? "09:00",
+      placeholder: "09:00",
+      error: `Use ${TIME_NOTE}`,
+      showWhen: { field: "repeat", equals: ["daily", "weekdays"] },
+    },
+    {
+      id: "cron",
+      label: "Cron expression",
+      kind: "text",
+      required: true,
+      ...(cadence.values["cron"] !== undefined ? { value: cadence.values["cron"] } : {}),
+      placeholder: "e.g. */10 9-20 * * 1-5 (every 10 minutes, 09:00 to 21:00, weekdays)",
+      pattern: "^[0-9*/,a-zA-Z -]+$",
+      error: "Five space-separated cron fields, for example 0 9 * * 1-5",
+      showWhen: { field: "repeat", equals: ["cron"] },
+    },
+    { id: "provider", label: "Provider", kind: "choice", required: true, options: allowed.map((entry) => entry.provider), value: chosen.provider },
+    ...modelFields,
+    ...efforts,
+    ...(freeForm ? [{ id: "mode", label: "Permission mode", kind: "choice", required: true, options: [...SCHEDULE_MODE_OPTIONS], value: stored?.permissionMode ?? "trust" } as const] : []),
+    ...(stored === undefined ? rateFields : []),
+    { id: "ceiling", label: "Ceiling per run, USD (optional, informational)", kind: "number", min: 0.01, step: 0.01, ...(stored?.ceilingUsd !== undefined ? { value: numberOf(stored.ceilingUsd) } : {}), placeholder: "a run over it is reported, never stopped", error: "Enter an amount above 0" },
+    ...(freeForm
+      ? [{ id: "prompt", label: "What the agent should do", kind: "multiline", required: true, ...(stored !== undefined ? { value: stored.prompt } : {}), placeholder: "e.g. Review yesterday's commits and report risks" } as const]
+      : []),
   ];
   const modelFlags = allowed.map((entry) => `--model {model:${entry.provider}}`).join(" ");
+  const effortFlags = efforts.map((field) => ` --effort {${field.id}}`).join("");
+  const target = edit !== undefined ? `edit ${edit}` : "--name {name}";
   return {
-    title: "Schedule",
+    title: edit !== undefined ? `Edit schedule ${edit}` : "Schedule",
     rows: [],
-    body: usage,
+    ...(edit === undefined ? { body: usage } : {}),
     form: {
       fields,
-      submitLabel: "Create",
-      submit: `/schedule --name {name} --repeat {repeat} --minutes {minutes} --hours {hours} --at {at} --cron "{cron}" --provider {provider} ${modelFlags} --mode {mode} --rate-in {rateIn} --rate-out {rateOut} --ceiling {ceiling} -- {prompt}`,
+      submitLabel: edit !== undefined ? "Review changes" : "Create",
+      submit: `/schedule ${target} --repeat {repeat} --minutes {minutes} --hours {hours} --at {at} --cron "{cron}" --provider {provider} ${modelFlags}${effortFlags}${freeForm ? " --mode {mode}" : ""}${stored === undefined ? " --rate-in {rateIn} --rate-out {rateOut}" : ""} --ceiling {ceiling}${freeForm ? " -- {prompt}" : ""}`,
     },
   };
 }
@@ -197,21 +251,6 @@ export async function scheduleFormView(host: ShellCommandHost): Promise<ShellVie
 // ---------------------------------------------------------------------------
 
 const FORM_FLAGS = new Set(["--repeat", "--minutes", "--hours", "--at", "--cron", "--rate-in", "--rate-out"]);
-
-/** The index in `raw` where the prompt starts (a bare `--` outside quotes), or -1. */
-function promptStart(raw: string): number {
-  let quote: string | undefined;
-  for (let i = 0; i < raw.length; i += 1) {
-    const ch = raw[i]!;
-    if (quote !== undefined) {
-      if (ch === quote) quote = undefined;
-      continue;
-    }
-    if (ch === '"' || ch === "'") quote = ch;
-    else if (ch === "-" && raw[i + 1] === "-" && (i === 0 || /\s/.test(raw[i - 1]!)) && (i + 2 >= raw.length || /\s/.test(raw[i + 2]!))) return i;
-  }
-  return -1;
-}
 
 const quoted = (token: string): string => (/[\s"']/.test(token) || token === "" ? `"${token.replace(/"/g, "")}"` : token);
 
@@ -260,8 +299,9 @@ export function toShellScheduleLine(raw: string): { readonly line: string } | { 
     if (FORM_FLAGS.has(token)) {
       flags.set(token, hasValue ? next : "");
       if (hasValue) i += 1;
-    } else if (token === "--ceiling" && !hasValue) {
-      // `--ceiling` is optional: left empty, it is not sent.
+    } else if ((token === "--ceiling" || token === "--effort") && !hasValue) {
+      // Optional: left empty, it is not sent. On an edit an emptied field clears what is stored.
+      if (tokens[0] === "edit") kept.push(token === "--ceiling" ? "--no-ceiling" : "--no-effort");
     } else kept.push(token);
   }
   if (flags.has("--repeat")) {

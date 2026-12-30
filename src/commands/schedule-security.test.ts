@@ -269,6 +269,7 @@ describe("F2 (probe p1): scheduler control always asks, is never remembered, and
     "keryx schedule remove x --yes",
     "keryx schedule pause x",
     "keryx schedule resume x",
+    "keryx schedule edit x --network full --yes",
     "keryx schedule run x",
     "bun run src/cli.ts schedule add --yes",
     "keryx trigger schedule nightly",

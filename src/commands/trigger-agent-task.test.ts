@@ -230,6 +230,17 @@ afterEach(async () => {
   await rm(aside, { recursive: true, force: true });
 });
 
+test("the schedule's reasoning effort reaches the model request; without one nothing is asked", async () => {
+  const base = entry();
+  const action = base["action"] as { dispatch: Record<string, unknown> };
+  await addConfirmedSchedule(root, { ...base, action: { ...action, dispatch: { ...action.dispatch, effort: "high" } } });
+  await addConfirmedSchedule(root, entry({}, "plain"));
+  const provider = scripted([finalText("a"), finalText("b")]);
+  await run(provider);
+  await run(provider, "plain");
+  expect(provider.requests.map((request) => request.options?.reasoning)).toEqual(["high", undefined]);
+});
+
 describe("AC2: one unattended turn, and a report the dispatcher writes", () => {
   test("the final message lands in reports/<name>/<runId>.md with outcome, cost, granted calls and denials; the directory is gitignored", async () => {
     await addConfirmedSchedule(root, entry({ mode: "ask" }));

@@ -9,6 +9,8 @@
 //     is never remembered, and "always" is never offered. Only after the operator's
 //     yes does `invoke` store the entry and install the timer. It stores exactly
 //     the draft whose card was shown, never a re-draft.
+//   schedule_edit (risk `write`, operator-confirmed). Changes only the settings it names; its card
+//     shows what changes, before and after. The same floor and the same one-time token.
 //   schedule_list (risk `read`). What is scheduled, when it runs next, and how it last went.
 //
 // These tools are offered only to the interactive TUI agent (`binding` present).
@@ -20,22 +22,26 @@ import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/bui
 import { unattendedOriginNote, unattendedOriginRefusal } from "../harness/tool/builtin/work-origin";
 import { GRANTED_TOOL_CATALOGUE } from "../trigger/granted-tools";
 import { GATE_SCRIPT_INTERPRETERS, type GateScriptInterpreter } from "../trigger/config";
+import { REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "../lib/reasoning-effort";
+import { cardSafe } from "../lib/card-safe";
 import type { ScheduleHost } from "../trigger/install";
 import {
   confirmSchedule,
+  confirmScheduleEdit,
   draftSchedule,
+  draftScheduleEdit,
+  editResultLine,
+  findSchedule,
   listSchedules,
   nestedAgentScheduleRefusal,
+  scheduleRequestOf,
+  withScheduleChanges,
   type DraftContext,
+  type ScheduleChanges,
   type ScheduleDraft,
   type ScheduleRequest,
 } from "../trigger/schedules";
-import { providerHasUsableCredential } from "./trigger-dispatch";
-
-/** Flow 302: the real checks, reused so a draft agrees with what `keryx trigger run` would do. Production's default; tests inject a fake to stay hermetic. */
-async function defaultCheckCredential(provider: string, model: string): ReturnType<NonNullable<DraftContext["checkCredential"]>> {
-  return providerHasUsableCredential({ provider, model });
-}
+import { defaultCheckCredential, defaultCheckEffort } from "./schedule-checks";
 
 export interface ScheduleToolBinding {
   readonly projectRoot: string;
@@ -47,6 +53,8 @@ export interface ScheduleToolBinding {
   readonly accountOf?: DraftContext["accountOf"];
   /** Default: `providerHasUsableCredential` (`./trigger-dispatch`) — the same construction the dispatcher uses at run time. */
   readonly checkCredential?: DraftContext["checkCredential"];
+  /** Default: the model's capability profile (`./schedule-checks`). */
+  readonly checkEffort?: DraftContext["checkEffort"];
   /** M3a: the process environment (default `process.env`). */
   readonly env?: Readonly<Record<string, string | undefined>>;
 }
@@ -97,50 +105,136 @@ function gateFromToolInput(value: unknown): { readonly gate?: ScheduleRequest["g
   };
 }
 
-/** Turn the model's input into a request, or say what is missing. */
-export function requestFromToolInput(input: Record<string, unknown>, binding: ScheduleToolBinding): ScheduleRequest | { error: string } {
-  const defaults = binding.defaults?.();
-  const rates = (input["rates"] ?? {}) as Record<string, unknown>;
-  const missing: string[] = [];
-  const name = str(input["name"]);
-  const cadence = str(input["cadence"]);
-  const prompt = str(input["prompt"]);
-  const provider = str(input["provider"]) ?? defaults?.provider;
-  const model = str(input["model"]) ?? defaults?.model;
-  const inRate = num(rates["inputUsdPerMTok"]);
-  const outRate = num(rates["outputUsdPerMTok"]);
-  const ceiling = num(input["ceilingUsd"]);
-  if (name === undefined) missing.push("name");
-  if (cadence === undefined) missing.push("cadence");
-  if (prompt === undefined) missing.push("prompt");
-  if (provider === undefined) missing.push("provider");
-  if (model === undefined) missing.push("model");
-  if (missing.length > 0) return { error: `missing ${missing.join(", ")} — ask the operator for what you do not know` };
+/** The settings the model's input names, and nothing it leaves out. A malformed gate or effort is an error, never dropped. */
+function settingsFromToolInput(input: Record<string, unknown>): { readonly settings: ScheduleChanges } | { readonly error: string } {
   const gate = gateFromToolInput(input["gate"]);
   if ("error" in gate) return gate;
+  const effort = input["effort"];
+  if (effort !== undefined && !(REASONING_EFFORT_LEVELS as readonly unknown[]).includes(effort)) return { error: `effort: must be one of ${REASONING_EFFORT_LEVELS.join(", ")}` };
+  const rates = (input["rates"] ?? {}) as Record<string, unknown>;
+  const inRate = num(rates["inputUsdPerMTok"]);
+  const outRate = num(rates["outputUsdPerMTok"]);
+  const cadence = str(input["cadence"]);
+  const prompt = str(input["prompt"]);
+  const provider = str(input["provider"]);
+  const model = str(input["model"]);
+  const ceiling = num(input["ceilingUsd"]);
+  const maxSeconds = num(input["maxSeconds"]);
   const mode = input["permissionMode"];
   const network = input["network"];
   const domains = strings(input["domains"]);
   const ports = numbers(input["ports"]);
-  const maxSeconds = num(input["maxSeconds"]);
   return {
-    name: name!,
-    cadence: cadence!,
-    prompt: prompt!,
-    provider: provider!,
-    model: model!,
-    ...(inRate !== undefined && outRate !== undefined ? { rates: { inputUsdPerMTok: inRate, outputUsdPerMTok: outRate } } : {}),
-    ...(ceiling !== undefined ? { ceilingUsd: ceiling } : {}),
-    ...(maxSeconds !== undefined ? { maxSeconds } : {}),
-    ...(mode === "ask" || mode === "trust" || mode === "auto" ? { permissionMode: mode } : {}),
-    ...(network === "off" || network === "full" || network === "allowlist" ? { network } : {}),
-    ...(domains.length > 0 ? { domains } : {}),
-    ...(ports.length > 0 ? { ports } : {}),
-    tools: strings(input["tools"]),
-    repos: strings(input["repos"]),
-    ...(gate.gate !== undefined ? { gate: gate.gate } : {}),
+    settings: {
+      ...(cadence !== undefined ? { cadence } : {}),
+      ...(prompt !== undefined ? { prompt } : {}),
+      ...(provider !== undefined ? { provider } : {}),
+      ...(model !== undefined ? { model } : {}),
+      ...(effort !== undefined ? { effort: effort as ReasoningEffortLevel } : {}),
+      ...(inRate !== undefined && outRate !== undefined ? { rates: { inputUsdPerMTok: inRate, outputUsdPerMTok: outRate } } : {}),
+      ...(ceiling !== undefined ? { ceilingUsd: ceiling } : {}),
+      ...(maxSeconds !== undefined ? { maxSeconds } : {}),
+      ...(mode === "ask" || mode === "trust" || mode === "auto" ? { permissionMode: mode } : {}),
+      ...(network === "off" || network === "full" || network === "allowlist" ? { network } : {}),
+      ...(domains.length > 0 ? { domains } : {}),
+      ...(ports.length > 0 ? { ports } : {}),
+      ...(Array.isArray(input["tools"]) ? { tools: strings(input["tools"]) } : {}),
+      ...(Array.isArray(input["repos"]) ? { repos: strings(input["repos"]) } : {}),
+      ...(gate.gate !== undefined ? { gate: gate.gate } : {}),
+    },
   };
 }
+
+/** Turn the model's input into a request, or say what is missing. */
+export function requestFromToolInput(input: Record<string, unknown>, binding: ScheduleToolBinding): ScheduleRequest | { error: string } {
+  const read = settingsFromToolInput(input);
+  if ("error" in read) return read;
+  const request = { tools: [], repos: [], ...binding.defaults?.(), ...read.settings, name: str(input["name"]) };
+  const missing = (["name", "cadence", "prompt", "provider", "model"] as const).filter((field) => request[field] === undefined);
+  if (missing.length > 0) return { error: `missing ${missing.join(", ")} — ask the operator for what you do not know` };
+  return request as ScheduleRequest;
+}
+
+/** What `schedule_edit` may take away rather than set. */
+const CLEARABLE = { gate: { gate: null }, effort: { effort: null }, rates: { rates: null }, ceilingUsd: { ceilingUsd: null }, tools: { tools: [], repos: [] } } as const satisfies Record<string, ScheduleChanges>;
+
+/** The stored schedule with the model's changes laid over it. */
+function editedFromToolInput(input: Record<string, unknown>, projectRoot: string): ScheduleRequest | { error: string } {
+  const name = str(input["name"]);
+  if (name === undefined) return { error: "missing name — schedule_list shows the schedules" };
+  const read = settingsFromToolInput(input);
+  if ("error" in read) return read;
+  const clear = strings(input["clear"]);
+  const unknown = clear.filter((field) => !(field in CLEARABLE));
+  if (unknown.length > 0) return { error: `clear: must name only ${Object.keys(CLEARABLE).join(", ")}` };
+  const cleared = Object.assign({}, ...clear.map((field) => CLEARABLE[field as keyof typeof CLEARABLE])) as ScheduleChanges;
+  try {
+    return withScheduleChanges(scheduleRequestOf(findSchedule(projectRoot, name)), { ...cleared, ...read.settings });
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** The settings `schedule_create` and `schedule_edit` share. */
+const SETTING_PROPERTIES = {
+  cadence: { type: "string", description: 'cron, or "every N hours", "every 10 minutes from 09:00 to 21:00 on weekdays", "daily at HH:MM", "every monday and friday at HH:MM"' },
+  prompt: { type: "string", description: "the task, in the operator's words, for the scheduled agent" },
+  provider: { type: "string", description: "default: this session's provider" },
+  model: { type: "string", description: "default: this session's model" },
+  effort: { type: "string", enum: [...REASONING_EFFORT_LEVELS], description: "how much the model reasons, a level this model accepts; omit for the model's own default" },
+  rates: {
+    type: "object",
+    properties: { inputUsdPerMTok: { type: "number" }, outputUsdPerMTok: { type: "number" } },
+    required: ["inputUsdPerMTok", "outputUsdPerMTok"],
+    description: "optional: only prices the report; without it the cost reads \"cost unknown\"",
+  },
+  ceilingUsd: { type: "number", description: "optional, informational: a run over it is reported \"over the ceiling\" and never stopped" },
+  maxSeconds: { type: "number", description: "per-run wall-clock limit (default 600)" },
+  permissionMode: {
+    type: "string",
+    enum: ["ask", "trust", "auto"],
+    description:
+      "ask (default): every command that needs approval is DENIED, since nobody answers an unattended run; " +
+      "trust: non-destructive commands run in the sandbox; auto: every command runs in the sandbox except credential-touching ones",
+  },
+  network: {
+    type: "string",
+    enum: ["off", "full", "allowlist"],
+    description:
+      'the scheduled agent\'s shell network; default off. "allowlist" (Linux only) reaches only `domains`, through a ' +
+      "loopback proxy keryx runs, and governs only the agent's shell_exec calls — never the model call or granted tools.",
+  },
+  domains: {
+    type: "array",
+    items: { type: "string" },
+    description: 'required, non-empty when network is "allowlist": exact hostnames or "*.domain" wildcards; never an IP literal',
+  },
+  ports: {
+    type: "array",
+    items: { type: "integer" },
+    description:
+      'only meaningful when network is "allowlist": restricts every domain to these ports. Default (omitted): 443 for ' +
+      "CONNECT/HTTPS, 80 for plain HTTP — the allowlist restricts host AND port, not every port on an allowed host.",
+  },
+  tools: { type: "array", items: { type: "string", enum: GRANTED_TOOL_CATALOGUE.map((s) => s.id) } },
+  repos: { type: "array", items: { type: "string" }, description: "owner/name repositories the granted tools may touch" },
+  gate: {
+    type: "object",
+    description:
+      "a script keryx runs BEFORE each run to decide whether the model is needed. Prints nothing and exits 0: no model turn, no tokens. " +
+      "Each printed line is one work item handed to the turn. Runs OUTSIDE the sandbox as the operator, who reads the whole script on the card. " +
+      "Load the condition-watch skill before writing one.",
+    properties: {
+      script: { type: "string", description: "the script's text; it may not name this project's path or hold a secret" },
+      interpreter: { type: "string", enum: [...GATE_SCRIPT_INTERPRETERS], description: "default sh" },
+      onlyNew: { type: "boolean", description: "default true: a line starts a turn once, not on every run while the condition lasts" },
+      timeoutSeconds: { type: "integer", description: "default 600" },
+      fallbackIntervalMinutes: { type: "integer", description: "a FAILING script starts one full model run at most this often (default 60, max 10080)" },
+    },
+    required: ["script"],
+    additionalProperties: false,
+  },
+};
 
 export function scheduleTools(binding: ScheduleToolBinding): InteractiveTool[] {
   // The draft whose card the operator saw, keyed by a one-time token issued by
@@ -150,6 +244,47 @@ export function scheduleTools(binding: ScheduleToolBinding): InteractiveTool[] {
   // re-drafts, so what is stored is exactly what was shown.
   const drafts = new Map<string, { readonly input: string; readonly draft: ScheduleDraft }>();
   const key = (input: Record<string, unknown>): string => JSON.stringify(input);
+  const draftContext: DraftContext = {
+    projectRoot: binding.projectRoot,
+    checkCredential: binding.checkCredential ?? defaultCheckCredential,
+    checkEffort: binding.checkEffort ?? defaultCheckEffort,
+    ...(binding.host !== undefined ? { host: binding.host } : {}),
+    ...(binding.now !== undefined ? { now: binding.now } : {}),
+    ...(binding.resolveProgram !== undefined ? { resolveProgram: binding.resolveProgram } : {}),
+    ...(binding.accountOf !== undefined ? { accountOf: binding.accountOf } : {}),
+  };
+  type Confirmation = NonNullable<InteractiveTool["confirmation"]>;
+  /** Draft `request` and keep the draft for the yes. `newGate`: the call brings a gate the operator has not confirmed before. */
+  const propose = async (
+    input: Record<string, unknown>,
+    ctx: Parameters<Confirmation>[1],
+    request: ScheduleRequest,
+    newGate: boolean,
+    draft: () => ReturnType<typeof draftSchedule>,
+    title?: string,
+  ): ReturnType<Confirmation> => {
+    const unasked = unattendedOriginRefusal(ctx?.workOrigin?.current(), request.permissionMode);
+    if (unasked !== undefined) return { error: unasked };
+    // A gate script acts without asking in every permission mode, so the same origins may not bring one.
+    if (newGate && unattendedOriginRefusal(ctx?.workOrigin?.current(), "auto") !== undefined) {
+      return {
+        error:
+          "a gate script runs outside the sandbox without asking, and work that began with a Telegram or Team Hub message asks before every action. " +
+          "Propose the schedule without a gate, or tell the operator to ask for it in their own keryx shell or Keryx Desktop",
+      };
+    }
+    const drafted = await draft();
+    if (!drafted.ok) return { error: drafted.problems.join("; ") };
+    const token = randomUUID();
+    drafts.set(token, { input: key(input), draft: drafted.draft });
+    return { card: [...drafted.draft.card, ...unattendedOriginNote(ctx?.workOrigin?.current(), request.permissionMode)], token, ...(title !== undefined ? { title } : {}) };
+  };
+  /** The draft this exact call was confirmed for, once. */
+  const confirmed = (input: Record<string, unknown>, token: string | undefined): ScheduleDraft | undefined => {
+    const pending = token === undefined ? undefined : drafts.get(token);
+    if (token !== undefined) drafts.delete(token);
+    return pending?.input === key(input) ? pending.draft : undefined;
+  };
 
   const create: InteractiveTool = {
     definition: {
@@ -165,62 +300,7 @@ export function scheduleTools(binding: ScheduleToolBinding): InteractiveTool[] {
         type: "object",
         properties: {
           name: { type: "string", description: "short id: letters, digits, - _ . (max 64)" },
-          cadence: { type: "string", description: 'cron, or "every N hours", "every N minutes", "daily at HH:MM", "weekdays at HH:MM"' },
-          prompt: { type: "string", description: "the task, in the operator's words, for the scheduled agent" },
-          provider: { type: "string", description: "default: this session's provider" },
-          model: { type: "string", description: "default: this session's model" },
-          rates: {
-            type: "object",
-            properties: { inputUsdPerMTok: { type: "number" }, outputUsdPerMTok: { type: "number" } },
-            required: ["inputUsdPerMTok", "outputUsdPerMTok"],
-            description: "optional: only prices the report; without it the cost reads \"cost unknown\"",
-          },
-          ceilingUsd: { type: "number", description: "optional, informational: a run over it is reported \"over the ceiling\" and never stopped" },
-          maxSeconds: { type: "number", description: "per-run wall-clock limit (default 600)" },
-          permissionMode: {
-            type: "string",
-            enum: ["ask", "trust", "auto"],
-            description:
-              "ask (default): every command that needs approval is DENIED, since nobody answers an unattended run; " +
-              "trust: non-destructive commands run in the sandbox; auto: every command runs in the sandbox except credential-touching ones",
-          },
-          network: {
-            type: "string",
-            enum: ["off", "full", "allowlist"],
-            description:
-              'the scheduled agent\'s shell network; default off. "allowlist" (Linux only) reaches only `domains`, through a ' +
-              "loopback proxy keryx runs, and governs only the agent's shell_exec calls — never the model call or granted tools.",
-          },
-          domains: {
-            type: "array",
-            items: { type: "string" },
-            description: 'required, non-empty when network is "allowlist": exact hostnames or "*.domain" wildcards; never an IP literal',
-          },
-          ports: {
-            type: "array",
-            items: { type: "integer" },
-            description:
-              'only meaningful when network is "allowlist": restricts every domain to these ports. Default (omitted): 443 for ' +
-              "CONNECT/HTTPS, 80 for plain HTTP — the allowlist restricts host AND port, not every port on an allowed host.",
-          },
-          tools: { type: "array", items: { type: "string", enum: GRANTED_TOOL_CATALOGUE.map((s) => s.id) } },
-          repos: { type: "array", items: { type: "string" }, description: "owner/name repositories the granted tools may touch" },
-          gate: {
-            type: "object",
-            description:
-              "a script keryx runs BEFORE each run to decide whether the model is needed. Prints nothing and exits 0: no model turn, no tokens. " +
-              "Each printed line is one work item handed to the turn. Runs OUTSIDE the sandbox as the operator, who reads the whole script on the card. " +
-              "Load the condition-watch skill before writing one.",
-            properties: {
-              script: { type: "string", description: "the script's text; it may not name this project's path or hold a secret" },
-              interpreter: { type: "string", enum: [...GATE_SCRIPT_INTERPRETERS], description: "default sh" },
-              onlyNew: { type: "boolean", description: "default true: a line starts a turn once, not on every run while the condition lasts" },
-              timeoutSeconds: { type: "integer", description: "default 600" },
-              fallbackIntervalMinutes: { type: "integer", description: "a FAILING script starts one full model run at most this often (default 60, max 10080)" },
-            },
-            required: ["script"],
-            additionalProperties: false,
-          },
+          ...SETTING_PROPERTIES,
         },
         required: ["name", "cadence", "prompt"],
         additionalProperties: false,
@@ -232,40 +312,16 @@ export function scheduleTools(binding: ScheduleToolBinding): InteractiveTool[] {
       if (nested !== undefined) return { error: `schedule_create ${nested}` };
       const request = requestFromToolInput(input, binding);
       if ("error" in request) return request;
-      const unasked = unattendedOriginRefusal(ctx?.workOrigin?.current(), request.permissionMode);
-      if (unasked !== undefined) return { error: unasked };
-      // A gate script acts without asking in every permission mode, so the same origins may not bring one.
-      if (request.gate !== undefined && unattendedOriginRefusal(ctx?.workOrigin?.current(), "auto") !== undefined) {
-        return {
-          error:
-            "a gate script runs outside the sandbox without asking, and work that began with a Telegram or Team Hub message asks before every action. " +
-            "Propose the schedule without a gate, or tell the operator to ask for it in their own keryx shell or Keryx Desktop",
-        };
-      }
-      const drafted = await draftSchedule(request, {
-        projectRoot: binding.projectRoot,
-        checkCredential: binding.checkCredential ?? defaultCheckCredential,
-        ...(binding.host !== undefined ? { host: binding.host } : {}),
-        ...(binding.now !== undefined ? { now: binding.now } : {}),
-        ...(binding.resolveProgram !== undefined ? { resolveProgram: binding.resolveProgram } : {}),
-        ...(binding.accountOf !== undefined ? { accountOf: binding.accountOf } : {}),
-      });
-      if (!drafted.ok) return { error: drafted.problems.join("; ") };
-      const token = randomUUID();
-      drafts.set(token, { input: key(input), draft: drafted.draft });
-      return { card: [...drafted.draft.card, ...unattendedOriginNote(ctx?.workOrigin?.current(), request.permissionMode)], token };
+      return propose(input, ctx, request, request.gate !== undefined, () => draftSchedule(request, draftContext));
     },
     confirmationDeclined: (token) => {
       drafts.delete(token);
     },
     invoke: async (input, ctx): Promise<InteractiveToolResult> => {
-      const token = ctx?.confirmationToken;
-      const pending = token === undefined ? undefined : drafts.get(token);
-      if (token !== undefined) drafts.delete(token);
-      if (pending === undefined || pending.input !== key(input)) {
+      const draft = confirmed(input, ctx?.confirmationToken);
+      if (draft === undefined) {
         return { output: "schedule_create: no operator-confirmed draft for this request — nothing was written or installed", isError: true };
       }
-      const draft = pending.draft;
       try {
         const created = await confirmSchedule(binding.projectRoot, draft, binding.host ?? {});
         return {
@@ -276,6 +332,48 @@ export function scheduleTools(binding: ScheduleToolBinding): InteractiveTool[] {
         };
       } catch (error) {
         return { output: `schedule_create failed — nothing is scheduled: ${error instanceof Error ? error.message : String(error)}`, isError: true };
+      }
+    },
+  };
+
+  const edit: InteractiveTool = {
+    definition: {
+      name: "schedule_edit",
+      description:
+        "Propose a CHANGE to a stored schedule: give its name and only the settings to change; the rest stays, and so does its run history. " +
+        "A list (`tools`, `repos`, `domains`) replaces the whole stored list; `clear` takes a setting away. The operator ALWAYS sees a card with the " +
+        "settings that change, before and after, and must say yes. A schedule cannot be renamed.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "the schedule name from schedule_list" },
+          ...SETTING_PROPERTIES,
+          provider: { type: "string", description: "omit to keep the stored one; another provider or model drops the stored rates and effort" },
+          model: { type: "string", description: "omit to keep the stored one" },
+          clear: { type: "array", items: { type: "string", enum: Object.keys(CLEARABLE) }, description: "settings to take away" },
+        },
+        required: ["name"],
+        additionalProperties: false,
+      },
+      risk: "write",
+    },
+    confirmation: async (input, ctx) => {
+      const nested = nestedAgentScheduleRefusal(binding.env);
+      if (nested !== undefined) return { error: `schedule_edit ${nested}` };
+      const request = editedFromToolInput(input, binding.projectRoot);
+      if ("error" in request) return request;
+      return propose(input, ctx, request, input["gate"] !== undefined, () => draftScheduleEdit(request.name, request, draftContext), `Change schedule ${cardSafe(request.name)}?`);
+    },
+    confirmationDeclined: (token) => {
+      drafts.delete(token);
+    },
+    invoke: async (input, ctx): Promise<InteractiveToolResult> => {
+      const draft = confirmed(input, ctx?.confirmationToken);
+      if (draft === undefined) return { output: "schedule_edit: no operator-confirmed draft for this change — nothing was changed", isError: true };
+      try {
+        return { output: `Schedule ${editResultLine(await confirmScheduleEdit(binding.projectRoot, draft, binding.host ?? {}))} Next run: ${draft.nextRuns[0]?.toISOString() ?? "—"}.`, isError: false };
+      } catch (error) {
+        return { output: `schedule_edit failed: ${error instanceof Error ? error.message : String(error)}`, isError: true };
       }
     },
   };
@@ -306,5 +404,5 @@ export function scheduleTools(binding: ScheduleToolBinding): InteractiveTool[] {
       };
     },
   };
-  return [create, list];
+  return [create, edit, list];
 }

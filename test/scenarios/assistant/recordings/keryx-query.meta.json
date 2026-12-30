@@ -1,5 +1,5 @@
 {
-  "sha": "63a71629f58b038466572219fdf4996a75474f0e5c0a84cd33dd78da365da507",
+  "sha": "36daab7870e847d0fce233263dba9a8ddaafa7f3ff0e49911382d7364b8d5f3d",
   "tools": [
     "apply_patch",
     "external_apply",
@@ -39,6 +39,7 @@
     "review_waive_mutation",
     "review_waive_readiness",
     "schedule_create",
+    "schedule_edit",
     "schedule_list",
     "schedule_pause",
     "schedule_remove",

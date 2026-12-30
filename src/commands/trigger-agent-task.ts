@@ -724,6 +724,8 @@ async function runLocked(
         unattended: true,
         maxOutputTokens: routing.maxOutputTokens,
         modelParams: routing.modelParams,
+        // "session": the operator chose it for this schedule, so it outranks the model's own default.
+        ...(dispatch.effort !== undefined ? { reasoningEffort: dispatch.effort, reasoningEffortSource: "session" as const } : {}),
         // An unattended run keeps the `ask` limit whatever its entry's mode: the larger limits (trust 200, auto 200) are for an operator at the keyboard.
         maxRounds: resolveAgentMaxRounds(process.env, "ask"),
         // Nor does it get trust mode's plan follow-through nudges: nobody is there to stop them.

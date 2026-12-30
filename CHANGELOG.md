@@ -13,9 +13,15 @@ All notable changes to `keryx` are documented here. The format follows
 - A schedule can wake the model only when something happened. Ask the agent for "check every 10 minutes, but spend no tokens while all is well": the new `condition-watch` skill writes a small check script, tests it and proposes the schedule. The confirmation card shows the whole script, which is stored and signed with the schedule. On the command line: `keryx schedule add --gate-script <file>`.
 - `--gate-only-new`: a condition that lasts starts the model once, not on every run. It counts as new again after it has cleared. Schedules the agent proposes with a script have this on.
 - `keryx schedule show` prints the schedule's gate.
+- Change a schedule without creating it again: `keryx schedule edit <name>` with only the flags to change, `/schedule edit <name>` in the shell, **Edit** in Keryx Desktop's Schedules tab, or ask the agent. The card shows what changes, before and after. The run history stays, and a paused schedule stays paused.
+- `--effort` sets how much the model reasons in a scheduled run. keryx accepts only the levels the model takes.
+- Schedules can run in a part of the day and on some days: `every 10 minutes from 09:00 to 21:00 on weekdays`, `every monday and friday at 10:00`.
+- `--prompt-file` reads a schedule's task from a file. A task may now have 20,000 characters (before: 4,000).
 
 ### Fixed
 
+- The task text of a schedule is stored exactly as you wrote it. `/schedule` dropped quotes and apostrophes ("Don't" became "Dont") and joined all lines into one; the form in Keryx Desktop had a one-line field and lost the line breaks. Schedules created before keep the text they have: open **Edit** to correct it.
+- macOS: a frequent schedule limited to weekdays, such as `*/10 9-20 * * 1-5`, was refused because it needs more than 256 calendar entries. The limit is now 2,000.
 - `keryx schedule add` from a keryx installed with npm or bun refused every schedule with "keryx is running from --no-env-file, inside this project". Keryx Desktop's own keryx was not affected.
 - A scheduled run whose message was blocked by a policy hook, for example because the machine has no sandbox, was recorded as `ok` with an empty report. It is now `failed`, with the reason.
 

@@ -179,6 +179,7 @@ export const KERYX_QUERY_LEFT_OUT: readonly {
   { words: ["assistant", "limits", "clear"], capability: "never", why: "removes the owner's daily spend limit" },
   { words: ["ctx"], capability: "never", why: "every ctx verb writes raw logs into the project" },
   { words: ["schedule", "add"], capability: "change-with-card", why: "changes the schedule", card: "schedule_create" },
+  { words: ["schedule", "edit"], capability: "change-with-card", why: "changes the schedule", card: "schedule_edit" },
   { words: ["schedule", "pause"], capability: "change-with-card", why: "changes the schedule", card: "schedule_pause" },
   { words: ["schedule", "resume"], capability: "change-with-card", why: "changes the schedule", card: "schedule_resume" },
   { words: ["schedule", "run"], capability: "change-with-card", why: "starts an agent turn", card: "schedule_run" },

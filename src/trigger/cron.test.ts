@@ -99,6 +99,54 @@ describe("parseCadence", () => {
   });
 });
 
+describe("parseCadence: a part of the day and some weekdays", () => {
+  const cron = (text: string): string => {
+    const parsed = parseCadence(text);
+    return parsed.ok ? parsed.cron : `refused: ${parsed.reason}`;
+  };
+
+  test.each([
+    ["every 10 minutes from 09:00 to 21:00", "*/10 9-20 * * *"],
+    ["every 10 min between 9 and 21 on weekdays", "*/10 9-20 * * 1-5"],
+    ["every 10 minutes on mondays and fridays from 09:00 to 21:00", "*/10 9-20 * * 1,5"],
+    ["every 10 minutes from 20:00 to 08:00", "*/10 0-7,20-23 * * *"],
+    ["every 15 minutes from 12:00 to 24:00 on weekends", "*/15 12-23 * * 0,6"],
+    ["every 2 hours from 09:30 to 21:30", "30 9,11,13,15,17,19 * * *"],
+    ["every 30 minutes on weekdays", "*/30 * * * 1-5"],
+    ["every 4 hours on sat, sun", "0 */4 * * 0,6"],
+    ["every monday and friday at 10:00", "0 10 * * 1,5"],
+    ["mon-fri at 8", "0 8 * * 1-5"],
+    ["friday-monday at 08:00", "0 8 * * 0,1,5,6"],
+    ["mondays at 10:00", "0 10 * * 1"],
+  ])("%s", (text, expected) => {
+    expect(cron(text)).toBe(expected);
+  });
+
+  test("the end of the window is not in it: 72 runs a day, the last at 20:50", () => {
+    const runs = nextCronRuns(cron("every 10 minutes from 09:00 to 21:00"), new Date(2026, 8, 22, 23, 0), 73);
+    expect(runs[71]).toEqual(new Date(2026, 8, 23, 20, 50));
+    expect(runs[72]).toEqual(new Date(2026, 8, 24, 9, 0));
+  });
+
+  test.each([
+    ["every 10 minutes from 20:00 to 08:00 on weekdays", "over midnight"],
+    ["every 10 minutes from 09:30 to 21:00", "full hour"],
+    ["every 7 minutes from 09:00 to 21:00", "divisor of 60"],
+    ["every 10 minutes from 09:00 to 09:00", "same time"],
+    ["every 10 minutes from 09:00 to 25:00", "HH:MM"],
+    ["every 10 minutes on someday", "not a cadence"],
+    ["every monday and someday at 10:00", "not a cadence"],
+  ])("%s is refused", (text, reason) => {
+    expect(cron(text)).toContain(reason);
+  });
+
+  test("a weekday window fits a launchd plist: 360 intervals, one per run of the week", () => {
+    const intervals = cronToLaunchdIntervals("*/10 9-20 * * 1-5");
+    expect(intervals.ok && intervals.value.length).toBe(360);
+    expect(cronToLaunchdIntervals("1-59 9-20 * * 1-5").ok).toBe(false);
+  });
+});
+
 describe("nextCronRuns: the expression is read in the machine's local time", () => {
   function runsIn(zone: string, expression: string, from: string, count: number): string[] {
     // Set TZ before startup: changing it in-process can leave Bun's Date timezone cached.

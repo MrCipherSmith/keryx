@@ -191,6 +191,19 @@ function FieldInput({ field, value, onChange, disabled }: { field: ViewField; va
             );
           })}
         </select>
+      ) : field.kind === "multiline" ? (
+        <textarea
+          id={id}
+          rows={6}
+          aria-invalid={message !== undefined ? true : undefined}
+          aria-describedby={message !== undefined ? `${id}-error` : undefined}
+          data-kind={field.kind}
+          value={typeof value === "string" ? value : ""}
+          placeholder={field.placeholder}
+          aria-required={field.required ? true : undefined}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.value)}
+        />
       ) : (
         <input
           id={id}
