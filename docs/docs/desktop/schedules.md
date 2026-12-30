@@ -38,9 +38,11 @@ Describe the task to the agent in a session or to the assistant, in your own wor
 
 ![A chat where the agent suggests the wording of a task and a table of its settings, and asks whether to open the editor](../images/desktop/schedules-discuss.png)
 
-The agent suggests the wording and the settings as text. When you agree, the task editor opens with every field filled in. Nothing is stored yet: check the fields, change what you like, and choose **Test run** or **Save** as above. **Back to the discussion** returns to the same chat; the form keeps what you changed. When the agent sends a new version, it replaces the form, and asks first if you had edited it.
+The agent suggests the wording and the settings as text. When you agree, the task editor opens with every field filled in. Nothing is stored yet: check the fields, change what you like, and choose **Test run** or **Save** as above. **Back to the discussion** returns to the same chat; the form keeps what you changed. When the agent sends a new version, it replaces the form. If you had edited the form, Keryx asks first: **Keep mine** leaves it as it is, **Open the new version** drops your changes.
 
 ![Task editor filled in from the discussion, with a note that nothing is stored yet and the button Back to the discussion](../images/desktop/schedules-from-chat.png)
+
+![Question "Replace your changes?" with the buttons Keep mine and Open the new version](../images/desktop/schedules-replace.png){ width="520" }
 
 The same works for a stored task: "make the overview run at 8". In the assistant chat, name the project. A request you send to the assistant from Telegram does not open the editor; you get the usual confirmation card there.
 
@@ -69,6 +71,10 @@ Choose **Work on code** instead of **Write a report**, and what to work on: your
 Everything else stays on your computer and is listed under **Waiting for you**, above the tasks. Choose **Review** to see the whole change or review and where it would go. Then push the fix, open the draft pull request or publish the review, or choose **Drop**. When the pull request has changed since, keryx says so and sends nothing.
 
 ![A finished fix for an issue: the explanation, the diff, and the buttons Drop, Decide later and Open a draft pull request](../images/desktop/schedules-result.png)
+
+For a pull request of yours, the same window shows what would be pushed to its branch, and why:
+
+![A finished fix for a pull request with failed CI: the reason, the branch, the commit message, the diff, and the buttons Drop, Decide later and Push the fix](../images/desktop/schedules-fix.png)
 
 A task never merges, never pushes to the default branch, and never opens a pull request without you. Comments and issues are written by other people and the agent reads them, so read a change before you send it. More in [Let a schedule work on code](../guides/automate-work.md#let-a-schedule-work-on-code).
 
