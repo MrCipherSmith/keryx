@@ -14,7 +14,12 @@ const READS = [
   "git status", "git fetch origin", "git commit -m x", "git worktree add ../w -b fix", "git log | head", "bun test", "echo git push",
   "gh pr list --json number", "gh -R me/app pr view 3", "gh run view 5 --log-failed", "gh api repos/me/app/pulls", "gh api -X GET search/issues -f q=x",
   "gh api graphql -f query='query { viewer { login } }'", "gh search prs --review-requested=@me", "gh auth status", "curl https://api.github.com/repos/me/app",
-  "curl -X POST http://localhost:3000/x -d a=b", "gh pr merge --help",
+  "curl -X POST http://localhost:3000/x -d a=b", "gh pr merge --help", "gh pr merge 5 --help",
+  // Variables, launchers and settings that hide nothing.
+  '"$HOME/bin/tool" run', "B=fix; git checkout -b $B", "$(git rev-parse --show-toplevel)/scripts/count.sh", "gh pr view $N --json title", "gh api repos/me/app/pulls/$N --jq \"$F\"",
+  "gh api graphql -F owner=\"$OWNER\" -f query='query($owner: String!) { user(login: $owner) { id } }'", "for f in $(ls); do cat \"$f\"; done", "find . -name '*.ts' -exec grep -l git {} +",
+  "find . -name gh -type f", "find . -maxdepth 1 -type d -exec git -C {} status \\;", "git config --get remote.origin.url", "git config get remote.origin.url", "git config remote.origin.url", "git config user.name",
+  "git remote -v", "git lfs pull",
 ];
 const PUSHES = ["git push origin HEAD:fix", "git push -u origin fix", "git -C ../w push origin fix", "gh pr create --draft --title x --body y", "gh pr edit 3 --title x"];
 const COMMENTS = ["gh pr comment 3 --body hi", "gh issue comment 4 -b hi", "gh pr review 3 --comment -b hi"];
@@ -26,6 +31,18 @@ const NEVER = [
   "git push origin :fix", "git push --delete origin fix", "git push --all origin", "git push --tags origin fix", "git push https://github.com/me/app fix", "git push origin $BRANCH", "git push origin HEAD",
   "git -c remote.origin.url=https://x push origin fix", "npm publish", "curl -X POST https://api.github.com/repos/me/app/issues -d '{}'",
   "bash -c 'gh pr merge 3'", "true && gh pr merge 3", "echo $(gh pr merge 3)", "env GH_TOKEN=x gh pr merge 3",
+  // The program or the query is only known at run time.
+  "G=git; $G push origin main", "$(echo git) push origin main", '"$(echo git)" push origin main', "`echo git` push origin main", "{git,push,origin,main}", 'sh -c "$CMD"', "$HOME/bin/gh pr merge 3",
+  'gh api graphql -f query="$Q"', 'gh api graphql -f query="$(cat q.graphql)"', 'gh api graphql --raw-field "query=$Q"', "gh api graphql $ARGS", "gh api $ARGS", "gh api repos/me/app -X $M",
+  "U=https://api.github.com; curl -X POST $U/repos/me/app/issues",
+  // Another program runs it.
+  "find . -exec git push origin main \\;", "find . -execdir gh pr merge 3 {} +", "find . -exec sh -c 'gh pr merge 3' \\;", "find . -exec $G push origin main \\;", "fd x -x gh pr merge 3", "ls | xargs gh pr merge",
+  "parallel gh pr merge ::: 1 2", "parallel -j2 'gh pr merge {}' ::: 1 2", "watch 'git push origin main'",
+  // Settings that rename a command or move a remote.
+  "git config alias.p push && git p origin main", "git p origin main", "git config set alias.p push", "git config --global --add alias.p push", "git config remote.origin.pushurl https://x", "git config --edit",
+  "git remote set-url origin https://x", "git remote add other https://x",
+  // Words that only look like a read.
+  "gh pr merge 5 --squash -b --help", "gh api -X GET repos/me/app/x -X DELETE", "gh api --method GET repos/me/app/x --method=DELETE", "gh api -iXDELETE repos/me/app/x", "gh api -if title=x repos/me/app/issues",
 ];
 
 test("a session that was allowed nothing reads GitHub and works locally, and sends nothing", () => {

@@ -10,7 +10,7 @@
 // to GitHub by itself or an MCP server with its own token is not seen. The confirmation card and the docs say so.
 
 import { parsePatchTargets } from "../lib/patch-risk";
-import { baseName, parseGitInvocation, parsePushArgs, readSimpleCommands, touchesFolioSharing, touchesReviewPublish } from "../lib/command-risk";
+import { baseName, GIT_COMMANDS, SHELLS, parseGitInvocation, parsePushArgs, readSimpleCommands, touchesFolioSharing, touchesReviewPublish } from "../lib/command-risk";
 import { publishRisk } from "../assistant/owner-risk";
 import { SESSION_PERMISSIONS, type SessionPermission } from "../trigger/session-config";
 import { unattendedPatchRefusal } from "../trigger/unattended";
@@ -82,6 +82,10 @@ const GH_READS: Readonly<Record<string, readonly string[]>> = {
   version: [],
   completion: [],
 };
+/** Options of `gh api` whose value never changes what is sent: an expansion there is harmless. */
+const GH_API_TEXT_OPTIONS: ReadonlySet<string> = new Set(["-q", "--jq", "-t", "--template", "-H", "--header", "--hostname", "--cache", "-p", "--preview"]);
+/** Settings that rename a command or change where a remote points. */
+const REDIRECTING_SETTINGS = /^(alias|remote|url|include|includeif)\./i;
 const HTTP_CLIENTS: ReadonlySet<string> = new Set(["curl", "wget", "http", "https", "xh"]);
 
 function pushRefusal(args: readonly string[], defaultBranch: string | undefined): string | undefined {
@@ -107,22 +111,48 @@ function gitRefusal(words: readonly string[], expanded: readonly boolean[], sess
   if (git.shellAlias !== undefined || git.config.some((entry) => /^(alias|remote|url|branch|push)\./i.test(entry.key ?? ""))) return "settings given on this git command change what it does or where it sends; write the command without them";
   if (git.opaqueSub) return "the git command is held in a variable or an alias, so it cannot be checked; write it out";
   if (git.sub === "send-email" || git.sub === "send-pack" || git.sub === "http-push") return `\`git ${git.sub}\`: ${NEVER}`;
+  if (git.sub === "config") return gitConfigRefusal(git.args);
+  if (git.sub === "remote" && (git.args[0] === "add" || git.args[0] === "set-url")) return "adding a remote or changing its address changes where a push goes; fetch the address itself: `git fetch <url> <branch>`";
+  if (git.sub === "lfs" && git.args[0] !== "push") return undefined;
+  if (git.sub !== undefined && !GIT_COMMANDS.has(git.sub)) return `\`git ${git.sub}\` is no command of git itself, so it may be an alias for anything; write the command out`;
   if (git.sub !== "push") return undefined;
   if (!session.allow.includes("push-branches")) return PUSH;
   if (git.envConfig || git.unknownGlobal || (git.args.length > 0 && expanded.slice(-git.args.length).some(Boolean))) return "where this pushes cannot be read from the command; write the remote and the branch name out";
   return pushRefusal(git.args, session.defaultBranch);
 }
 
-function ghApiRefusal(words: readonly string[]): string | undefined {
+/** `git config` that writes an alias or a remote's address: the push that follows would not show it. */
+function gitConfigRefusal(args: readonly string[]): string | undefined {
+  const refusal = "this changes git's settings for aliases or remotes, so a later command would not show where it sends; write the command itself";
+  if (args.some((arg) => arg === "-e" || arg === "--edit") || args[0] === "edit") return refusal;
+  const key = args.findIndex((arg) => REDIRECTING_SETTINGS.test(arg));
+  if (key < 0) return undefined;
+  const reads = args.slice(0, key).some((arg) => /^--(get|list)/.test(arg)) || args[0] === "get" || args[0] === "list";
+  const bareRead = key === args.length - 1 && !["set", "unset"].includes(args[0]!) && !args.some((arg) => /^--(add|replace|unset|rename|remove)/.test(arg));
+  return reads || bareRead ? undefined : refusal;
+}
+
+function ghApiRefusal(words: readonly string[], expanded: readonly boolean[]): string | undefined {
   const args = words.slice(2);
-  const method = args.map((arg, i) => /^(-X|--method)$/.test(arg) ? args[i + 1] : /^(?:-X|--method=)(.+)$/.exec(arg)?.[1]).find((value) => value !== undefined)?.toUpperCase();
+  // An argument that starts with a variable can turn out to be `-X DELETE` or a body.
+  if (args.some((arg, i) => expanded[i + 2] === true && /^[$`]/.test(arg) && !GH_API_TEXT_OPTIONS.has(args[i - 1] ?? "") && !/^(-X|--method)$/.test(args[i - 1] ?? ""))) return "an argument of `gh api` is held in a variable, so what it sends cannot be checked; write the path and the options out";
+  // Every method counts: gh takes the last one. `-i` (no value) may be bundled in front of a short option.
+  const methods = args.flatMap((arg, i) => {
+    const value = /^(-i*X|--method)$/.test(arg) ? args[i + 1] ?? "" : /^(?:-i*X=?|--method=)(.+)$/.exec(arg)?.[1];
+    return value === undefined ? [] : [value.toUpperCase()];
+  });
   if (args.includes("graphql")) {
     const text = args.join(" ");
     // The query of a file or of stdin is not here to be read.
-    return /\bmutation\b/i.test(text) || /(^|[\s=])@/.test(text) || args.some((arg) => arg.startsWith("--input")) ? `this changes something on GitHub, or its query cannot be read; use \`gh pr\` or \`gh issue\`` : undefined;
+    return /\bmutation\b/i.test(text) || /(^|[\s=])@/.test(text) || args.some((arg, i) => arg.startsWith("--input") || (expanded[i + 2] === true && /^(-i*[fF]=?|--(raw-)?field=)?query=/.test(arg))) ? `this changes something on GitHub, or its query cannot be read; write a query that only reads out in the command, and to send use \`gh pr\` or \`gh issue\`` : undefined;
   }
-  const body = args.some((arg) => /^(-[fF]|--field|--raw-field|--input)/.test(arg));
-  return method === "GET" || method === "HEAD" || (method === undefined && !body) ? undefined : "`gh api` with a method other than GET, or with a body, changes something on GitHub; use `gh pr` or `gh issue`";
+  const body = args.some((arg) => /^(-i*[fF]|--field|--raw-field|--input)/.test(arg));
+  return (methods.length > 0 ? methods.every((method) => method === "GET" || method === "HEAD") : !body) ? undefined : "`gh api` with a method other than GET, or with a body, changes something on GitHub; use `gh pr` or `gh issue`";
+}
+
+/** `gh pr merge --help`: only with no other option, because `-b --help` makes the word a comment's text. */
+function asksForHelp(words: readonly string[]): boolean {
+  return words.at(-1) === "--help" && words.slice(0, -1).every((word) => !word.startsWith("-"));
 }
 
 function ghRefusal(words: readonly string[], expanded: readonly boolean[], session: ScheduledSession): string | undefined {
@@ -131,10 +161,10 @@ function ghRefusal(words: readonly string[], expanded: readonly boolean[], sessi
   const operands = rest.filter(({ word }) => !word.startsWith("-"));
   const [area, action = ""] = operands.map(({ word }) => word);
   if (area === undefined) return undefined;
-  if (area === "api") return ghApiRefusal(words);
+  if (area === "api") return ghApiRefusal(words, expanded);
   const reads = Object.hasOwn(GH_READS, area) ? GH_READS[area]! : undefined;
   if (operands[0]!.expanded || (operands[1]?.expanded === true && reads?.length !== 0)) return "the gh command is held in a variable, so it cannot be checked; write it out";
-  if (reads !== undefined && (reads.length === 0 || action === "" || reads.includes(action) || words.includes("--help"))) return undefined;
+  if (reads !== undefined && (reads.length === 0 || action === "" || reads.includes(action) || asksForHelp(words))) return undefined;
   if (area === "pr" && ["create", "new", "edit", "ready"].includes(action)) return session.allow.includes("push-branches") ? undefined : PUSH;
   if ((area === "pr" || area === "issue") && action === "comment") return session.allow.includes("post-comments") ? undefined : COMMENT;
   if (area === "pr" && action === "review") {
@@ -146,12 +176,39 @@ function ghRefusal(words: readonly string[], expanded: readonly boolean[], sessi
   return `\`gh ${area} ${action}\` changes something on GitHub; ${NEVER}`;
 }
 
-function httpRefusal(words: readonly string[], raw: string): string | undefined {
-  if (!/github\.com/i.test(raw)) return undefined;
+/** `line` is the whole command line: the address may stand in a variable set earlier in it. */
+function httpRefusal(words: readonly string[], line: string): string | undefined {
+  if (!/github\.com/i.test(line)) return undefined;
   const sends = words.some((word, i) =>
     /^(-d|--data|-F|--form|-T|--upload-file|--json|--post-|--body-)/.test(word) || /^(-X|--request|--method)=?(?!GET$|HEAD$)[A-Z]+$/i.test(word) ||
     (/^(-X|--request|--method)$/.test(word) && !/^(GET|HEAD)$/i.test(words[i + 1] ?? "")) || /^(POST|PUT|PATCH|DELETE)$/.test(word));
   return sends ? "this sends something to GitHub past `gh`; use `gh pr` or `gh issue`" : undefined;
+}
+
+/** Whether the shell only decides at run time which program this is (`$G`, `"$(echo git)"`, `{git,push}`); `$HOME/bin/tool` names one. */
+function programIsHidden(word: string, expanded: boolean): boolean {
+  if (!expanded) return false;
+  // `$(echo git) push` is cut at the space here; the reader hands the whole line back once more as `$_ push`.
+  if (/^\$\([^)]*$/.test(word) || /^`[^`]*$/.test(word)) return false;
+  const name = /\/[^/)`}]+$/.test(word) ? baseName(word) : word;
+  return /[$`]|\{.*,/.test(name);
+}
+
+/** The command lines `find -exec`, `fd -x`, `parallel` and `watch` run, written as commands of their own. */
+function launchedCommands(name: string, words: readonly string[], expanded: readonly boolean[]): string[] {
+  const line = (from: number): string => {
+    const end = words.findIndex((word, i) => i > from && /^(;|\+|:::.*)$/.test(word));
+    const until = end < 0 ? words.length : end;
+    return words.slice(from, until).map((word, i) => expanded[from + i] === true && /[$`]/.test(word) ? `"${word.replace(/["\\]/g, "\\$&")}"` : `'${word.replaceAll("'", `'\\''`)}'`).join(" ");
+  };
+  const starts = (test: (word: string, i: number) => boolean): number[] => words.flatMap((word, i) => (i > 0 && test(word, i) ? [i] : []));
+  if (name === "find") return starts((_word, i) => /^-(exec|ok)(dir)?$/.test(words[i - 1]!)).map(line);
+  if (name === "fd" || name === "fdfind") return starts((_word, i) => /^(-[xX]|--exec|--exec-batch)$/.test(words[i - 1]!)).map(line);
+  if (name !== "parallel" && name !== "watch") return [];
+  return [
+    ...starts((word) => ["git", "gh"].includes(baseName(word)) || HTTP_CLIENTS.has(baseName(word)) || SHELLS.has(baseName(word))).map(line),
+    ...words.slice(1).filter((word) => /\s/.test(word)),
+  ];
 }
 
 /** Why a scheduled session may not run `command`, or undefined. */
@@ -160,17 +217,22 @@ export function scheduledShellRefusal(command: string, session: ScheduledSession
   if (depth > 4) return "the command is nested too deep to be checked";
   if (depth === 0 && touchesFolioSharing(command)) return `sharing a folio: ${NEVER}`;
   if (depth === 0 && touchesReviewPublish(command)) return `publishing a review package needs the operator; ${session.allow.includes("post-comments") ? "post the review with `gh pr review --comment`" : COMMENT}`;
-  for (const { words, expanded, raw, inner } of readSimpleCommands(command)) {
+  for (const { words, expanded, inner } of readSimpleCommands(command)) {
     if (inner !== undefined) {
       const refused = scheduledShellRefusal(inner, session, depth + 1);
       if (refused !== undefined) return refused;
     }
     if (words.length === 0) continue;
+    if (programIsHidden(words[0]!, expanded[0] === true)) return "the program is held in a variable, so the command cannot be checked; write its name out";
     const name = baseName(words[0]);
+    for (const launched of launchedCommands(name, words, expanded)) {
+      const refusedLaunch = scheduledShellRefusal(launched, session, depth + 1);
+      if (refusedLaunch !== undefined) return refusedLaunch;
+    }
     const refused =
       name === "git" ? gitRefusal(words, expanded, session)
         : name === "gh" ? ghRefusal(words, expanded, session)
-          : HTTP_CLIENTS.has(name) ? httpRefusal(words, raw)
+          : HTTP_CLIENTS.has(name) ? httpRefusal(words, command)
             : undefined;
     if (refused !== undefined) return refused;
     if (name !== "gh" && name !== "git") {

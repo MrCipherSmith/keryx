@@ -56,7 +56,7 @@ It sends nothing to GitHub unless you allow it for this schedule:
 | `push-branches` | Push to branches other than the default one, open and edit pull requests |
 | `post-comments` | Post comments, and reviews as comments |
 
-No permission merges, pushes to the default branch, approves, releases or publishes. keryx enforces this by reading the commands: a script that pushes, or an MCP server with its own token, is not seen.
+No permission merges, pushes to the default branch, approves, releases or publishes. keryx enforces this by reading the commands: a script that pushes, or an MCP server with its own token, is not seen. A command it cannot read (the program or the query is held in a variable, or a git alias is used) is refused, and so is adding a remote or changing its address.
 
 When a run ends without doing its task, for example because the account cannot see the repository, it is recorded as `blocked`, not `ok`.
 
