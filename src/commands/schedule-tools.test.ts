@@ -9,11 +9,12 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runAgentTurn, type AgentDeps, type AgentIO, type ApprovalMeta } from "./agent";
-import { requestFromToolInput, scheduleTools } from "./schedule-tools";
+import { requestFromToolInput, scheduleTools, type ScheduleEditorDraft } from "./schedule-tools";
 import { buildUnattendedRoster } from "./trigger-dispatch";
 import type { NormalizedEvent, NormalizedMessage, ProviderDescription, ProviderPort, StreamOptions, NormalizedRequest } from "../harness/provider/types";
 import type { CommandResult, ScheduleHost } from "../trigger/install";
 import { loadTriggersConfig, scheduleStorePath } from "../trigger/config";
+import type { WorkOrigin } from "../harness/tool/builtin/work-origin";
 import { UNATTENDED_EXCLUDED_TOOLS, unattendedRefusal } from "../trigger/unattended";
 
 // Flow 295 (F1): confirming a schedule creates the per-machine signing key in keryx's
@@ -375,5 +376,71 @@ describe("flow 302: schedule_create refuses a missing credential before drafting
     expect((await edit!.invoke(widen, { confirmationToken: shown.token! })).isError).toBe(false);
     const action = loadTriggersConfig(root).triggers[0]!.action;
     expect(action.kind === "agent-task" && [action.prompt, action.work]).toEqual(["small changes only", { repo: "o/r", sources: ["prs", "reviews"], maxItems: 2, allow: ["push-fixes"] }]);
+  });
+});
+
+describe("schedule_editor: opens the app's form and stores nothing", () => {
+  let opened: ScheduleEditorDraft[] = [];
+  let takes = true;
+  const NOW = new Date(2027, 0, 4, 12, 0);
+  const tools = () => scheduleTools({
+    projectRoot: root, host: host(), now: () => NOW, defaults: () => ({ provider: "deepseek", model: "chat" }),
+    resolveProgram: fakeProgram, accountOf: async () => "octocat", checkCredential: async () => ({ ok: true }), checkEffort: () => undefined,
+    openEditor: async (draft) => { opened.push(draft); return takes; },
+  });
+  const tool = (name: string) => tools().find((t) => t.definition.name === name)!;
+  const call = (input: Record<string, unknown>, origin?: WorkOrigin) =>
+    tool("schedule_editor").invoke(input, origin === undefined ? undefined : { workOrigin: { current: () => origin, join: () => {} } });
+  beforeEach(async () => {
+    opened = [];
+    takes = true;
+    hostCalls = [];
+    root = await mkdtemp(path.join(tmpdir(), "keryx-schedule-editor-"));
+    unitDir = path.join(root, "units");
+  });
+  afterEach(() => rm(root, { recursive: true, force: true }));
+
+  test("is offered only to a client that has an editor, and never to an unattended run", () => {
+    expect(scheduleTools({ projectRoot: root }).map((t) => t.definition.name)).not.toContain("schedule_editor");
+    expect(tool("schedule_editor").definition.risk).toBe("read");
+    expect(UNATTENDED_EXCLUDED_TOOLS).toContain("schedule_editor");
+  });
+
+  test("the app gets the whole request with a cadence its form reads; nothing is written or installed", async () => {
+    const result = await call(REQUEST, "session");
+    expect(result.isError).toBe(false);
+    expect(result.output).toContain("Nothing is stored yet");
+    expect(result.output).not.toContain("will not save");
+    expect(opened).toEqual([{ project: root, request: { ...REQUEST, cadence: "0 */4 * * *", provider: "deepseek", model: "chat" } }]);
+    await call({ ...REQUEST, cadence: "tomorrow at 10:00" });
+    expect(opened[1]?.request.cadence).toBe("2027-01-05T10:00");
+    expect(existsSync(scheduleStorePath(root))).toBe(false);
+    expect(hostCalls.filter((c) => c.includes("enable"))).toEqual([]);
+  });
+
+  test("a stored schedule opens as itself with only the named changes", async () => {
+    const instances = tools();
+    const card = await instances[0]!.confirmation!(REQUEST);
+    if ("error" in card) throw new Error(card.error);
+    expect((await instances[0]!.invoke(REQUEST, { confirmationToken: card.token! })).isError).toBe(false);
+    await call({ name: "check-github", prompt: "Only the failing ones", clear: ["ceilingUsd"] });
+    expect(opened[0]).toMatchObject({ project: root, replaces: "check-github", request: { cadence: "0 */4 * * *", prompt: "Only the failing ones", tools: ["gh.pr.list"] } });
+    expect(opened[0]?.request.ceilingUsd).toBeUndefined();
+  });
+
+  test("a task keryx would refuse still opens, and the agent hears why; an unreadable time does not open", async () => {
+    const result = await call({ ...REQUEST, tools: ["gh.pr.list"], repos: [] });
+    expect(opened).toHaveLength(1);
+    expect(result.output).toContain("keryx will not save it as it is");
+    expect(await call({ ...REQUEST, cadence: "every so often" })).toMatchObject({ isError: true, output: expect.stringContaining("cadence") });
+    expect(await call({ name: "x" })).toMatchObject({ isError: true, output: expect.stringContaining("missing cadence, prompt") });
+    expect(opened).toHaveLength(1);
+  });
+
+  test("a request that came from outside the app opens nothing, and a client that could not open it is not reported as open", async () => {
+    for (const origin of ["assistant", "telegram", "hub", "unknown"] as const) expect(await call(REQUEST, origin)).toMatchObject({ isError: true, output: expect.stringContaining("schedule_create") });
+    expect(opened).toEqual([]);
+    takes = false;
+    expect(await call(REQUEST)).toMatchObject({ isError: true, output: expect.stringContaining("Nothing was stored") });
   });
 });

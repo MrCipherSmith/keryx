@@ -78,7 +78,7 @@ export function newForm(project: DesktopScheduleProject | undefined, model: { pr
   };
 }
 
-export function formOf(project: DesktopScheduleProject, { request }: DesktopSchedule): TaskForm {
+export function formOf(project: DesktopScheduleProject, { request }: Pick<DesktopSchedule, "request">): TaskForm {
   const script = request.gate?.script;
   return {
     ...newForm(project, request),

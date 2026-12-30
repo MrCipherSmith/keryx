@@ -25,15 +25,15 @@ export const ASSISTANT_REPLY_DRAFT_KEY = "assistant-chat";
  * text to a project's session, with `sendToProjectAnswerMs`, the host's answer bound for such a send from its start
  * answer, from which keryx derives its wait (review r1 F-034). The project-only ones (terminal runs, review drafts,
  * managed children, Telegram session binding, reference folders) are left out: the chat has no side panel, terminal or
- * review surface.
+ * review surface. `prepareSchedule`: the window has the Schedules screen, where a task agreed in the chat opens.
  */
-export function assistantInitializeParams(sendToProjectAnswerMs?: number) {
+export function assistantInitializeParams(sendToProjectAnswerMs?: number, prepareSchedule = false) {
   return {
     protocolVersion: 1,
     clientCapabilities: {
       fs: { readTextFile: true, writeTextFile: false },
       terminal: false,
-      _meta: { keryx: { askUser: true, operatorCards: true, assistantIncoming: true, ...assistantClientMeta(sendToProjectAnswerMs) } },
+      _meta: { keryx: { askUser: true, operatorCards: true, assistantIncoming: true, ...(prepareSchedule && { prepareSchedule }), ...assistantClientMeta(sendToProjectAnswerMs) } },
     },
     clientInfo: CLIENT_INFO,
   };

@@ -5,6 +5,7 @@ import { MAX_SIDE_QUESTION_LENGTH, SIDE_QUESTION_METHOD } from "../../../../src/
 import type { SideEntry } from "./SideQuestionsPanel";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { PREPARE_REVIEW_METHOD, type ReviewDraftHints } from "../../../../src/acp/review-draft";
+import type { ScheduleDraftInput } from "../platform/schedules";
 import { AcpClient, AcpRequestTimeout, RpcError } from "../acp/client";
 import { isUnknownSession } from "./nextToCheck";
 import { CLIENT_INFO, isBusyRefusal, isProfileUsageExit, stopReasonNotice } from "./clientRules";
@@ -244,6 +245,10 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
   const dismissReviewDraftRequest = useCallback((nonce: string) => {
     setReviewDrafts(previous => previous.filter(draft => draft.nonce !== nonce));
   }, []);
+  /** Scheduled tasks agreed in a session, each opened in the task editor once its session is on screen. The latest one wins. */
+  const [scheduleDrafts, setScheduleDrafts] = useState<Readonly<Record<string, ScheduleDraftInput>>>({});
+  const prepareSchedule = useCallback((sessionId: string, draft: ScheduleDraftInput) => setScheduleDrafts(previous => ({ ...previous, [sessionId]: draft })), []);
+  const takeScheduleDraft = useCallback((sessionId: string) => setScheduleDrafts(({ [sessionId]: _taken, ...rest }) => rest), []);
   const [fatal, setFatal] = useState<Fatal | null>(null);
   /** The incompatible-keryx dialog was put away; `fatal` itself stays, so the window keeps saying so. */
   const [fatalHidden, setFatalHidden] = useState(false);
@@ -1007,7 +1012,8 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         }
       };
       client.onRequest = (method, params, id) => answerAgentRequest(method, params, l.reg, dialogs,
-        l.gen === gen && l.extensions.includes(PREPARE_REVIEW_METHOD) ? prepareReview : undefined, id);
+        l.gen === gen && l.extensions.includes(PREPARE_REVIEW_METHOD) ? prepareReview : undefined, id,
+        l.gen === gen && !remote ? prepareSchedule : undefined);
       client.onReplyFailed = (method, error) => {
         if (l.gen === gen) dispatch({ t: "banner", level: "error", text: `Could not send keryx the answer to ${method}: ${error}` });
       };
@@ -1060,6 +1066,8 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
               managedChildren: true,
               ...(referenceFolders?.length ? { referenceFolders } : {}),
               prepareReview: true,
+              // The Schedules screen shows this computer's projects only.
+              ...(!remote && { prepareSchedule: true }),
               ...(isTauri() && { terminalResults: true }),
               ...(!remote && isTauri() && { terminal: true, telegramSession: true }),
             } },
@@ -1111,7 +1119,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         dispatch({ t: "phase", phase: "exited", exit: { code: null, stderrTail: errMessage(e) } });
       }
     },
-    [cwd, dialogs, dispatch, handleUpdate, handleReleased, finishStart, refreshTasks, prepareReview, sshHost, remote, referenceFolders],
+    [cwd, dialogs, dispatch, handleUpdate, handleReleased, finishStart, refreshTasks, prepareReview, prepareSchedule, sshHost, remote, referenceFolders],
   );
   const connecting = useRef<Promise<void> | null>(null);
   const connect = useCallback((opts: ConnectOptions) => {
@@ -1785,6 +1793,8 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     queuedMessages: Object.values(win.convs).reduce((total, conversation) => total + conversation.queue.length, 0),
     reviewDraftRequest: reviewDrafts.find(request => request.sessionId === win.shownId) ?? null,
     dismissReviewDraftRequest,
+    scheduleDraft: (win.shownId && scheduleDrafts[win.shownId]) || null,
+    takeScheduleDraft,
     permissions: shownDialogs.permissions,
     asks: shownDialogs.asks,
     canAskSide: extensions.includes(SIDE_QUESTION_METHOD) && state.busy && state.held,

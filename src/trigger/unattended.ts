@@ -55,6 +55,7 @@ export const UNATTENDED_EXCLUDED_TOOLS: readonly string[] = [
   // Flow 295 (AC7): creating or changing a schedule needs an operator's confirmation, and an unattended run has none.
   "schedule_create",
   "schedule_edit",
+  "schedule_editor",
 ];
 
 /**

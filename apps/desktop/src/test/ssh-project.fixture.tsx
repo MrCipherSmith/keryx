@@ -241,6 +241,8 @@ try {
   assert.equal(initialize?._meta?.keryx?.terminal, undefined);
   assert.equal(initialize?._meta?.keryx?.terminalResults, true);
   assert.equal(initialize?._meta?.keryx?.prepareReview, true);
+  // The Schedules screen does not show a remote project's tasks.
+  assert.equal(initialize?._meta?.keryx?.prepareSchedule, undefined);
   await React.act(async () => {
     await emit("acp://message", JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: {
       sessionId: "ssh-round", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Test reply\n\n```sh\npwd\n```\n\n[Image](/srv/image.png)" } },

@@ -14,6 +14,8 @@ interface Props extends Omit<AssistantStatusProps, "visible" | "chatRequests" | 
   chatOptions?: AssistantChatOptions;
   /** The view is on screen. A hidden view keeps its chat (the window retains it) but raises no dialog and does not poll. */
   visible?: boolean;
+  /** Opens the task editor with a scheduled task agreed in the chat. Absent where there is no Schedules screen. */
+  onSchedule?: AssistantChatOptions["onSchedule"];
   /** Beside the title: a way back (the welcome screen has no rail). */
   actions?: ReactNode;
 }
@@ -25,8 +27,8 @@ interface Props extends Omit<AssistantStatusProps, "visible" | "chatRequests" | 
  * again (the rail item, the palette) takes the chat back from another window; a view left open shows "Use here".
  * Mounted hidden (`useBackgroundAttach`), it attaches to the assistant service and shows nothing.
  */
-export function AssistantView({ load, pollMs, loadPending, onOpenSettings, onOpenSession, chatHost = platformChatHost, chatOptions, visible = true, actions }: Props) {
-  const chat = useAssistantChat(chatHost, { ...chatOptions, visible });
+export function AssistantView({ load, pollMs, loadPending, onOpenSettings, onOpenSession, chatHost = platformChatHost, chatOptions, visible = true, onSchedule, actions }: Props) {
+  const chat = useAssistantChat(chatHost, { ...chatOptions, visible, onSchedule });
   const shown = useRef(visible);
   // A request picked in the chat's `@` popup: the status panel opens its detail (`n` makes a repeat pick a change).
   const [openRequest, setOpenRequest] = useState<{ id: string; n: number } | null>(null);

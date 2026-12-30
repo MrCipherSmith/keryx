@@ -102,6 +102,8 @@ export interface AcpShellRosterInput {
   readonly operatorCards?: boolean;
   /** With `operatorCards`: the session's current provider and model, which `schedule_create` uses when the model names none. */
   readonly scheduleDefaults?: ScheduleToolBinding["defaults"];
+  /** With `operatorCards`: the client opens its task editor on request (`clientOpensScheduleEditor`). */
+  readonly openScheduleEditor?: ScheduleToolBinding["openEditor"];
   /**
    * The model-started external run (trust/auto only, in the client's terminal). Absent → `spawn_subagent`
    * offers native children only and refuses `runtime.kind: "external"` by name.
@@ -128,6 +130,12 @@ export function clientShowsOperatorCards(capabilities: AcpClientCapabilities | u
   return typeof meta === "object" && meta !== null && (meta as Record<string, unknown>)["operatorCards"] === true;
 }
 
+/** True when the client declared `_meta.keryx.prepareSchedule`: it answers `_keryx/prepare_schedule` by opening its task editor. */
+export function clientOpensScheduleEditor(capabilities: AcpClientCapabilities | undefined): boolean {
+  const meta = capabilities?._meta?.["keryx"];
+  return typeof meta === "object" && meta !== null && (meta as Record<string, unknown>)["prepareSchedule"] === true;
+}
+
 /** The names the shell profile denies for this input: `ask_user` without a client to ask. */
 export function acpShellDeniedTools(askUserOffered: boolean): string[] {
   return askUserOffered ? [] : ["ask_user"];
@@ -135,6 +143,10 @@ export function acpShellDeniedTools(askUserOffered: boolean): string[] {
 
 export function buildAcpShellSessionTools(input: AcpShellRosterInput): InteractiveTool[] {
   const { root } = input;
+  const scheduleParts = {
+    ...(input.scheduleDefaults !== undefined ? { defaults: input.scheduleDefaults } : {}),
+    ...(input.openScheduleEditor !== undefined ? { openEditor: input.openScheduleEditor } : {}),
+  };
   const tools = buildInteractiveAgentTools({
     cwd: root,
     metaprojectPort: input.metaprojectPort ?? createMetaprojectAdapter(root),
@@ -155,7 +167,7 @@ export function buildAcpShellSessionTools(input: AcpShellRosterInput): Interacti
     ...(input.operatorCards === true
       ? {
           operatorConfirm: { projectRoot: root, localVia: "desktop-card" as const },
-          schedules: { projectRoot: root, ...(input.scheduleDefaults !== undefined ? { defaults: input.scheduleDefaults } : {}) },
+          schedules: { projectRoot: root, ...scheduleParts },
         }
       : {}),
   });
@@ -168,7 +180,7 @@ export function buildAcpShellSessionTools(input: AcpShellRosterInput): Interacti
   const roster =
     input.assistant === undefined
       ? tools
-      : scopeAssistantTools(tools, { ...input.assistant, ...(input.scheduleDefaults !== undefined ? { scheduleDefaults: input.scheduleDefaults } : {}) }, input.operatorCards === true);
+      : scopeAssistantTools(tools, { ...input.assistant, schedules: scheduleParts }, input.operatorCards === true);
   return roster.map((tool) => {
     if (tool.definition.name === "read_file") {
       return acpAwareReadFileTool(tool, root, input.clientCapabilities, input.readViaClient);
@@ -215,6 +227,8 @@ const CARRIES_ORIGIN: ReadonlySet<string> = new Set([
   "schedule_create",
   "schedule_edit",
   "schedule_run",
+  // It opens a screen, which only helps somebody in front of the app.
+  "schedule_editor",
 ]);
 
 /** `tool` with its turn's origin passed as `InteractiveToolContext.workOrigin`: bound to the turn, so a call that outlives it still says the same. */

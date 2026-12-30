@@ -13,20 +13,24 @@
 //     shows what changes, before and after. The same floor and the same one-time token.
 //   schedule_list (risk `read`). What is scheduled, when it runs next, and how it last went.
 //
+//   schedule_editor (risk `read`; only where `binding.openEditor` is given, i.e. Keryx Desktop). Opens the app's task
+//     editor filled with what was agreed in the chat. It stores nothing: the operator saves the task there.
+//
 // These tools are offered only to the interactive TUI agent (`binding` present).
 // They are never offered to a subagent, an external child, a side worker, or an
 // unattended run. `schedule_create` is on the unattended exclusion list as well.
 
 import { randomUUID } from "node:crypto";
 import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
-import { unattendedOriginNote, unattendedOriginRefusal } from "../harness/tool/builtin/work-origin";
+import { beganOutside, unattendedOriginNote, unattendedOriginRefusal } from "../harness/tool/builtin/work-origin";
 import { GRANTED_TOOL_CATALOGUE } from "../trigger/granted-tools";
 import { GATE_SCRIPT_INTERPRETERS, type GateScriptInterpreter } from "../trigger/config";
 import { REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "../lib/reasoning-effort";
 import { cardSafe } from "../lib/card-safe";
 import { WORK_MAX_ITEMS, WORK_PERMISSIONS, WORK_SOURCES } from "../trigger/work-config";
 import type { ScheduleHost } from "../trigger/install";
-import { describeOnce } from "../trigger/once";
+import { parseCadence } from "../trigger/cron";
+import { describeOnce, parseOnce } from "../trigger/once";
 import {
   confirmSchedule,
   confirmScheduleEdit,
@@ -45,6 +49,15 @@ import {
 } from "../trigger/schedules";
 import { defaultCheckCredential, defaultCheckEffort } from "./schedule-checks";
 
+/** What `schedule_editor` fills the client's task editor with. */
+export interface ScheduleEditorDraft {
+  readonly project: string;
+  /** `cadence` as the editor reads it: five cron fields, or a local time for one run. */
+  readonly request: ScheduleRequest;
+  /** The stored schedule being changed. Absent: a new one. */
+  readonly replaces?: string;
+}
+
 export interface ScheduleToolBinding {
   readonly projectRoot: string;
   /** The session's current provider/model, used when the model omits them. */
@@ -57,6 +70,8 @@ export interface ScheduleToolBinding {
   readonly checkCredential?: DraftContext["checkCredential"];
   /** Default: the model's capability profile (`./schedule-checks`). */
   readonly checkEffort?: DraftContext["checkEffort"];
+  /** The client has a task editor: asks it to open one filled with this draft. False when it could not take it. */
+  readonly openEditor?: (draft: ScheduleEditorDraft) => Promise<boolean>;
   /** M3a: the process environment (default `process.env`). */
   readonly env?: Readonly<Record<string, string | undefined>>;
 }
@@ -206,6 +221,14 @@ function editedFromToolInput(input: Record<string, unknown>, projectRoot: string
   }
 }
 
+/** Five cron fields or one run's local time, for a cadence in any form keryx reads. */
+function storedCadence(cadence: string, now: Date): { readonly cadence: string } | { readonly error: string } {
+  const once = parseOnce(cadence, now);
+  if (once !== undefined) return once.ok ? { cadence: once.once } : { error: `cadence: ${once.reason}` };
+  const repeated = parseCadence(cadence);
+  return repeated.ok ? { cadence: repeated.cron } : { error: `cadence: ${repeated.reason}` };
+}
+
 /** The settings `schedule_create` and `schedule_edit` share. */
 const SETTING_PROPERTIES = {
   cadence: { type: "string", description: 'cron, or "every N hours", "every 10 minutes from 09:00 to 21:00 on weekdays", "daily at HH:MM", "every monday and friday at HH:MM"; for ONE run: "tomorrow at HH:MM", "today at HH:MM", "in N minutes|hours|days", "next friday at HH:MM", "YYYY-MM-DD HH:MM" (the operator\'s local time)' },
@@ -350,7 +373,8 @@ export function scheduleTools(binding: ScheduleToolBinding): InteractiveTool[] {
         "(cadence and next runs, prompt, runner, budget, network, granted tools with the account they act as, what gets " +
         "installed) and must say yes — you cannot confirm it. Granted tools run the operator's own credentials OUTSIDE the " +
         "sandbox and return only redacted output; grant only what the task needs. Ask the operator which permission mode the " +
-        "unattended run uses (ask, trust or auto). Rates and a ceiling are optional: cost is reported, never a limit.",
+        "unattended run uses (ask, trust or auto). Rates and a ceiling are optional: cost is reported, never a limit." +
+        (binding.openEditor === undefined ? "" : " Here, prefer schedule_editor: use this tool only when the operator asks to store the schedule straight from the chat, or schedule_editor is refused."),
       inputSchema: {
         type: "object",
         properties: {
@@ -461,5 +485,58 @@ export function scheduleTools(binding: ScheduleToolBinding): InteractiveTool[] {
       };
     },
   };
-  return [create, edit, list];
+  const { openEditor } = binding;
+  if (openEditor === undefined) return [create, edit, list];
+
+  const editor: InteractiveTool = {
+    definition: {
+      name: "schedule_editor",
+      description:
+        "Open the app's task editor filled with a scheduled task you agreed with the operator in this chat. First show the wording of `prompt` and every setting " +
+        "as text and wait for their yes; then call this. It stores nothing: the operator checks the form, changes what they like and saves it there, or comes back " +
+        "to this chat. Name a stored schedule to open that one with your changes and give only the settings to change; `clear` takes a setting away.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "short id: letters, digits, - _ . (max 64); a stored schedule's name opens that schedule" },
+          ...SETTING_PROPERTIES,
+          clear: { type: "array", items: { type: "string", enum: Object.keys(CLEARABLE) }, description: "for a stored schedule: settings to take away" },
+        },
+        required: ["name"],
+        additionalProperties: false,
+      },
+      risk: "read",
+    },
+    invoke: async (input, ctx): Promise<InteractiveToolResult> => {
+      const refused = (reason: string): InteractiveToolResult => ({ output: `schedule_editor: ${reason}`, isError: true });
+      const origin = ctx?.workOrigin?.current();
+      if (origin !== undefined && beganOutside(origin)) {
+        return refused("this request did not come from the app, so the operator may not be in front of it. Propose the task with schedule_create or schedule_edit instead");
+      }
+      const name = str(input["name"]);
+      const rows = await listSchedules(binding.projectRoot, binding.host !== undefined ? { host: binding.host } : {});
+      const stored = rows.some((row) => row.name === name);
+      const request = stored ? editedFromToolInput(input, binding.projectRoot) : requestFromToolInput(input, binding);
+      if ("error" in request) return refused(request.error);
+      if (request.digest !== undefined || request.review !== undefined) return refused("the editor does not show this kind of schedule. Change it with schedule_edit");
+      const now = binding.now?.() ?? new Date();
+      // A one-time schedule that already ran keeps its past time; the operator picks a new one in the form.
+      const cadence = stored && str(input["cadence"]) === undefined ? { cadence: request.cadence } : storedCadence(request.cadence, now);
+      if ("error" in cadence) return refused(cadence.error);
+      const draft = { ...request, cadence: cadence.cadence };
+      // What keryx would refuse is told now, but the form still opens: the operator may choose another model or account there.
+      const checked = await (stored ? draftScheduleEdit(request.name, draft, draftContext) : draftSchedule(draft, draftContext));
+      if (!(await openEditor({ project: binding.projectRoot, request: draft, ...(stored ? { replaces: request.name } : {}) }))) {
+        return refused("the app could not open the editor for this chat. Nothing was stored");
+      }
+      return {
+        output:
+          `The task editor is opening with ${stored ? "your changes to the stored schedule" : "the new task"} "${cardSafe(request.name)}". Nothing is stored yet: the operator checks the form and saves it there, or comes back here to discuss changes. ` +
+          "Do not also call schedule_create or schedule_edit for it." +
+          (checked.ok ? "" : ` keryx will not save it as it is, so tell the operator what to fix: ${checked.problems.join("; ")}`),
+        isError: false,
+      };
+    },
+  };
+  return [create, edit, list, editor];
 }

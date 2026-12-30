@@ -116,6 +116,7 @@ const TOOL_KIND_BY_NAME: Readonly<Record<string, AcpToolKind>> = {
   flow_draft: "edit",
   ask_user: "think",
   prepare_review: "think",
+  schedule_editor: "think",
   slate_read: "read",
   slate_write_seed: "edit",
   slate_note: "edit",

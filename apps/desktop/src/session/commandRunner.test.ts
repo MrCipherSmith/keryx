@@ -526,3 +526,15 @@ test("questions, mixed work, and direct inline reviews remain ordinary prompts",
   await runCommandLine("Запусти адаптивное ревью #12", otherHost.deps);
   expect(otherHost.sent).toEqual(["Запусти адаптивное ревью #12"]);
 });
+
+test("/schedule with an idea is a message to the agent, queued while a turn runs", async () => {
+  const idle = rig();
+  expect(await runCommandLine("/schedule look at my PRs every morning", idle.deps)).toBe(true);
+  expect(idle.sent).toHaveLength(1);
+  expect(String(idle.sent[0])).toContain("scheduled-tasks skill");
+  expect(String(idle.sent[0])).toMatch(/^look at my PRs every morning/);
+  const busy = rig({ busy: true });
+  expect(await runCommandLine("/schedule look at my PRs every morning", busy.deps)).toBe(true);
+  expect(busy.sent).toEqual([]);
+  expect(busy.win().convs.s1?.queue).toHaveLength(1);
+});

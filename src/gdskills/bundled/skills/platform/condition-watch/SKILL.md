@@ -82,7 +82,7 @@ a copy at a repository or URL that has the event. Then break the fetch (a wrong 
 check that the script exits non-zero.
 
 ### Step 4: Propose the schedule
-Call `schedule_create` with the usual fields (see scheduled-tasks) and `gate`:
+Call `schedule_create`, or `schedule_editor` where scheduled-tasks says so, with the usual fields and `gate`:
 - `script`: the tested text, unchanged; `interpreter` unless it is `sh`.
 - `onlyNew`: leave it on, so a build that stays red starts one turn, not one every ten
   minutes. Set `false` only when the operator wants a turn on every fire while it lasts.
