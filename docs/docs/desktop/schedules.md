@@ -44,7 +44,7 @@ The agent suggests the wording and the settings as text. When you agree, the tas
 
 ![Question "Replace your changes?" with the buttons Keep mine and Open the new version](../images/desktop/schedules-replace.png){ width="520" }
 
-The same works for a stored task: "make the overview run at 8". In the assistant chat, name the project. A request you send to the assistant from Telegram does not open the editor; you get the usual confirmation card there.
+The same works for a stored task: "make the overview run at 8". In the assistant chat, name the project. A request you send to the assistant from Telegram does not open the editor: repeat it in the app.
 
 `/schedule` alone still opens the short form in the chat, and `/schedule` with flags still works as in the shell.
 

@@ -11,6 +11,7 @@ import { until } from "../remote/remote.test-helpers";
 import { type AssistantService, type ServiceFrame, startAssistantService } from "./assistant-service";
 import { attachApp, type Box, fakeChild, handshakeAnswers, inProcessChat, newBox, openChat } from "./assistant-service.test-helpers";
 import { KERYX_ACP_EXTENSION_METHODS as M } from "./profile";
+import { parseScheduleDraft, PREPARE_SCHEDULE_METHOD } from "./schedule-draft";
 import { recordingProvider, removeFixtureFiles, type Round, textRound, toolRound } from "./shell-profile.test-helpers";
 
 const T = 20_000;
@@ -417,4 +418,50 @@ test("an older Desktop sends, and is named as too old for the rest", async () =>
   expect(told).toContain("this Keryx Desktop is too old to ask or stop a project session");
   expect(told).toContain("this Keryx Desktop is too old to change a session's model");
   expect(told).not.toContain("comes back to you by itself");
+}, T);
+
+// ---- the task editor -------------------------------------------------------------------------------------------------
+
+const TASK = { project: "alpha", name: "overview", cadence: "daily at 09:00", prompt: "Look at the open pull requests." };
+const editorAsks = (app: App): ServiceFrame[] => app.requests(PREPARE_SCHEDULE_METHOD);
+const typed = (app: App, text: string): void => {
+  app.attachment.receive({ jsonrpc: "2.0", id: `typed-${text}`, method: "session/prompt", params: { sessionId: service!.status().sessionId, prompt: [{ type: "text", text }] } });
+};
+
+test("a task agreed in the background chat opens in the editor of the app it was typed in, and in no other", async () => {
+  const c = await hosted([toolRound("a", "schedule_editor", TASK), textRound("The editor is open.")]);
+  const other = await desktop({ ...DESKTOP, prepareSchedule: true });
+  const app = await desktop({ ...DESKTOP, prepareSchedule: true });
+  typed(app, "Yes, open it.");
+  await until(() => editorAsks(app).length === 1, "the request to open the editor");
+  const ask = editorAsks(app)[0]!;
+  expect(parseScheduleDraft(ask.params)).toMatchObject({ project: c.alpha, request: { name: "overview", cadence: "0 9 * * *", provider: "test", model: "test-model" } });
+  answer(other, ask.id, { prepared: false });
+  answer(app, ask.id, { prepared: true });
+  expect(await c.read(2)).toContain("Nothing is stored yet");
+  expect(editorAsks(other)).toEqual([]);
+  // No operator card is behind the service, so none of the tools that store a schedule is offered.
+  const offered = c.model.requests[0]!.tools!.map((tool) => tool.name).filter((name) => name.startsWith("schedule_"));
+  expect(offered.sort()).toEqual(["schedule_editor", "schedule_list"]);
+}, T);
+
+test("no editor opens for a message from Telegram, or in an app that has none; one that leaves before it answers opened none", async () => {
+  const c = await hosted([
+    toolRound("a", "schedule_editor", TASK), textRound("Repeat it in the app."),
+    toolRound("b", "schedule_editor", TASK), textRound("No editor."),
+    toolRound("c", "schedule_editor", TASK), textRound("It left."),
+  ]);
+  const old = await desktop(DESKTOP);
+  const app = await desktop({ ...DESKTOP, prepareSchedule: true });
+  c.telegram("open it");
+  expect(await c.read(2)).toContain("did not come from the app");
+  await service!.idle();
+  typed(old, "open it");
+  expect(await c.read(4)).toContain("could not open the editor");
+  await service!.idle();
+  typed(app, "open it");
+  await until(() => editorAsks(app).length === 1, "the request to open the editor");
+  app.attachment.detach();
+  expect((await c.read(6)).split("could not open the editor").length - 1).toBe(2);
+  expect(editorAsks(old)).toEqual([]);
 }, T);

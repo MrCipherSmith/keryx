@@ -5,6 +5,34 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-30
+
+CLI 1.1.0 with Keryx Desktop 0.7.0. Scheduled tasks have their own screen in Keryx Desktop, can be agreed in a chat and can work on code, and nothing they prepare reaches GitHub without you. A new flow can be discussed before it is created. The documentation covers all of it: https://mrciphersmith.github.io/keryx/
+
+Before you update:
+
+- Update the CLI and Keryx Desktop together, and restart `keryx serve`: it sends the notification about a failed scheduled run to Telegram.
+- Run `keryx update` in a project to get the `flow-draft` and `condition-watch` skills there.
+- Schedules created before keep their stored text, also where quotes or line breaks were lost. Open **Edit** to correct it.
+- `keryx schedule list` and the confirmation card now show local time. They showed UTC.
+
+### Live check
+
+- Run by: the release agent, on the maintainer's request, on their Mac on 2026-12-30
+- Build: packed keryx 1.1.0 and Keryx Desktop 0.7.0 (ad-hoc signed test build), both from 434a153a2, with the real bot and group
+- Result: pass, all five steps. In step 2 the card had already lost its buttons, so the refusal of an old button was not tried. An extra check found that the background assistant could not open the task editor; that is fixed in this release, after the check
+
+Seen in the live check, not fixed in this release:
+
+- A request closed by quitting Keryx Desktop reads "Rejected by you" in the session after reopening, although nobody rejected it.
+- `keryx assistant stop` can say "did not exit after SIGTERM" although the assistant exits by itself within a minute.
+
+Not checked at the release:
+
+- The schedule notifications were not sent through a real Telegram bot.
+- The fix for opening the task editor from the background assistant is covered by automated tests. It was not run again in Keryx Desktop with a live model.
+- Publishing a review that a schedule prepared was not tried on GitHub: it needs a second account.
+
 ### Added
 
 - Discuss a new flow before it is created. The new skill `flow-draft` leads the talk: options first, then one question at a time, then arguments against the choice. The answers go into a draft that keryx also shows as a page, and `keryx flow init --draft <name>` creates the flow from it with its criteria frozen. A draft with an open question, no fact about the project, or a criterion nobody can check creates nothing.

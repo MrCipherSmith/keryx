@@ -167,7 +167,7 @@ test("the chat's own question is left open for the relay leg; a request the serv
   expect(child.sent.find((f) => f["id"] === "f1")).toMatchObject({ error: { code: -32601 } });
   expect(child.sent.some((f) => f["id"] === "q1" || f["id"] === "p1")).toBe(false);
   const init = child.sent.find((f) => f["method"] === "initialize") as { params: { clientCapabilities: unknown } };
-  expect(init.params.clientCapabilities).toEqual({ _meta: { keryx: { assistantIncoming: true, askUser: true, assistantService: true } } });
+  expect(init.params.clientCapabilities).toEqual({ _meta: { keryx: { assistantIncoming: true, askUser: true, prepareSchedule: true, assistantService: true } } });
 }, 20_000);
 
 test("a busy session puts the text back first and tries again; every prompt is marked unwatched", async () => {

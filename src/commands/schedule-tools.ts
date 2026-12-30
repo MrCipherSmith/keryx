@@ -511,7 +511,7 @@ export function scheduleTools(binding: ScheduleToolBinding): InteractiveTool[] {
       const refused = (reason: string): InteractiveToolResult => ({ output: `schedule_editor: ${reason}`, isError: true });
       const origin = ctx?.workOrigin?.current();
       if (origin !== undefined && beganOutside(origin)) {
-        return refused("this request did not come from the app, so the operator may not be in front of it. Propose the task with schedule_create or schedule_edit instead");
+        return refused("this request did not come from the app, so the operator may not be in front of it. Propose the task with schedule_create or schedule_edit if this chat has them; otherwise ask the operator to repeat the request in the app");
       }
       const name = str(input["name"]);
       const rows = await listSchedules(binding.projectRoot, binding.host !== undefined ? { host: binding.host } : {});

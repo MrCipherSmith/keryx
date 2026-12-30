@@ -40,7 +40,9 @@ import { removeServiceState, SERVICE_PARENT_ENV, serviceChatPath, type ServiceCh
 import { SESSION_LEASE_STALE_MS } from "../session/lease";
 import { ProjectApps } from "./assistant-project-app";
 import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
-import { ACP_AGENT_METHODS, ACP_CANCEL_REQUEST_METHOD, ACP_CLIENT_METHODS, ACP_PROTOCOL_VERSION, KERYX_REQUEST_UPDATE, SYSTEM_NOTE_META } from "./protocol";
+import { ACP_AGENT_METHODS, ACP_CANCEL_REQUEST_METHOD, ACP_CLIENT_METHODS, ACP_PROTOCOL_VERSION, KERYX_REQUEST_UPDATE, SYSTEM_NOTE_META, type AcpClientCapabilities } from "./protocol";
+import { PREPARE_SCHEDULE_METHOD } from "./schedule-draft";
+import { clientOpensScheduleEditor } from "./shell-roster";
 
 type Id = string | number;
 
@@ -186,6 +188,8 @@ interface App {
   readonly out: AttachedApp;
   /** Its session is open (its load was answered): it gets the chat's requests from now. */
   ready: boolean;
+  /** It declared a task editor (`prepareSchedule`). */
+  opensScheduleEditor?: boolean;
 }
 
 function readChatState(dir: string | undefined): ChatState {
@@ -300,6 +304,8 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
   let ready = false;
   /** A turn is running (a Telegram one, or an app's). */
   let turnRunning = false;
+  /** The app that typed the running turn; none for a turn that came another way. */
+  let turnApp: number | undefined;
   let busyTimer: ReturnType<typeof setTimeout> | undefined;
   let limitTimer: ReturnType<typeof setTimeout> | undefined;
   let idleWaiters: Array<() => void> = [];
@@ -425,6 +431,7 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
       return;
     }
     turnRunning = true;
+    turnApp = turn.from?.app;
     // At most once: a text kept on disk is the running one from here, and a run that ends inside it does not run it again.
     if (keptOnDisk(turn)) chat.running = turn.text;
     persist();
@@ -447,6 +454,7 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
         : { ...turn.from.params, sessionId, ...("limit" in limit ? { _meta: { ...appMeta, keryx: { ...appMeta?.keryx, ...limit } } } : {}) };
     void request(ACP_AGENT_METHODS.sessionPrompt, params).then((reply) => {
       turnRunning = false;
+      turnApp = undefined;
       // A stop leaves a Telegram turn's text in the file: the next start tells the owner it was dropped.
       if (stopping.signal.aborted) return;
       const condition = (reply.error?.data as { condition?: unknown } | undefined)?.condition;
@@ -489,6 +497,9 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
   /** Responses to requests apps made, by the id the host gave them. */
   const forwarded = new Map<string, { app: number; id: Id; load: boolean }>();
 
+  /** Open requests to show the task editor, and the one app each went to. */
+  const editorAsks = new Map<string, number>();
+
   const onFrame = (frame: ServiceFrame): void => {
     if (isResponse(frame)) {
       const key = String(frame.id);
@@ -530,6 +541,17 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
         projectApps.request(frame);
         return;
       }
+      if (frame.method === PREPARE_SCHEDULE_METHOD) {
+        // The editor opens in front of the operator: only in the app they typed this turn in, never in every one attached.
+        const app = turnApp === undefined ? undefined : apps.get(turnApp);
+        if (app?.ready !== true || app.opensScheduleEditor !== true) {
+          send({ id: frame.id, result: { prepared: false } });
+          return;
+        }
+        editorAsks.set(String(frame.id), app.no);
+        toApp(app.no, frame);
+        return;
+      }
       const card = frame.method === ACP_CLIENT_METHODS.sessionRequestPermission || frame.method === KERYX_ACP_EXTENSION_METHODS.askUser;
       // A card waits for an app or for Telegram: with no app attached it stays open, and the relay leg posts it to
       // Telegram, or its wait runs out. Anything else needs an app; with none, it is refused.
@@ -545,6 +567,12 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
     if (frame.method === ACP_CANCEL_REQUEST_METHOD) {
       const requestId = String(frame.params?.["requestId"] ?? "");
       if (projectApps.withdrawn(requestId)) return;
+      const editorApp = editorAsks.get(requestId);
+      if (editorApp !== undefined) {
+        editorAsks.delete(requestId);
+        toApp(editorApp, frame);
+        return;
+      }
       openRequests.delete(requestId);
     }
     const update = frame.params?.["update"] as { sessionUpdate?: string; requestId?: unknown } | undefined;
@@ -567,6 +595,8 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
     // session, and the app goes on getting its updates and cards.
     for (const requestId of [...openRequests.keys()]) withdrawRequest(requestId);
     projectApps.childEnded();
+    for (const [requestId, app] of editorAsks) toApp(app, { method: ACP_CANCEL_REQUEST_METHOD, params: { requestId } });
+    editorAsks.clear();
   };
 
   const readLines = async (conn: ChatConnection): Promise<void> => {
@@ -609,7 +639,7 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
   const handshake = async (): Promise<void> => {
     const init = await request(ACP_AGENT_METHODS.initialize, {
       protocolVersion: ACP_PROTOCOL_VERSION,
-      clientCapabilities: { _meta: { keryx: { assistantIncoming: true, askUser: true, [ASSISTANT_SERVICE_CAPABILITY]: true, ...projectApps.capabilities() } } },
+      clientCapabilities: { _meta: { keryx: { assistantIncoming: true, askUser: true, prepareSchedule: true, [ASSISTANT_SERVICE_CAPABILITY]: true, ...projectApps.capabilities() } } },
     });
     if (init.error !== undefined) throw new Error(`initialize: ${init.error.message}`);
     initResult = init.result;
@@ -714,6 +744,7 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
       switch (frame.method) {
         case ACP_AGENT_METHODS.initialize:
           projectApps.initialized(no, frame.params);
+          app.opensScheduleEditor = clientOpensScheduleEditor(frame.params?.["clientCapabilities"] as AcpClientCapabilities | undefined);
           toApp(no, { id: frame.id, result: initResult });
           return;
         case ACP_AGENT_METHODS.sessionNew:
@@ -763,6 +794,13 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
       if (projectApps.answered(no, frame)) return;
       // The first answer to a card wins; the other apps drop it. A later answer finds it gone (its card was withdrawn).
       const key = String(frame.id);
+      const editorApp = editorAsks.get(key);
+      if (editorApp !== undefined) {
+        if (editorApp !== no) return;
+        editorAsks.delete(key);
+        send(frame);
+        return;
+      }
       if (!openRequests.has(key)) return;
       openRequests.delete(key);
       send(frame);
@@ -823,6 +861,11 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
       detach() {
         if (!apps.delete(app.no)) return;
         projectApps.left(app.no);
+        for (const [key, asked] of editorAsks) {
+          if (asked !== app.no) continue;
+          editorAsks.delete(key);
+          send({ id: key, result: { prepared: false } });
+        }
         // Its prompts still in the queue are dropped (nobody gets their answer); a running one finishes. One the daily
         // limit holds is kept: the owner wrote it and may close the app long before they answer the card.
         for (let i = queue.length - 1; i >= 0; i -= 1) {
