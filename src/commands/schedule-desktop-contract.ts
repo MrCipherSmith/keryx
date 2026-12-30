@@ -40,6 +40,13 @@ export interface DesktopTaskRequest {
     readonly fallbackIntervalMinutes?: number;
     readonly failOn?: readonly string[];
   };
+  /** A schedule that works on code. `allow`: what it may send to GitHub without asking. `prompt` is then optional notes. */
+  readonly work?: {
+    readonly sources: readonly ("prs" | "issues" | "reviews")[];
+    readonly issueLabel?: string;
+    readonly maxItems?: number;
+    readonly allow?: readonly ("push-fixes" | "publish-reviews")[];
+  };
 }
 
 /** One finished run, newest first in every list. Every text is one line with control characters removed. */

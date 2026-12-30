@@ -109,13 +109,13 @@ const listOf = (text: string): string[] => text.split(/[\s,]+/).filter(Boolean);
 export type FieldName = "project" | "name" | "prompt" | "when" | "model" | "fallback" | "maxMinutes" | "domains" | "repos" | "check";
 export type FieldErrors = Partial<Record<FieldName, string>>;
 
-/** What to fix before keryx is asked. keryx checks everything again and has the last word. */
-export function formErrors(form: TaskForm, taken: readonly string[] = []): FieldErrors {
+/** What to fix before keryx is asked. keryx checks everything again and has the last word. `base`: the request being edited. */
+export function formErrors(form: TaskForm, taken: readonly string[] = [], base?: DesktopTaskRequest): FieldErrors {
   const errors: FieldErrors = {};
   if (!form.project) errors.project = "Choose a project.";
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(form.name)) errors.name = "Use up to 64 letters, digits and dashes, starting with a letter or a digit.";
   else if (taken.includes(form.name)) errors.name = "This project already has a task with this name.";
-  if (!form.prompt.trim()) errors.prompt = "Say what to do.";
+  if (!form.prompt.trim() && base?.work === undefined) errors.prompt = "Say what to do.";
   else if (form.prompt.length > PROMPT_MAX) errors.prompt = `Shorten the text to ${PROMPT_MAX.toLocaleString("en-US")} characters.`;
   const when = timingToCadence(form.timing);
   if ("problem" in when) errors.when = when.problem;

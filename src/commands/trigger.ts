@@ -67,6 +67,7 @@ import { onceIsDue, oncePassedReason } from "../trigger/once";
 import type { ScheduleProblem } from "../trigger/schedule-failures";
 import { finishOneTimeSchedule } from "../trigger/schedules";
 import { runReviewDispatch, type ReviewScheduleDeps } from "./trigger-review";
+import { runWorkDispatch, type WorkDeps } from "./trigger-work";
 import {
   describeEntry,
   describeFire,
@@ -89,6 +90,8 @@ export interface TriggerRunOverrides {
   readonly digest?: DigestDeps;
   /** Flow 424: seams for a scheduled autonomous review (an `agent-task` carrying `action.review`). */
   readonly review?: ReviewScheduleDeps;
+  /** Seams for a schedule that works on code (an `agent-task` carrying `action.work`). */
+  readonly work?: WorkDeps;
   /** Seams for telling the operator about a failed run. */
   readonly failureNotice?: FailureNoticeDeps;
   /** The scheduler a finished one-time schedule's timer is taken out of (default: this machine's). */
@@ -602,7 +605,9 @@ async function runAgentTask(
       ? await runDigestDispatch(projectRoot, entry, action, { ...(overrides.agentTask ?? {}), ...(overrides.digest ?? {}) })
       : isReview
         ? await runReviewDispatch(projectRoot, entry, action, overrides.review ?? {})
-        : await runAgentTaskDispatch(projectRoot, entry, action, overrides.agentTask ?? {});
+        : action.work !== undefined
+          ? await runWorkDispatch(projectRoot, entry, action, overrides.work ?? {})
+          : await runAgentTaskDispatch(projectRoot, entry, action, overrides.agentTask ?? {});
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error(`keryx trigger run ${name}: agent task failed: ${message}`);

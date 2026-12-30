@@ -13487,7 +13487,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "74bf608ae840f92d2fb7ad7269234b5c1d9d37ad1fed08caf353ff2cb255ab1b"
+      "receiptDigest": "e63eeea672d39ee5e9205575b4afe126bb958c66c63c851a7a9a832ccd150cd4"
     },
     {
       "variantId": "setup.init",
@@ -15335,7 +15335,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "4131b0b00dce93b4b8e7aa0ec2f44135f78fac195a4f56b40a8f114c521bdce0"
+      "receiptDigest": "34f771dbf66c2df7fbcc6843b121e9337b5223d5994bef838cad8710617f6b65"
     },
     {
       "variantId": "add-ref.folder",

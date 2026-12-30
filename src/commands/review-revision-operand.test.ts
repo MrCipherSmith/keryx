@@ -197,6 +197,7 @@ const ALLOWED: Readonly<Record<string, readonly [sites: number, reason: string]>
   "commands/review-jev-comments.ts": [1, "ref defaults to HEAD; no caller passes a typed value"],
   "commands/review-jev-edit-guard.ts": [2, "HEAD followed by --, or --no-index with fixed paths"],
   "commands/trigger-dispatch.ts": [5, "operand is refs/heads/<branch>, never dash-leading; the diff and the unstaging of copied Metaproject entries name them after -- as :(literal) pathspecs"],
+  "commands/work-git.ts": [1, "ls-remote: the URL and refs/heads/<branch> follow --"],
   "decisions/blind.ts": [2, "a word list of blocked git subcommands, not git"],
   "flow/folder-committed.ts": [1, "HEAD, paths follow --"],
   "flow/remote-flows.ts": [1, "ref is built from a remote name git listed"],

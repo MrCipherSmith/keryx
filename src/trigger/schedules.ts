@@ -67,7 +67,11 @@ import { confirmedContentProblem, verifyStoredSchedule } from "./schedule-verify
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import type { ReasoningEffortLevel } from "../lib/reasoning-effort";
 import { cardSafe } from "../lib/card-safe";
+import {
+  normalizeWorkConfig, workCardLines, workPermissionLines, WORK_DEFAULT_MAX_SECONDS, WORK_TOOL_IDS, type WorkConfig, type WorkPermission, type WorkSource,
+} from "./work-config";
 import { reviewRepositories } from "../review/board-github";
+import { projectGithubEnvironment } from "../review/project-github-env";
 
 /** Shown on the card whenever the shell gets the host network. Kept in step with trigger-dispatch's NETWORK_ON_WARNING. */
 export const FULL_NETWORK_CARD_WARNING =
@@ -134,6 +138,12 @@ export interface ScheduleRequest {
    * `keryx review run --autonomous` for the pull request. `prompt` is unused and may be empty.
    */
   readonly review?: { readonly ref: string; readonly budgetMinutes?: number; readonly budgetTokens?: number; readonly stallMinutes?: number };
+  /**
+   * Make this schedule work on code: find the operator's pull requests, issues and review requests in one
+   * repository (`repos`, default the project's own), and prepare fixes and reviews. `allow` is what it may
+   * send to GitHub without asking; empty or absent means nothing. `prompt` is optional standing notes.
+   */
+  readonly work?: { readonly sources: readonly WorkSource[]; readonly issueLabel?: string; readonly maxItems?: number; readonly allow?: readonly WorkPermission[] };
   /**
    * Flow 562: a command run before each model turn to find work (`../trigger/gate.ts`).
    * `command[0]` is a program on PATH or an absolute path; the rest are its arguments,
@@ -212,13 +222,14 @@ export function resolveOnPath(program: string, pathEnv: string | undefined = pro
  * time), and (flow 295 N2) from a fresh empty directory, never from the project, so no
  * committed `.tool-versions`/`.mise.toml`/`.envrc` can steer it.
  */
-function defaultAccountOf(): (program: string, bin: string) => Promise<string | undefined> {
+function defaultAccountOf(env: () => Promise<NodeJS.ProcessEnv>): (program: string, bin: string) => Promise<string | undefined> {
   return async (program, bin) => {
     if (program !== "gh") return undefined;
+    const asked = await env();
     const cwd = mkdtempSync(path.join(tmpdir(), "keryx-account-"));
     try {
       return await new Promise<string | undefined>((resolve) => {
-        execFile(bin, ["api", "user", "--jq", ".login"], { cwd, timeout: 10_000 }, (error, stdout) => {
+        execFile(bin, ["api", "user", "--jq", ".login"], { cwd, env: asked, timeout: 10_000 }, (error, stdout) => {
           resolve(error === null && stdout.trim().length > 0 ? stdout.trim() : undefined);
         });
       });
@@ -235,9 +246,9 @@ const SCHEDULE_MODE_CARD_NOTE: Readonly<Record<"ask" | "trust" | "auto", string>
   auto: " (the agent can run any shell command in the sandbox, except those that touch credentials or hit another hard floor)",
 };
 
-/** A review runs in the review-autonomous profile (trust, inside the OS sandbox); other schedules default to read-only. */
+/** A review runs in the review-autonomous profile (trust, inside the OS sandbox), and work has to edit; other schedules default to read-only. */
 function scheduleMode(request: ScheduleRequest): "ask" | "trust" | "auto" {
-  return request.permissionMode ?? (request.review !== undefined ? "trust" : "ask");
+  return request.permissionMode ?? (request.review !== undefined || request.work !== undefined ? "trust" : "ask");
 }
 
 /** Build a draft. Writes nothing and installs nothing. */
@@ -245,11 +256,12 @@ export async function draftSchedule(request: ScheduleRequest, ctx: DraftContext)
   return buildDraft(request, ctx, undefined);
 }
 
-/** What a digest or a review stores as its prompt when none is given: neither reads it. */
+/** What a schedule that needs no prompt stores as one when none is given. */
 function promptOf(request: ScheduleRequest): string {
   if (request.prompt.trim().length > 0) return request.prompt.replace(/\r\n/g, "\n");
   if (request.digest !== undefined) return "Scheduled GitHub and board digest";
-  return request.review !== undefined ? `Scheduled autonomous review of ${request.review.ref}` : request.prompt;
+  if (request.review !== undefined) return `Scheduled autonomous review of ${request.review.ref}`;
+  return request.work !== undefined ? "No extra notes." : request.prompt;
 }
 
 /** An edit keeps the runner the operator confirmed while its files are still there: which keryx the timer starts is not what is being edited. */
@@ -257,7 +269,8 @@ function runnerForEdit(install: ConfirmedRunner | undefined, now: ConfirmedRunne
   return install !== undefined && install.argv.filter((token) => !SAFE_BUN_SPAWN_ARGS.includes(token)).every((file) => existsSync(file)) ? install : now;
 }
 
-async function buildDraft(request: ScheduleRequest, ctx: DraftContext, editing: StoredSchedule | undefined): Promise<DraftResult> {
+async function buildDraft(asked: ScheduleRequest, ctx: DraftContext, editing: StoredSchedule | undefined): Promise<DraftResult> {
+  const request: ScheduleRequest = asked.work === undefined ? asked : { ...asked, maxSeconds: asked.maxSeconds ?? WORK_DEFAULT_MAX_SECONDS };
   const now = (ctx.now ?? (() => new Date()))();
   const oneTime = parseOnce(request.cadence, now);
   const cadence = oneTime ?? parseCadence(request.cadence);
@@ -268,14 +281,20 @@ async function buildDraft(request: ScheduleRequest, ctx: DraftContext, editing: 
   const once = oneTime?.ok === true ? oneTime.once : undefined;
   const fire = { kind: "schedule", cron: cadence.cron, ...(once !== undefined ? { once } : {}) } as const;
   const isDigest = request.digest !== undefined;
-  const tools = isDigest && (request.tools ?? []).length === 0 ? [...DIGEST_TOOL_IDS] : [...(request.tools ?? [])];
+  const tools = isDigest && (request.tools ?? []).length === 0 ? [...DIGEST_TOOL_IDS] : [...new Set([...(request.tools ?? []), ...(request.work !== undefined ? WORK_TOOL_IDS : [])])];
   const problems: string[] = [];
   const repos = [...(request.repos ?? [])];
-  if (isDigest && repos.length === 0) {
+  if ((isDigest || request.work !== undefined) && repos.length === 0) {
     // The project's own repository (`origin` first), shown on the card. Never a fixed one: it would be somebody else's.
     const own = (await reviewRepositories(ctx.projectRoot).catch(() => []))[0];
     if (own !== undefined) repos.push(own);
     else problems.push("repos: this project has no GitHub.com remote, so name the repository to watch with --repo owner/name");
+  }
+  let work: WorkConfig | undefined;
+  if (request.work !== undefined) {
+    if (repos.length > 1) problems.push("work: one schedule works on one repository — the one this project is a checkout of");
+    // As given: `triggerEntryProblems` below judges it before anything is stored.
+    work = normalizeWorkConfig({ ...request.work, repo: repos[0] ?? "" } as WorkConfig);
   }
   const programs = [...new Set(tools.map((id) => grantedToolSpec(id)?.program).filter((p): p is string => p !== undefined))];
   const resolve = ctx.resolveProgram ?? ((p: string) => resolveOnPath(p));
@@ -347,7 +366,9 @@ async function buildDraft(request: ScheduleRequest, ctx: DraftContext, editing: 
       }
     }
   }
-  const accountOf = ctx.accountOf ?? defaultAccountOf();
+  const accountOf = ctx.accountOf ??
+    // Work runs as the account selected for this project; other schedules run as the one `gh` has active.
+    defaultAccountOf(async () => (request.work !== undefined ? projectGithubEnvironment(ctx.projectRoot) : process.env));
   const accounts: string[] = [];
   for (const [program, bin] of Object.entries(bins)) {
     const account = await accountOf(program, bin).catch(() => undefined);
@@ -395,6 +416,7 @@ async function buildDraft(request: ScheduleRequest, ctx: DraftContext, editing: 
         }
       : {}),
     ...(gate !== undefined ? { gate } : {}),
+    ...(work !== undefined ? { work } : {}),
   };
   const entry: Record<string, unknown> = {
     name: request.name,
@@ -412,7 +434,7 @@ async function buildDraft(request: ScheduleRequest, ctx: DraftContext, editing: 
   if (plan.problem !== undefined) return { ok: false, problems: [`cadence: ${plan.problem}`] };
   const linger = plan.backend === "systemd" ? await lingerStatus(host) : "n/a";
   const nextRuns = nextFireRuns(fire, now, 3);
-  const input: CardInput = { request, tools, repos, once, cron: cadence.cron, phrase: cadence.phrase, nextRuns, bins, binDigests, wrappers, accounts, plan, linger, gate };
+  const input: CardInput = { request, tools, repos, once, cron: cadence.cron, phrase: cadence.phrase, nextRuns, bins, binDigests, wrappers, accounts, plan, linger, gate, work };
   const draft: Omit<ScheduleDraft, "card" | "edit"> = { entry, cron: cadence.cron, nextRuns, plan, linger };
   if (editing === undefined) return { ok: true, draft: { ...draft, card: renderCard(input) } };
   const edited = renderEditCard(await storedCardInput(ctx, editing, now), input, editing.enabled);
@@ -441,16 +463,17 @@ async function storedCardInput(ctx: DraftContext, entry: StoredSchedule, now: Da
     plan,
     linger: "n/a",
     gate: entry.action.gate,
+    work: entry.action.work,
   };
 }
 
 /**
  * A stored schedule as the request that would draft it again: what an editor opens filled in, and the
- * base an edit changes. A digest's and a review's prompt is keryx's own text, so it comes back empty.
+ * base an edit changes. A prompt that is keryx's own text (a digest's, a review's, work without notes) comes back empty.
  */
 export function scheduleRequestOf(entry: StoredSchedule): ScheduleRequest {
   const { action, fire } = entry;
-  const { dispatch, grants, digest, review, gate } = action;
+  const { dispatch, grants, digest, review, gate, work } = action;
   const request: ScheduleRequest = {
     name: entry.name,
     cadence: fire.once ?? fire.cron,
@@ -470,6 +493,8 @@ export function scheduleRequestOf(entry: StoredSchedule): ScheduleRequest {
     repos: grants.repos,
     ...(digest !== undefined ? { digest: { topic: digest.topic, memoryLimitMb: digest.memoryLimitMb } } : {}),
     ...(review !== undefined ? { review } : {}),
+    // Its repository is `repos`, above.
+    ...(work !== undefined ? { work: { sources: work.sources, ...(work.issueLabel !== undefined ? { issueLabel: work.issueLabel } : {}), maxItems: work.maxItems, allow: work.allow } } : {}),
     ...(gate !== undefined
       ? {
           gate: {
@@ -517,6 +542,13 @@ export function withScheduleChanges(base: ScheduleRequest, changes: ScheduleChan
   // The same for a digest's and a review's own settings: naming one keeps the others.
   if (changes.digest && base.digest !== undefined) next["digest"] = { ...base.digest, ...changes.digest };
   if (changes.review && base.review !== undefined) next["review"] = { ...base.review, ...changes.review };
+  if (changes.work && base.work !== undefined) {
+    const { issueLabel, ...work } = { ...base.work, ...changes.work };
+    // A permission and the label belong to one source and leave with it, unless this change names them. An empty label is none.
+    const label = issueLabel === "" || (changes.work.issueLabel === undefined && !work.sources.includes("issues")) ? undefined : issueLabel;
+    const allow = changes.work.allow ?? (work.allow ?? []).filter((entry) => work.sources.includes(entry === "push-fixes" ? "prs" : "reviews"));
+    next["work"] = { ...work, allow, ...(label !== undefined ? { issueLabel: label } : {}) };
+  }
   return next as unknown as ScheduleRequest;
 }
 
@@ -530,8 +562,8 @@ export function withScheduleChanges(base: ScheduleRequest, changes: ScheduleChan
 export async function draftScheduleEdit(name: string, request: ScheduleRequest, ctx: DraftContext): Promise<DraftResult> {
   const entry = findSchedule(ctx.projectRoot, name);
   if (request.name !== name) return { ok: false, problems: ["name: a schedule cannot be renamed — its timer and run history go by the name. Create a new one instead"] };
-  if ((request.digest !== undefined) !== (entry.action.digest !== undefined) || (request.review !== undefined) !== (entry.action.review !== undefined)) {
-    return { ok: false, problems: ["an agent task, a digest and a review do not turn into each other — create a new schedule instead"] };
+  if ((request.digest !== undefined) !== (entry.action.digest !== undefined) || (request.review !== undefined) !== (entry.action.review !== undefined) || (request.work !== undefined) !== (entry.action.work !== undefined)) {
+    return { ok: false, problems: ["an agent task, a digest, a review and a schedule that works on code do not turn into each other — create a new schedule instead"] };
   }
   const changed = await confirmedContentProblem(ctx.projectRoot, entry);
   if (changed !== undefined) return { ok: false, problems: [changed.reason] };
@@ -567,6 +599,7 @@ interface CardInput {
   plan: InstallPlan;
   linger: ScheduleDraft["linger"];
   gate: AgentTaskGate | undefined;
+  work: WorkConfig | undefined;
 }
 
 /** One setting on the card. `compare` decides whether an edit changes it, when its lines do not say it all. */
@@ -639,6 +672,7 @@ function cardSections(input: CardInput): CardSection[] {
         ? "linger: n/a — a LaunchAgent runs only while you are logged in"
         : "linger: n/a — cron runs while the machine is on; runs missed while it was off are NOT caught up";
   // Line breaks are part of the task, so a prompt of several lines is shown as it is written.
+  const promptLabel = request.work !== undefined ? "notes for the agent" : "prompt";
   const promptLines = promptOf(request).split("\n");
   const task: CardSection =
     digest !== undefined
@@ -650,7 +684,8 @@ function cardSections(input: CardInput): CardSection[] {
               `review: autonomous review (profile review-autonomous) of ${request.review.ref}, nobody at the keyboard — questions are answered by the safe default and journaled; stops at ${request.review.budgetMinutes ?? "no"} min / ${request.review.budgetTokens ?? "no"} tokens and after ${request.review.stallMinutes ?? REVIEW_STALL_MINUTES_DEFAULT} min without progress; reviews the source only (no browser checks); trusts the OS sandbox`,
             ],
           }
-        : { label: "prompt", lines: promptLines.length === 1 ? [`prompt: ${promptLines[0]}`] : ["prompt:", ...promptLines.map((line) => `  | ${line}`)] };
+        : { label: promptLabel, lines: promptLines.length === 1 ? [`${promptLabel}: ${promptLines[0]}`] : [`${promptLabel}:`, ...promptLines.map((line) => `  | ${line}`)] };
+  const { work } = input;
   return [
     {
       label: "cadence",
@@ -662,6 +697,12 @@ function cardSections(input: CardInput): CardSection[] {
       ],
       compare: [input.cron, input.once],
     },
+    ...(work !== undefined
+      ? [
+          { label: "work", lines: workCardLines(work) },
+          { label: "what it sends without asking", lines: workPermissionLines(work.allow) },
+        ]
+      : []),
     task,
     {
       label: "runner",
@@ -686,7 +727,7 @@ function cardSections(input: CardInput): CardSection[] {
       lines: [
         `cost: reported in every run's report, never a limit${request.ceilingUsd !== undefined ? ` — a run over its $${request.ceilingUsd} ceiling is reported "over the ceiling" and not stopped` : ""}; ${
           request.rates !== undefined ? `rates $${request.rates.inputUsdPerMTok}/$${request.rates.outputUsdPerMTok} per M tokens in/out` : "no rates, so the cost reads \"cost unknown\""
-        }; max ${request.maxSeconds ?? DEFAULT_AGENT_TASK_MAX_SECONDS}s per run`,
+        }; max ${request.maxSeconds ?? DEFAULT_AGENT_TASK_MAX_SECONDS}s per ${work !== undefined ? "item" : "run"}`,
       ],
     },
     {

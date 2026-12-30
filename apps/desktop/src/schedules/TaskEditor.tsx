@@ -119,7 +119,7 @@ export function TaskEditor(props: Props) {
 
   const draft = (trial: boolean) => {
     const taken = projects.find((entry) => entry.path === form.project)?.schedules.map((entry) => entry.name) ?? [];
-    const errors = formErrors(form, editing ? [] : taken);
+    const errors = formErrors(form, editing ? [] : taken, editing?.schedule.request);
     setShown(errors);
     if (Object.keys(errors).length > 0) return;
     void act(trial ? "test" : "save", async () => {

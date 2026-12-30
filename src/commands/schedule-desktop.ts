@@ -129,6 +129,7 @@ const REQUEST_FIELDS_TYPED: Readonly<Record<SameRequest extends true ? keyof Tas
   tools: (v) => strings(v),
   repos: (v) => strings(v),
   gate: (v) => isRecord(v),
+  work: (v) => isRecord(v) && strings(v["sources"]) && (v["allow"] === undefined || strings(v["allow"])),
 };
 const REQUEST_FIELDS: Readonly<Record<string, (value: unknown) => boolean>> = REQUEST_FIELDS_TYPED;
 const REQUIRED_FIELDS = ["name", "cadence", "prompt", "provider", "model"] as const;
@@ -140,6 +141,7 @@ function scheduleRequest(value: unknown): TaskRequest {
   if (!isRecord(value)) throw new Refused(["request: required"]);
   const problems: string[] = [];
   for (const field of REQUIRED_FIELDS) {
+    if (field === "prompt" && value["prompt"] === "" && value["work"] !== undefined) continue;
     if (typeof value[field] !== "string" || (value[field] as string).trim().length === 0) problems.push(`${field}: required`);
   }
   for (const [field, given] of Object.entries(value)) {

@@ -12,11 +12,13 @@
 //   resume   re-enable both
 //   run      one pass now (`keryx trigger run <name>`)
 //   remove   uninstall the timer (only keryx-written files) and delete the entry, after a confirmation
+//   proposals, publish, discard   the results a working schedule prepared (`./schedule-proposals.ts`)
 
 import { createInterface } from "node:readline/promises";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { discardProposal, proposalsSubcommand, publishProposal, type PublishDeps } from "./schedule-proposals";
 import { runTriggerOnce } from "./trigger";
 import { scheduleDesktopCommand } from "./schedule-desktop";
 import { defaultCheckCredential, defaultCheckEffort } from "./schedule-checks";
@@ -46,6 +48,7 @@ import { isReasoningEffortLevel, REASONING_EFFORT_LEVELS } from "../lib/reasonin
 import { cardSafe } from "../lib/card-safe";
 import { describeOnce, ONCE_HINT, ONCE_LATE_LIMIT_DAYS } from "../trigger/once";
 import { GRANTED_TOOL_CATALOGUE } from "../trigger/granted-tools";
+import { workCardLines, workPermissionLines, type WorkPermission, type WorkSource } from "../trigger/work-config";
 import { digestStatus, digestStatusLines } from "../scheduler/digest-status";
 import { digestEntries } from "../scheduler/digest-ticker";
 
@@ -65,6 +68,7 @@ export interface ScheduleCommandDeps {
   readonly env?: Record<string, string | undefined>;
   /** Both stdin and stdout are terminals. Default: `process.stdin.isTTY && process.stdout.isTTY` (flow 295 N1). */
   readonly isTerminal?: boolean;
+  readonly publish?: PublishDeps;
 }
 
 /**
@@ -75,10 +79,10 @@ export interface ScheduleCommandDeps {
  * like to the approval floor. `remove` and `pause` only reduce what runs, so they need
  * no terminal (the approval floor still asks about them).
  */
-const NEEDS_TERMINAL = new Set(["add", "edit", "resume", "run"]);
+const NEEDS_TERMINAL = new Set(["add", "edit", "resume", "run", "publish"]);
 
-/** Subcommands that create, change or run a schedule: never from inside an agent's shell (flow 295 F2). */
-const OPERATOR_ONLY = new Set(["add", "edit", "remove", "pause", "resume", "run"]);
+/** Subcommands that create, change or run a schedule, or decide what one prepared: never from inside an agent's shell (flow 295 F2). */
+const OPERATOR_ONLY = new Set(["add", "edit", "remove", "pause", "resume", "run", "publish", "discard"]);
 
 async function ttyConfirm(question: string): Promise<boolean> {
   if (!process.stdin.isTTY) return false;
@@ -95,6 +99,8 @@ const NO_TERMINAL_REASON =
   "needs an interactive terminal on both stdin and stdout, and refuses to run from a pipe, an agent's shell, " +
   "an MCP or ACP client, or an unattended run (--yes included). Inside keryx shell, call the " +
   "schedule_create / schedule_edit / schedule_resume / schedule_run tool: the operator answers it as a card. Outside keryx shell, run this command in a terminal.";
+
+const DECIDE_ELSEWHERE = "Only the operator decides about a result: run this command in your own terminal, or type /schedules proposals in Keryx Desktop.";
 
 function flagValues(args: readonly string[], flag: string): string[] {
   const out: string[] = [];
@@ -133,13 +139,19 @@ Usage:
   keryx schedule add --review-pr <pull request URL> --name <name> --every "<cadence>" \\
       --provider <p> --model <m> [--rates <in>,<out>] [--ceiling <usd>] \\
       [--budget-minutes N] [--budget-tokens N] [--stall-minutes N] [--max-seconds N] [--yes]
-  keryx schedule edit <name> [any flag of "add" except --name] [--no-gate] [--no-tools] [--no-effort] [--no-fallback] [--no-rates] [--no-ceiling] [--yes]
+  keryx schedule add --work prs,issues,reviews --name <name> --every "<cadence>" \\
+      --provider <p> --model <m> [--effort <level>] [--allow push-fixes,publish-reviews] [--repo owner/name] \\
+      [--issue-label <label>] [--max-items 3] [--mode trust|auto] [--prompt "<notes>"] [--max-seconds 1800] [--yes]
+  keryx schedule edit <name> [any flag of "add" except --name] [--no-allow] [--no-issue-label] [--no-gate] [--no-tools] [--no-effort] [--no-fallback] [--no-rates] [--no-ceiling] [--yes]
   keryx schedule list
   keryx schedule show <name>
   keryx schedule pause <name>
   keryx schedule resume <name>
   keryx schedule run <name>
   keryx schedule remove <name> [--yes]
+  keryx schedule proposals [--all] [--json]
+  keryx schedule publish <id>
+  keryx schedule discard <id>
 
 "add" prints a confirmation card: the cadence and next runs, the prompt, the runner and its
 permission mode, the network mode, every granted tool with the binary and account it acts as, and
@@ -219,6 +231,19 @@ second fire on the same PR head reuses the finished review, and one that finds t
 running refuses. --budget-minutes and --budget-tokens stop a run at a safe point; --stall-minutes
 (default 10) stops one that makes no progress. It needs no --prompt and uses the OS timer.
 
+"add --work" schedules a task that works on code in one repository (default: this project's own).
+Each fire asks GitHub what is new, with no model call, and works on at most --max-items of it:
+  prs      your open pull requests: merge conflicts, failed CI, review comments from people with write access
+  issues   open issues assigned to you (--issue-label narrows them) that no open pull request closes
+  reviews  pull requests that ask for your review
+A fix is made in its own checkout, inside the sandbox with no network, and kept as a commit on a
+local branch. A review is kept as a draft. By default nothing is sent: "proposals" lists what waits,
+"publish" shows one result in full, asks, and sends it, and "discard" drops it.
+--allow lets this one schedule send without asking: push-fixes (to the branch of your own pull
+request) and publish-reviews (as a comment, in your name). Opening a pull request for an issue
+always waits for "publish". No permission merges or pushes to the default branch.
+"edit" changes any of this: --allow replaces the whole list, and --no-allow takes every permission away.
+
 Keryx runs no daemon for ordinary schedules. The OS scheduler (systemd --user, launchd, or cron) calls
 \`keryx trigger run <name>\`. The machine must be on. systemd and launchd catch up one
 missed run after a boot or wake; cron does not. Without linger, a systemd --user timer
@@ -232,6 +257,11 @@ export async function scheduleCommand(args: string[], deps: ScheduleCommandDeps 
   // created or changed only by the operator, at a terminal or through the shell's
   // card. `--yes` from an agent's shell would skip that card, so it is refused.
   if (sub !== undefined && OPERATOR_ONLY.has(sub) && (deps.env ?? process.env)["KERYX_TOOL_CALL"] === "1") {
+    if (sub === "publish" || sub === "discard") {
+      console.error(`keryx schedule ${sub}: refused inside an agent's shell (KERYX_TOOL_CALL=1). ${DECIDE_ELSEWHERE}`);
+      process.exitCode = 1;
+      return;
+    }
     console.error(
       `keryx schedule ${sub}: refused inside an agent's shell (KERYX_TOOL_CALL=1). A schedule is created or changed only by ` +
         "the operator. Inside keryx shell, call the schedule_create / schedule_edit / schedule_resume / schedule_run / schedule_pause / schedule_remove tool: the operator answers it as a card. Outside keryx shell, run this command in a terminal.",
@@ -242,7 +272,7 @@ export async function scheduleCommand(args: string[], deps: ScheduleCommandDeps 
   if (sub !== undefined && NEEDS_TERMINAL.has(sub) && !args.includes("--help")) {
     const terminal = deps.isTerminal ?? (process.stdin.isTTY === true && process.stdout.isTTY === true);
     if (!terminal) {
-      console.error(`keryx schedule ${sub}: ${NO_TERMINAL_REASON}`);
+      console.error(`keryx schedule ${sub}: ${sub === "publish" ? `needs an interactive terminal on both stdin and stdout. ${DECIDE_ELSEWHERE}` : NO_TERMINAL_REASON}`);
       process.exitCode = 1;
       return;
     }
@@ -276,6 +306,16 @@ export async function scheduleCommand(args: string[], deps: ScheduleCommandDeps 
       }
       case "remove":
         return await removeSubcommand(cwd, args.slice(1), deps);
+      case "proposals":
+        return await proposalsSubcommand(cwd, args.slice(1));
+      case "publish":
+        return await publishSubcommand(cwd, args[1], deps);
+      case "discard": {
+        if (args[1] === undefined) throw new Error("usage: keryx schedule discard <id>");
+        const { id } = await discardProposal(cwd, args[1]);
+        console.log(`keryx schedule discard: ${id} dropped. Nothing was sent.`);
+        return;
+      }
       default:
         console.error(`Unknown schedule command: ${sub}. See \`keryx schedule --help\`.`);
         process.exitCode = 1;
@@ -305,6 +345,30 @@ function promptFrom(args: readonly string[], given: string | undefined): string 
   return readFileSync(file, "utf8").replace(/^\uFEFF/, "").trim();
 }
 
+const names = (args: readonly string[], name: string): boolean => args.some((arg) => arg === name || arg.startsWith(`${name}=`));
+
+/** The `work` settings `args` name. `--no-allow` and `--no-issue-label` are an empty list and an empty label. `draftSchedule` refuses a name it does not know. */
+function workFromArgs(args: readonly string[]): Partial<NonNullable<ScheduleRequest["work"]>> {
+  const list = (name: string): string[] | undefined => {
+    if (!names(args, name)) return undefined;
+    const values = flagValues(args, name).flatMap((t) => t.split(",")).map((t) => t.trim()).filter((t) => t.length > 0);
+    if (values.length === 0 || values.some((value) => value.startsWith("--"))) throw new Error(`${name} needs a value${name === "--allow" ? "; to allow nothing, leave it out, or give --no-allow on an edit" : ""}`);
+    return values;
+  };
+  const sources = list("--work");
+  const allow = list("--allow");
+  const maxItems = numberFlag(args, "--max-items");
+  const issueLabel = flag(args, "--issue-label");
+  if (allow !== undefined && args.includes("--no-allow")) throw new Error("give either --allow or --no-allow");
+  if (issueLabel !== undefined && args.includes("--no-issue-label")) throw new Error("give either --issue-label or --no-issue-label");
+  return {
+    ...(sources !== undefined ? { sources: sources as WorkSource[] } : {}),
+    ...(maxItems !== undefined ? { maxItems } : {}),
+    ...(issueLabel !== undefined ? { issueLabel } : args.includes("--no-issue-label") ? { issueLabel: "" } : {}),
+    ...(allow !== undefined ? { allow: allow as WorkPermission[] } : args.includes("--no-allow") ? { allow: [] } : {}),
+  };
+}
+
 /**
  * The settings `args` name, and nothing they leave out: `add` makes a request of them, `edit` lays them
  * over the stored schedule. `prompt` is the task text when the caller has it apart from the flags;
@@ -315,6 +379,8 @@ function settingsFromArgs(args: readonly string[], prompt?: string, ownProvider?
   const reviewRef = flag(args, "--review-pr");
   if (args.includes("--review-pr") && reviewRef === undefined) throw new Error("--review-pr needs a pull request URL");
   if (isDigest && reviewRef !== undefined) throw new Error("--digest and --review-pr cannot be combined");
+  const work = workFromArgs(args);
+  if (work.sources !== undefined && (isDigest || reviewRef !== undefined)) throw new Error("--work cannot be combined with --digest or --review-pr");
   const cadence = flag(args, "--every") ?? flag(args, "--cron");
   const text = promptFrom(args, prompt);
   const provider = flag(args, "--provider");
@@ -403,6 +469,8 @@ function settingsFromArgs(args: readonly string[], prompt?: string, ownProvider?
     // Without a pull request these are only valid laid over a stored review; `add` refuses them.
     ...(Object.keys(review).length > 0 ? { review: review as NonNullable<ScheduleRequest["review"]> } : {}),
     ...(Object.keys(gate).length > 0 ? { gate } : {}),
+    // The same for these without `--work`.
+    ...(Object.keys(work).length > 0 ? { work: work as NonNullable<ScheduleRequest["work"]> } : {}),
   };
 }
 
@@ -411,9 +479,10 @@ export function requestFromArgs(args: readonly string[], prompt?: string): Sched
   const settings = settingsFromArgs(args, prompt);
   const isDigest = args.includes("--digest");
   const isReview = args.includes("--review-pr");
+  const isWork = names(args, "--work");
   const missing = [
     ...(flag(args, "--name") === undefined ? ["--name"] : []),
-    ...(settings.prompt === undefined && !isDigest && !isReview ? ["--prompt (or --prompt-file)"] : []),
+    ...(settings.prompt === undefined && !isDigest && !isReview && !isWork ? ["--prompt (or --prompt-file)"] : []),
     ...(settings.provider === undefined ? ["--provider"] : []),
     ...(settings.model === undefined ? ["--model"] : []),
     ...(settings.cadence === undefined ? ["--every (or --cron)"] : []),
@@ -421,6 +490,7 @@ export function requestFromArgs(args: readonly string[], prompt?: string): Sched
   if (missing.length > 0) throw new Error(`missing ${missing.join(", ")} — see \`keryx schedule --help\``);
   if (settings.digest !== undefined && !isDigest) throw new Error("--topic and --memory-mb belong to a digest: add --digest");
   if (settings.review !== undefined && !isReview) throw new Error("--budget-minutes, --budget-tokens and --stall-minutes belong to a review: add --review-pr <url>");
+  if (settings.work !== undefined && !isWork) throw new Error("--issue-label, --max-items and --allow belong to a schedule that works on code: add --work prs,issues,reviews");
   if (settings.gate != null && settings.gate.command === undefined && settings.gate.script === undefined) {
     throw new Error("--gate-arg, --gate-timeout, --gate-fallback-minutes, --gate-fail-on and --gate-only-new belong to a gate: add --gate <program> or --gate-script <file>");
   }
@@ -448,6 +518,7 @@ export function editedRequest(current: ScheduleRequest, args: readonly string[],
   if (args.includes("--name")) throw new Error("a schedule cannot be renamed — its timer and run history go by the name");
   if (settings.digest !== undefined && current.digest === undefined) throw new Error("--digest, --topic and --memory-mb belong to a digest, and this schedule is not one");
   if (settings.review !== undefined && current.review === undefined) throw new Error("--review-pr and its budgets belong to a review, and this schedule is not one");
+  if (settings.work !== undefined && current.work === undefined) throw new Error("--work, --issue-label, --max-items and --allow belong to a schedule that works on code, and this schedule is not one");
   if (settings.gate !== undefined && current.gate === undefined && settings.gate?.command === undefined && settings.gate?.script === undefined) {
     throw new Error("this schedule has no gate: add --gate <program> or --gate-script <file>");
   }
@@ -496,7 +567,7 @@ async function addSubcommand(cwd: string, args: string[], deps: ScheduleCommandD
 
 function formatSummary(s: ScheduleSummary): string {
   const digest = s.entry.action.digest !== undefined;
-  const review = s.entry.action.review;
+  const { review, work } = s.entry.action;
   const last =
     s.last === undefined
       ? "never ran"
@@ -506,7 +577,7 @@ function formatSummary(s: ScheduleSummary): string {
   const failing =
     s.failing === undefined ? "" : s.failing.runs > 0 ? `  FAILING since ${s.failing.since} (${s.failing.runs} run(s), ${s.failing.kind})` : `  on its FALLBACK model since ${s.failing.since}`;
   return (
-    `  - ${s.name}${digest ? " (digest)" : ""}${review !== undefined ? ` (review ${review.ref})` : ""}  [${s.enabled ? "enabled" : "paused"}]  ${once !== undefined ? `once at ${describeOnce(once.at)}` : `cron "${s.cron}"`}  ${timer}` +
+    `  - ${s.name}${digest ? " (digest)" : ""}${review !== undefined ? ` (review ${review.ref})` : ""}${work !== undefined ? ` (work ${work.sources.join(",")})` : ""}  [${s.enabled ? "enabled" : "paused"}]  ${once !== undefined ? `once at ${describeOnce(once.at)}` : `cron "${s.cron}"`}  ${timer}` +
     `  next: ${s.nextRun?.toISOString() ?? (once !== undefined ? once.state : "—")}  last: ${last}${failing}  report: ${s.reportPath ?? "none yet"}`
   );
 }
@@ -542,6 +613,7 @@ async function showSubcommand(cwd: string, name: string | undefined, host: Sched
     `    network: ${a.grants.network}${a.grants.network === "allowlist" ? ` [${a.grants.domains.join(", ")}] port ${a.grants.ports !== undefined && a.grants.ports.length > 0 ? a.grants.ports.join("/") : "443/80 default"}` : ""}; ` +
       `granted tools: ${a.grants.tools.join(", ") || "none"}; repos: ${a.grants.repos.join(", ") || "none"}`,
   );
+  if (a.work !== undefined) for (const line of [...workCardLines(a.work), ...workPermissionLines(a.work.allow)]) console.log(`    ${cardSafe(line)}`);
   if (a.gate !== undefined) for (const line of gateCardLines(a.gate)) console.log(`    ${cardSafe(line)}`);
   const read = await readTriggerRuns(cwd);
   const runs = read.state === "present" ? read.records.filter((r) => r.trigger === name && r.outcome !== "reserved").slice(-5) : [];
@@ -550,6 +622,18 @@ async function showSubcommand(cwd: string, name: string | undefined, host: Sched
     console.log(`\n--- ${row.reportPath} ---`);
     console.log(await readFile(path.join(cwd, row.reportPath), "utf8").catch(() => "(the report could not be read)"));
   }
+}
+
+async function publishSubcommand(cwd: string, id: string | undefined, deps: ScheduleCommandDeps): Promise<void> {
+  if (id === undefined) throw new Error("usage: keryx schedule publish <id>");
+  const sent = await publishProposal(cwd, id, {
+    by: "operator",
+    confirm: async (title, lines) => {
+      for (const line of lines) console.log(line);
+      return (deps.confirm ?? ttyConfirm)(title);
+    },
+  }, deps.publish);
+  console.log(sent === undefined ? "keryx schedule publish: not confirmed — nothing was sent." : `keryx schedule publish: ${sent.id} sent. ${sent.resultUrl ?? ""}`);
 }
 
 async function simpleAction(cwd: string, name: string | undefined, verb: string, action: (name: string) => Promise<void>): Promise<void> {

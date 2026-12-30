@@ -46,6 +46,13 @@ test("every field that needs work is named", () => {
   expect(formErrors({ ...filled, prompt: "x".repeat(20_001) }).prompt).toContain("20,000");
 });
 
+test("a schedule that works on code keeps what it may send, and needs no notes", () => {
+  const work = { sources: ["prs"], maxItems: 3, allow: ["push-fixes"] } as const;
+  const base = { ...requestOf(filled), prompt: "", work };
+  expect(formErrors({ ...filled, prompt: "" }, [], base).prompt).toBeUndefined();
+  expect(requestOf({ ...filled, prompt: "" }, base)).toMatchObject({ prompt: "", work });
+});
+
 test("a template fills the prompt, the time and the access, and keeps a name that was typed", () => {
   const pulls = TEMPLATES.find((template) => template.id === "pulls")!;
   const form = withTemplate(filled, pulls);

@@ -29,6 +29,8 @@ export interface CreateOptions extends Omit<PrepareOptions, "cwd"> {
    * head a review round reads. `base` is then required, and `branch` and `existingBranch` do not apply.
    */
   detach?: boolean;
+  /** Run no git hook on the checkout: for a commit whose files nobody at this machine has read yet. */
+  noHooks?: boolean;
 }
 
 export interface CreateResult {
@@ -84,11 +86,11 @@ export async function createWorktree(opts: CreateOptions): Promise<CreateResult>
 
   const added = await runGit(
     context.root,
-    detach
+    [...(opts.noHooks === true ? ["-c", "core.hooksPath=/dev/null"] : []), ...(detach
       ? ["worktree", "add", "--quiet", "--detach", "--end-of-options", target, base]
       : opts.existingBranch === true
         ? ["worktree", "add", "--quiet", "--", target, branch]
-        : ["worktree", "add", "--no-track", "-b", branch, "--", target, base],
+        : ["worktree", "add", "--no-track", "-b", branch, "--", target, base])],
   );
   if (added.code !== 0) {
     throw new Error(`git worktree add failed: ${added.stderr.trim() || added.stdout.trim()}`);

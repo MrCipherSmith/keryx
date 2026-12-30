@@ -240,7 +240,7 @@ export async function scheduleFormView(host: ShellCommandHost, edit?: string): P
     ...(stored === undefined ? rateFields : []),
     { id: "ceiling", label: "Ceiling per run, USD (optional, informational)", kind: "number", min: 0.01, step: 0.01, ...(stored?.ceilingUsd !== undefined ? { value: numberOf(stored.ceilingUsd) } : {}), placeholder: "a run over it is reported, never stopped", error: "Enter an amount above 0" },
     ...(freeForm
-      ? [{ id: "prompt", label: "What the agent should do", kind: "multiline", required: true, ...(stored !== undefined ? { value: stored.prompt } : {}), placeholder: "e.g. Review yesterday's commits and report risks" } as const]
+      ? [{ id: "prompt", label: stored?.work !== undefined ? "Notes for the agent (optional)" : "What the agent should do", kind: "multiline", required: stored?.work === undefined, ...(stored !== undefined ? { value: stored.prompt } : {}), placeholder: "e.g. Review yesterday's commits and report risks" } as const]
       : []),
   ];
   const modelFlags = allowed.map((entry) => `--model {model:${entry.provider}}`).join(" ");

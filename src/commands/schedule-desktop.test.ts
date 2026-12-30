@@ -224,6 +224,19 @@ describe("one run and a second model", () => {
   });
 });
 
+test("a schedule that works on code: its permissions come back, and an edit of something else keeps them", async () => {
+  const work = { sources: ["prs", "issues"], issueLabel: "bug", maxItems: 2, allow: ["push-fixes"] } as const;
+  await save({ ...REQUEST, prompt: "", permissionMode: "trust", work });
+  const [task] = (await list()).schedules;
+  expect(task?.request).toMatchObject({ prompt: "", repos: ["octocat/orchard"], work });
+  const input = { project: root, replaces: "pr-digest", request: { ...task!.request, cadence: "0 10 * * *" } };
+  const { card, digest } = await good({ action: "draft", ...input });
+  expect(card.join("\n")).toMatch(/unchanged:.*what it sends without asking/);
+  await good({ action: "confirm", ...input, digest });
+  expect((await list()).schedules[0]?.request).toMatchObject({ cadence: "0 10 * * *", work });
+  expect((await ask({ action: "draft", ...input, request: { ...input.request, work: { sources: "prs" } } })).problems?.join()).toContain("work: invalid value");
+});
+
 describe("a test run", () => {
   test("stores the schedule with its timer off and starts one run", async () => {
     const stored = await save(REQUEST, { trial: true });

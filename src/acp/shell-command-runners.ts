@@ -10,6 +10,7 @@
 // mode, shell tasks, lease) arrives through {@link ShellCommandHost}, so this file never
 // reaches into `server.ts` state and the table stays testable without a connection.
 
+import type { PublishDeps } from "../commands/schedule-proposals";
 import type { AcpModelChoice } from "./models";
 import type { ReasoningCommandModel } from "../commands/reasoning-report";
 import { parseDemoteCommand } from "../commands/agent-commands";
@@ -143,6 +144,8 @@ export interface ShellCommandHost {
   readonly hubShare?: { on(): Promise<string>; off(): string; status(): string } | undefined;
   /** Test seam for `/schedule`: the timer host, clock and credential checks `runScheduleSlashCommand` takes. Production leaves it unset. */
   readonly scheduleOverrides?: Omit<Partial<ScheduleSlashDeps>, "cwd" | "defaults" | "print" | "confirm"> | undefined;
+  /** Test seam for `/schedules publish`: `gh` and git. Production leaves it unset. */
+  readonly publishOverrides?: PublishDeps;
 }
 
 type Runner = (host: ShellCommandHost, args: string, row: ShellCommandRow) => Promise<ShellCommandOutcome | undefined>;

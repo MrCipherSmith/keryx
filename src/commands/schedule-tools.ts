@@ -24,6 +24,7 @@ import { GRANTED_TOOL_CATALOGUE } from "../trigger/granted-tools";
 import { GATE_SCRIPT_INTERPRETERS, type GateScriptInterpreter } from "../trigger/config";
 import { REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "../lib/reasoning-effort";
 import { cardSafe } from "../lib/card-safe";
+import { WORK_MAX_ITEMS, WORK_PERMISSIONS, WORK_SOURCES } from "../trigger/work-config";
 import type { ScheduleHost } from "../trigger/install";
 import { describeOnce } from "../trigger/once";
 import {
@@ -106,6 +107,17 @@ function gateFromToolInput(value: unknown): { readonly gate?: ScheduleRequest["g
   };
 }
 
+/** The model's `work`. Malformed is an error, for the reason `gateFromToolInput` gives; the values are judged by `draftSchedule`. */
+function workFromToolInput(value: unknown): { readonly work?: NonNullable<ScheduleRequest["work"]> } | { readonly error: string } {
+  if (value === undefined || value === null) return {};
+  if (typeof value !== "object" || Array.isArray(value)) return { error: "work: must be an object" };
+  const raw = value as Record<string, unknown>;
+  const unknown = Object.keys(raw).filter((k) => !["sources", "issueLabel", "maxItems", "allow"].includes(k));
+  if (unknown.length > 0) return { error: `work: unknown field ${unknown.join(", ")}` };
+  for (const field of ["sources", "allow"]) if (raw[field] !== undefined && !Array.isArray(raw[field])) return { error: `work.${field}: must be a list` };
+  return { work: raw as unknown as NonNullable<ScheduleRequest["work"]> };
+}
+
 function fallbackFromToolInput(value: unknown, provider: string): { readonly value?: NonNullable<ScheduleRequest["fallback"]> } | { readonly error: string } {
   if (value === undefined || value === null) return {};
   const raw = value as { provider?: unknown; model?: unknown };
@@ -118,6 +130,8 @@ function fallbackFromToolInput(value: unknown, provider: string): { readonly val
 function settingsFromToolInput(input: Record<string, unknown>, ownProvider: string | undefined): { readonly settings: ScheduleChanges } | { readonly error: string } {
   const gate = gateFromToolInput(input["gate"]);
   if ("error" in gate) return gate;
+  const work = workFromToolInput(input["work"]);
+  if ("error" in work) return work;
   const effort = input["effort"];
   if (effort !== undefined && !(REASONING_EFFORT_LEVELS as readonly unknown[]).includes(effort)) return { error: `effort: must be one of ${REASONING_EFFORT_LEVELS.join(", ")}` };
   const rates = (input["rates"] ?? {}) as Record<string, unknown>;
@@ -153,6 +167,7 @@ function settingsFromToolInput(input: Record<string, unknown>, ownProvider: stri
       ...(Array.isArray(input["tools"]) ? { tools: strings(input["tools"]) } : {}),
       ...(Array.isArray(input["repos"]) ? { repos: strings(input["repos"]) } : {}),
       ...(gate.gate !== undefined ? { gate: gate.gate } : {}),
+      ...(work.work !== undefined ? { work: work.work } : {}),
     },
   };
 }
@@ -162,7 +177,9 @@ export function requestFromToolInput(input: Record<string, unknown>, binding: Sc
   const defaults = binding.defaults?.();
   const read = settingsFromToolInput(input, defaults?.provider);
   if ("error" in read) return read;
-  const request = { tools: [], repos: [], ...defaults, ...read.settings, name: str(input["name"]) };
+  const { work } = read.settings;
+  if (work != null && work.sources === undefined) return { error: `work.sources: must list one or more of ${WORK_SOURCES.join(", ")}` };
+  const request = { tools: [], repos: [], ...(work != null ? { permissionMode: "trust" as const } : {}), ...defaults, ...read.settings, name: str(input["name"]) };
   const missing = (["name", "cadence", "prompt", "provider", "model"] as const).filter((field) => request[field] === undefined);
   if (missing.length > 0) return { error: `missing ${missing.join(", ")} — ask the operator for what you do not know` };
   return request as ScheduleRequest;
@@ -253,6 +270,23 @@ const SETTING_PROPERTIES = {
       fallbackIntervalMinutes: { type: "integer", description: "a FAILING script starts one full model run at most this often (default 60, max 10080)" },
     },
     required: ["script"],
+    additionalProperties: false,
+  },
+  work: {
+    type: "object",
+    description:
+      "a schedule that WORKS ON CODE in the project's own repository: each run finds the operator's own pull requests that need repair, issues assigned to them, " +
+      "or review requests, and prepares fixes and reviews that wait for `keryx schedule publish`. `prompt` is then only standing notes. Needs `sources` and mode trust (the default here) or auto; no gate.",
+    properties: {
+      sources: { type: "array", items: { type: "string", enum: [...WORK_SOURCES] } },
+      issueLabel: { type: "string", description: "only issues with this label" },
+      maxItems: { type: "integer", description: `items per run (default 3, max ${WORK_MAX_ITEMS})` },
+      allow: {
+        type: "array",
+        items: { type: "string", enum: [...WORK_PERMISSIONS] },
+        description: "what it may send to GitHub WITHOUT asking, the whole list. Default nothing. Set it only when the operator said so for this schedule",
+      },
+    },
     additionalProperties: false,
   },
 };
@@ -363,7 +397,7 @@ export function scheduleTools(binding: ScheduleToolBinding): InteractiveTool[] {
       name: "schedule_edit",
       description:
         "Propose a CHANGE to a stored schedule: give its name and only the settings to change; the rest stays, and so does its run history. " +
-        "A list (`tools`, `repos`, `domains`) replaces the whole stored list; `clear` takes a setting away. The operator ALWAYS sees a card with the " +
+        "A list (`tools`, `repos`, `domains`) replaces the whole stored list; `clear` takes a setting away. In `work`, give only the fields to change. The operator ALWAYS sees a card with the " +
         "settings that change, before and after, and must say yes. A schedule cannot be renamed.",
       inputSchema: {
         type: "object",

@@ -33,6 +33,52 @@ export function repairPathAllowed(file: string) {
       part === ".gitattributes" || part === ".gitmodules" || part.startsWith(".env"));
 }
 
+/**
+ * Commit what a model left in the checkout `cwd`, or null when it changed nothing. Refuses a protected path, a symlink or
+ * submodule, an oversized file, too many files, an unresolved conflict and, in a conflict repair, any other file.
+ */
+export async function commitEdits(
+  git: (args: string[]) => Promise<string>, cwd: string, message: string, conflictFiles: readonly string[],
+  { ignore = () => false, checkWhitespace = true }: {
+    /** Paths the host itself put in the checkout; they are left out of the commit. */
+    ignore?: (file: string) => boolean;
+    /** Outside a conflict repair, refuse whitespace errors too. */
+    checkWhitespace?: boolean;
+  } = {},
+): Promise<string | null> {
+  const hasMerge = async () => Boolean(await git(["rev-parse", "--verify", "MERGE_HEAD"]).catch(() => ""));
+  const modified = (await git(["diff", "--name-only", "-z"])).split("\0").filter(Boolean);
+  const untracked = (await git(["ls-files", "--others", "--exclude-standard", "-z"])).split("\0").filter(Boolean);
+  const edits = [...new Set([...modified, ...untracked])].filter(file => !ignore(file));
+  if (conflictFiles.length && edits.some(file => !conflictFiles.includes(file))) {
+    throw new Error("The conflict repair changed an unrelated file.");
+  }
+  for (const file of edits) {
+    if (!repairPathAllowed(file)) throw new Error("A repair attempted to change a protected file.");
+    const info = await lstat(join(cwd, file)).catch(() => null);
+    if (info && (!info.isFile() || info.size > 1024 * 1024)) throw new Error("A repair changed a non-regular or oversized file.");
+  }
+  if (edits.length > 60) throw new Error("The repair changed too many files for an automatic push.");
+  if (edits.length) await git(["--literal-pathspecs", "add", "-A", "--", ...edits]);
+  if ((await git(["ls-files", "--unmerged"])).trim()) throw new Error("The merge still has unresolved conflicts.");
+  const delta = (await git(["diff", "--cached", "--raw", "-z", "--no-renames"])).split("\0");
+  for (let index = 0; index + 1 < delta.length; index += 2) {
+    const entry = delta[index]!;
+    if (!entry.startsWith(":")) throw new Error("Git returned an invalid repair diff.");
+    const [before, after] = entry.slice(1).split(" ");
+    if (!(before === "000000" || regular(before ?? "")) || !(after === "000000" || regular(after ?? "")))
+      throw new Error("The repair modified a symlink or submodule.");
+  }
+  // Git checks for remaining conflict markers. For a merge, limit the check to
+  // the resolved paths so unrelated legacy whitespace in the base stays intact.
+  if (conflictFiles.length || (checkWhitespace && !await hasMerge())) {
+    await git(["--literal-pathspecs", "diff", "--cached", "--check", "--end-of-options", "--", ...conflictFiles]);
+  }
+  if (!delta[0] && !await hasMerge()) return null;
+  await git(["commit", "--quiet", "-m", message]);
+  return (await git(["rev-parse", "HEAD"])).trim();
+}
+
 export class RepairCheckout {
   private readonly gitBin: string;
   private readonly env: NodeJS.ProcessEnv;
@@ -122,41 +168,8 @@ export class RepairCheckout {
     return [];
   }
 
-  async commit(message: string, conflictFiles: string[]): Promise<string | null> {
-    const modified = (await this.git(["diff", "--name-only", "-z"])).split("\0").filter(Boolean);
-    const untracked = (await this.git(["ls-files", "--others", "--exclude-standard", "-z"])).split("\0").filter(Boolean);
-    const edits = [...new Set([...modified, ...untracked])];
-    if (conflictFiles.length && edits.some(file => !conflictFiles.includes(file))) {
-      throw new Error("The conflict repair changed an unrelated file.");
-    }
-    for (const file of edits) {
-      if (!repairPathAllowed(file)) throw new Error("A repair attempted to change a protected file.");
-      const info = await lstat(join(this.cwd, file)).catch(() => null);
-      if (info && (!info.isFile() || info.size > 1024 * 1024)) throw new Error("A repair changed a non-regular or oversized file.");
-    }
-    if (edits.length > 60) throw new Error("The repair changed too many files for an automatic push.");
-    if (edits.length) await this.git(["--literal-pathspecs", "add", "-A", "--", ...edits]);
-    if ((await this.git(["ls-files", "--unmerged"])).trim()) throw new Error("The merge still has unresolved conflicts.");
-    const delta = (await this.git(["diff", "--cached", "--raw", "-z", "--no-renames"])).split("\0");
-    for (let index = 0; index + 1 < delta.length; index += 2) {
-      const entry = delta[index]!;
-      if (!entry.startsWith(":")) throw new Error("Git returned an invalid repair diff.");
-      const [before, after] = entry.slice(1).split(" ");
-      if (!(before === "000000" || regular(before ?? "")) || !(after === "000000" || regular(after ?? "")))
-        throw new Error("The repair modified a symlink or submodule.");
-    }
-    // Git checks for remaining conflict markers. For a merge, limit the check to
-    // the resolved paths so unrelated legacy whitespace in the base stays intact.
-    if (conflictFiles.length || !await this.hasMerge()) {
-      await this.git(["--literal-pathspecs", "diff", "--cached", "--check", "--end-of-options", "--", ...conflictFiles]);
-    }
-    if (!delta[0] && !await this.hasMerge()) return null;
-    await this.git(["commit", "--quiet", "-m", message]);
-    return (await this.git(["rev-parse", "HEAD"])).trim();
-  }
-
-  private async hasMerge() {
-    return Boolean(await this.git(["rev-parse", "--verify", "MERGE_HEAD"]).catch(() => ""));
+  commit(message: string, conflictFiles: string[]): Promise<string | null> {
+    return commitEdits((args) => this.git(args), this.cwd, message, conflictFiles);
   }
 
   async push(commit: string, authorize: <T>(act: () => T) => T) {

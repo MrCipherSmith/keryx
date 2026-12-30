@@ -449,7 +449,7 @@ function usageTokens(usage: NormalizedUsage): { input: number; output: number } 
 }
 
 /** The sandboxed `shell_exec` runner: the hardened plan, or a refusal of every command when there is none. */
-function unattendedRunner(worktree: string, plan: UnattendedSandboxPlan): CommandRunner {
+export function unattendedRunner(worktree: string, plan: UnattendedSandboxPlan): CommandRunner {
   if (!plan.ok) {
     return async () => ({
       output: `shell_exec refused: this unattended run has no sandbox (${plan.reason})`,
@@ -1249,13 +1249,13 @@ function closingReason(input: {
   return "ended without meeting the done conditions";
 }
 
-function defaultArmTimeout(ms: number, fire: () => void): () => void {
+export function defaultArmTimeout(ms: number, fire: () => void): () => void {
   const timer = setTimeout(fire, ms);
   timer.unref?.();
   return () => clearTimeout(timer);
 }
 
-async function removeWorktree(projectRoot: string, worktree: string): Promise<void> {
+export async function removeWorktree(projectRoot: string, worktree: string): Promise<void> {
   try {
     await git(projectRoot, ["worktree", "remove", "--force", worktree]);
   } catch {

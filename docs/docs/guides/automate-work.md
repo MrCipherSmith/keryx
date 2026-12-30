@@ -83,6 +83,7 @@ A long task is easier to keep in a file: `--prompt-file task.md`. `--effort high
 
 - `keryx schedule add --digest` sends a [GitHub and board digest](scheduled-digest.md) to Telegram. It covers this project's GitHub repository; name others with `--repo`.
 - `keryx schedule add --review-pr <url>` [reviews a pull request](autonomous-review.md) with nobody at the keyboard.
+- `keryx schedule add --work prs,issues,reviews` [repairs your pull requests, fixes issues and prepares reviews](#let-a-schedule-work-on-code).
 - `--gate <program>` runs a check of your own first, and starts the model only when there is something to do.
 
 ### Start the model only when something happened
@@ -111,6 +112,34 @@ keryx schedule add --name watch-build --every "every 10 minutes" \
 ```
 
 An update of the system can replace the interpreter (`sh`, `python3`). keryx then refuses to run the schedule until you confirm it again with `keryx schedule edit <name>`, because the program is not the one you confirmed. `keryx schedule list` shows the refusal.
+
+### Let a schedule work on code
+
+```bash
+keryx schedule add --work prs,issues,reviews --name watch-my-work --every "every 30 minutes" \
+  --provider anthropic --model <model>
+```
+
+Each run looks at your open pull requests, the issues assigned to you and the pull requests that ask for your review. When nothing is new, no model starts. Otherwise the agent prepares fixes, each on its own local branch, and reviews. Nothing is sent to GitHub until you say so:
+
+```bash
+keryx schedule proposals          # what waits for you
+keryx schedule publish <id>       # shows the whole change, asks, then sends it
+keryx schedule discard <id>       # drops it
+```
+
+In Keryx Desktop, type `/schedules proposals`.
+
+You can let one schedule send some results without asking. Decide this for each schedule when you create it:
+
+| `--allow` | What the schedule may do alone |
+|---|---|
+| `push-fixes` | Push a fix to the branch of your own pull request |
+| `publish-reviews` | Publish a finished review as a comment, in your name |
+
+A new pull request for an issue always waits for you. No schedule can merge or push to the default branch.
+
+Comments and issues are written by other people, and the agent reads them. It works in a sandbox with no network, and only comments from people with write access to the repository start work. Still, read a change before you publish it, and think about who can comment before you allow `push-fixes`.
 
 ## React to git events with triggers
 
