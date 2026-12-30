@@ -19,6 +19,9 @@ All notable changes to `keryx` are documented here. The format follows
 - `--effort` sets how much the model reasons in a scheduled run. keryx accepts only the levels the model takes.
 - Schedules can run in a part of the day and on some days: `every 10 minutes from 09:00 to 21:00 on weekdays`, `every monday and friday at 10:00`.
 - `--prompt-file` reads a schedule's task from a file. A task may now have 20,000 characters (before: 4,000).
+- A scheduled run that fails tells you once, with a notification on this machine and in Telegram when it is connected (`keryx serve` sends it). It stays quiet until the schedule works again or fails for another kind of reason. `keryx schedule list` shows `FAILING`.
+- A fallback model for a schedule: `--fallback-model`, with `--fallback-provider` for another provider. It does the run when the first model does not answer or its key is refused, and the report says so.
+- One-time schedules: "tomorrow at 10:00", "in 2 hours", "next friday at 10:00", "2027-01-05 10:00". The timer is removed after the run; the report stays. In Keryx Desktop's form, choose **once** under Repeat.
 
 ### Fixed
 

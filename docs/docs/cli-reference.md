@@ -3316,7 +3316,8 @@ keryx still runs no daemon of its own. The OS scheduler calls `keryx trigger run
 
 ```
 keryx schedule add --name <name> --every "<cadence>" (--prompt "<task>" | --prompt-file <file>) \
-    --provider <p> --model <m> [--effort <level>] [--mode ask|trust|auto] [--rates <in>,<out>] [--ceiling <usd>] \
+    --provider <p> --model <m> [--effort <level>] [--fallback-model <m> [--fallback-provider <p>]] \
+    [--mode ask|trust|auto] [--rates <in>,<out>] [--ceiling <usd>] \
     [--max-seconds 600] [--network off|full|allowlist] \
     [--domain example.com]... [--port <n>]... [--tool <id>]... [--repo owner/name]... [--backend systemd|launchd|cron] \
     [--gate <program> [--gate-arg <arg>]... [--gate-timeout <seconds>] [--gate-fallback-minutes N] [--gate-fail-on <regex>]...] \
@@ -3341,7 +3342,7 @@ keryx schedule remove <name> [--yes]
 |---|---|
 | `add` | Draft the schedule, print the confirmation card, then store it and install its timer **only after you confirm**: `y` at the prompt, or `--yes`. It needs a terminal on both stdin and stdout; without one it refuses (exit 1), `--yes` included, so a pipe, an agent's shell or an unattended run cannot confirm it. Declining writes nothing and installs nothing. |
 | `edit <name>` | Change a stored schedule. Give only the flags to change; the card shows what changes and asks like `add` does, with the same terminal rule. See [Changing a schedule](#changing-a-schedule). |
-| `list` | Every schedule: cadence, enabled or paused, timer installed or not, next run, last outcome with its cost, and the last report's path. |
+| `list` | Every schedule: cadence, enabled or paused, timer installed or not, next run, last outcome with its cost, `FAILING since …` while its runs fail, and the last report's path. |
 | `show <name>` | The same row plus the prompt, the runner and budget, the grants, the last five runs, and the latest report. |
 | `pause <name>` | Disable the timer and mark the entry disabled. A fire while paused records `no-op`. |
 | `resume <name>` | Re-enable both. No new confirmation is asked, so resume first checks that the entry still carries this machine's signature and that every granted binary still matches its pin, and refuses with the reason otherwise. It reinstalls the keryx recorded when you confirmed the card, never the one running `resume`. |
@@ -3364,9 +3365,12 @@ flag the model uses its own default. A digest and a review take no effort.
 - The run history and reports stay, and a paused schedule stays paused. A schedule cannot be renamed,
   and a task, a digest and a review do not turn into each other.
 - `--tool`, `--repo`, `--domain` and `--port` replace the whole stored list. `--no-gate`, `--no-tools`,
-  `--no-effort`, `--no-rates` and `--no-ceiling` take a setting away.
+  `--no-effort`, `--no-fallback`, `--no-rates` and `--no-ceiling` take a setting away.
 - Another `--provider` or `--model` drops the stored rates and effort, because they belong to the old
-  model.
+  model. A fallback model that is now the schedule's own model goes too; any other one stays.
+- A one-time schedule keeps its time. Once that time has passed, an edit must give a new one (`--every`);
+  its timer is then installed again. A time that passes while the card waits for your answer changes
+  nothing.
 - `--gate-timeout`, `--gate-only-new` and the other gate options keep the stored gate program or script.
 - A granted program or gate file that was replaced on disk is pinned again as it is now, and the card
   says so. If that is all you want, run `edit <name>` with no flags.
@@ -3537,11 +3541,45 @@ times, so a wrong translation is visible before anything is installed. A cron th
 restricts both day-of-month and day-of-week is refused: cron fires on either,
 systemd and launchd only on both.
 
+**One run.** The same `--every` takes one time: `tomorrow at 10:00`, `today at 18:30`,
+`in 20 minutes`, `in 2 hours`, `in 3 days`, `next friday at 10:00` or `2027-01-05 10:00`. The time
+is local and at most a year ahead. `friday at 10:00` still means every Friday; put `once` in front
+(`once on friday at 10:00`) for a single one. The timer is removed after the run. The schedule and
+its report stay in the list, shown as `done`, until you remove them. `keryx schedule run` before
+the time is a trial and does not use the schedule up. If the machine was asleep or off, the
+scheduler may start the run late, up to seven days; after that keryx refuses it
+(`one-time-passed`) and the list says `missed`. cron never starts a missed run. A digest cannot run
+once.
+
+**Fallback model.** `--fallback-model <m>`, with `--fallback-provider <p>` when it is another
+provider, names a second model for the runs the first one cannot do. keryx uses it when the first
+model's key is missing or refused, when the provider answers with an error, or when nothing came
+back within `--max-seconds`. The run then starts again from the beginning, with its own
+`--max-seconds`. The report names the model that did the work and why, and its cost reads "cost
+unknown", because `--rates` belong to the first model. keryx does not switch when:
+
+- a policy forbids the first model;
+- the first model answered but ran out of time or rounds;
+- the run already used the shell with the network on, since a command that changed something
+  outside must not run twice.
+
+A digest and a review have no fallback model.
+
+**When a run fails.** keryx tells you once, not on every run: a desktop notification on this
+machine (`osascript` on macOS, `notify-send` on Linux) and, when Telegram is connected, a message
+that `keryx serve` sends. You hear about the schedule again when it fails for another kind of
+reason, or when it fails after a run that succeeded. A run done by the fallback model is told once
+too. A gate that cannot reach the network is told on the second miss in a row. The run record says
+what happened in `agentTask.failureNotice`: `told`, `already-told` or `undelivered`. The system can
+hide desktop notifications (the notification settings on macOS, no desktop session on Linux), so
+`keryx schedule list` also shows `FAILING`. A digest reports its own failures in its messages.
+
 **The confirmation card** lists:
 
 - the cadence and the next three run times;
 - the prompt;
-- the provider and model, with the permission mode and what it means unattended;
+- the provider and model, the fallback model when there is one, and the permission mode with what
+  it means unattended;
 - the cost line (reported, never a limit; the optional ceiling and rates) and the max seconds;
 - the network mode;
 - every granted tool, with the absolute binary it runs, the repositories it may

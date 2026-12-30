@@ -55,6 +55,7 @@ import { gateArgumentPaths } from "./gate";
 import { type DigestConfig, digestConfigProblems, normalizeDigestConfig } from "./digest-config";
 import { type ReviewConfig, normalizeReviewConfig, reviewConfigProblems } from "./review-config";
 import { grantedToolProblems } from "./granted-tools";
+import { onceCron } from "./once";
 
 // ---------------------------------------------------------------------------
 // Vocabulary
@@ -103,7 +104,12 @@ function looksLikeCron(value: string): boolean {
 
 export type TriggerFire =
   | { readonly kind: "event"; readonly event: TriggerEventName }
-  | { readonly kind: "schedule"; readonly cron: string };
+  | {
+      readonly kind: "schedule";
+      readonly cron: string;
+      /** A one-time schedule: the local wall time (`YYYY-MM-DDTHH:MM`) whose minute `cron` spells (`./once.ts`). */
+      readonly once?: string;
+    };
 
 export type TriggerAction =
   | { readonly kind: "reconcile" }
@@ -355,6 +361,11 @@ export interface TriggerDispatch {
   readonly baseUrl?: string;
   /** Flow 290 T13 (AC13): network inside the unattended sandbox. Default false — off. */
   readonly network: boolean;
+  /**
+   * A free-form scheduled task only: the model that does the run when `provider`/`model` did not
+   * answer or its key was not accepted. Signed with the rest; without it such a run simply fails.
+   */
+  readonly fallback?: { readonly provider: string; readonly model: string };
 }
 
 /**
@@ -491,6 +502,9 @@ function fireProblems(value: unknown): string[] {
     if (!looksLikeCron(raw.cron)) {
       return [`on.cron: "${raw.cron}" does not look like a 5- or 6-field cron expression`];
     }
+    if (raw.once !== undefined && (typeof raw.once !== "string" || onceCron(raw.once) !== raw.cron)) {
+      return ["on.once: must be YYYY-MM-DDTHH:MM, the same minute, day and month as on.cron"];
+    }
     return [];
   }
   return ['on.kind: must be "event" or "schedule"'];
@@ -555,6 +569,9 @@ function agentTaskProblems(raw: Record<string, unknown>): string[] {
         problems.push("action.dispatch.maxAttempts: not used by an agent task — there is no flow task to retry");
       }
     }
+  }
+  if ((raw.dispatch as { fallback?: unknown } | null | undefined)?.fallback !== undefined && (raw.digest !== undefined || raw.review !== undefined)) {
+    problems.push("action.dispatch.fallback: belongs to a free-form agent task, not to a digest or a review");
   }
   const grants = raw.grants;
   if (grants === undefined) {
@@ -834,6 +851,17 @@ function dispatchProblems(value: unknown, agentTask = false): string[] {
   if (raw.network !== undefined && typeof raw.network !== "boolean") {
     problems.push("action.dispatch.network: must be a boolean when present");
   }
+  if (raw.fallback !== undefined) {
+    const f = raw.fallback as { provider?: unknown; model?: unknown } | null;
+    const named = (v: unknown): boolean => typeof v === "string" && v.trim().length > 0;
+    if (!agentTask) {
+      problems.push("action.dispatch.fallback: only a scheduled agent task may have a fallback model");
+    } else if (f === null || typeof f !== "object" || !named(f.provider) || !named(f.model)) {
+      problems.push("action.dispatch.fallback: must be {provider, model}, both non-empty strings");
+    } else if (f.provider === raw.provider && f.model === raw.model) {
+      problems.push("action.dispatch.fallback: must be another provider or model than the schedule's own");
+    }
+  }
   return problems;
 }
 
@@ -885,6 +913,7 @@ function normalizeAgentTask(action: AgentTaskAction): AgentTaskAction {
       maxSeconds: raw.maxSeconds ?? DEFAULT_AGENT_TASK_MAX_SECONDS,
       maxAttempts: 1,
       network: (grants.network ?? "off") === "full",
+      ...(raw.fallback !== undefined ? { fallback: { provider: raw.fallback.provider, model: raw.fallback.model } } : {}),
       ...(raw.baseUrl !== undefined ? { baseUrl: raw.baseUrl } : {}),
     },
     grants: {
@@ -984,6 +1013,13 @@ export function triggerEntryProblems(value: unknown): string[] {
     problems.push(...actionProblems(raw.action));
   }
 
+  // Only the runner of a stored agent task takes its timer down after the one run.
+  const on = raw.on as { once?: unknown } | null | undefined;
+  const action = raw.action as { kind?: unknown; digest?: unknown } | null | undefined;
+  if (on?.once !== undefined && (action?.kind !== "agent-task" || action.digest !== undefined)) {
+    problems.push("on.once: a one-time run belongs to a scheduled agent task or review, not to a digest or another trigger");
+  }
+
   if (raw.enabled !== undefined && typeof raw.enabled !== "boolean") {
     problems.push("enabled: must be a boolean when present");
   }
@@ -1001,14 +1037,14 @@ function parseTriggerEntry(value: unknown, source: TriggerEntrySource = "config"
     if (triggerEntryProblems(value).length > 0) return undefined;
     const raw = value as {
       name: string;
-      on: { kind: "event"; event: TriggerEventName } | { kind: "schedule"; cron: string };
+      on: { kind: "event"; event: TriggerEventName } | { kind: "schedule"; cron: string; once?: string };
       action: TriggerAction;
       enabled?: boolean;
       confirmedHash?: string;
       install?: ConfirmedRunner;
     };
     const fire: TriggerFire =
-      raw.on.kind === "event" ? { kind: "event", event: raw.on.event } : { kind: "schedule", cron: raw.on.cron };
+      raw.on.kind === "event" ? { kind: "event", event: raw.on.event } : { kind: "schedule", cron: raw.on.cron, ...(raw.on.once !== undefined ? { once: raw.on.once } : {}) };
     return {
       name: raw.name,
       fire,

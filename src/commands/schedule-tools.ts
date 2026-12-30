@@ -25,6 +25,7 @@ import { GATE_SCRIPT_INTERPRETERS, type GateScriptInterpreter } from "../trigger
 import { REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "../lib/reasoning-effort";
 import { cardSafe } from "../lib/card-safe";
 import type { ScheduleHost } from "../trigger/install";
+import { describeOnce } from "../trigger/once";
 import {
   confirmSchedule,
   confirmScheduleEdit,
@@ -105,8 +106,16 @@ function gateFromToolInput(value: unknown): { readonly gate?: ScheduleRequest["g
   };
 }
 
-/** The settings the model's input names, and nothing it leaves out. A malformed gate or effort is an error, never dropped. */
-function settingsFromToolInput(input: Record<string, unknown>): { readonly settings: ScheduleChanges } | { readonly error: string } {
+function fallbackFromToolInput(value: unknown, provider: string): { readonly value?: NonNullable<ScheduleRequest["fallback"]> } | { readonly error: string } {
+  if (value === undefined || value === null) return {};
+  const raw = value as { provider?: unknown; model?: unknown };
+  const model = typeof value === "object" ? str(raw.model) : undefined;
+  if (model === undefined) return { error: "fallback: must be {model, provider?}" };
+  return { value: { provider: str(raw.provider) ?? provider, model } };
+}
+
+/** The settings the model's input names, and nothing it leaves out. A malformed gate, effort or fallback is an error, never dropped. `ownProvider`: the fallback's, unless it names one. */
+function settingsFromToolInput(input: Record<string, unknown>, ownProvider: string | undefined): { readonly settings: ScheduleChanges } | { readonly error: string } {
   const gate = gateFromToolInput(input["gate"]);
   if ("error" in gate) return gate;
   const effort = input["effort"];
@@ -118,6 +127,8 @@ function settingsFromToolInput(input: Record<string, unknown>): { readonly setti
   const prompt = str(input["prompt"]);
   const provider = str(input["provider"]);
   const model = str(input["model"]);
+  const fallback = fallbackFromToolInput(input["fallback"], provider ?? ownProvider ?? "");
+  if ("error" in fallback) return fallback;
   const ceiling = num(input["ceilingUsd"]);
   const maxSeconds = num(input["maxSeconds"]);
   const mode = input["permissionMode"];
@@ -131,6 +142,7 @@ function settingsFromToolInput(input: Record<string, unknown>): { readonly setti
       ...(provider !== undefined ? { provider } : {}),
       ...(model !== undefined ? { model } : {}),
       ...(effort !== undefined ? { effort: effort as ReasoningEffortLevel } : {}),
+      ...(fallback.value !== undefined ? { fallback: fallback.value } : {}),
       ...(inRate !== undefined && outRate !== undefined ? { rates: { inputUsdPerMTok: inRate, outputUsdPerMTok: outRate } } : {}),
       ...(ceiling !== undefined ? { ceilingUsd: ceiling } : {}),
       ...(maxSeconds !== undefined ? { maxSeconds } : {}),
@@ -147,29 +159,31 @@ function settingsFromToolInput(input: Record<string, unknown>): { readonly setti
 
 /** Turn the model's input into a request, or say what is missing. */
 export function requestFromToolInput(input: Record<string, unknown>, binding: ScheduleToolBinding): ScheduleRequest | { error: string } {
-  const read = settingsFromToolInput(input);
+  const defaults = binding.defaults?.();
+  const read = settingsFromToolInput(input, defaults?.provider);
   if ("error" in read) return read;
-  const request = { tools: [], repos: [], ...binding.defaults?.(), ...read.settings, name: str(input["name"]) };
+  const request = { tools: [], repos: [], ...defaults, ...read.settings, name: str(input["name"]) };
   const missing = (["name", "cadence", "prompt", "provider", "model"] as const).filter((field) => request[field] === undefined);
   if (missing.length > 0) return { error: `missing ${missing.join(", ")} — ask the operator for what you do not know` };
   return request as ScheduleRequest;
 }
 
 /** What `schedule_edit` may take away rather than set. */
-const CLEARABLE = { gate: { gate: null }, effort: { effort: null }, rates: { rates: null }, ceilingUsd: { ceilingUsd: null }, tools: { tools: [], repos: [] } } as const satisfies Record<string, ScheduleChanges>;
+const CLEARABLE = { gate: { gate: null }, effort: { effort: null }, fallback: { fallback: null }, rates: { rates: null }, ceilingUsd: { ceilingUsd: null }, tools: { tools: [], repos: [] } } as const satisfies Record<string, ScheduleChanges>;
 
 /** The stored schedule with the model's changes laid over it. */
 function editedFromToolInput(input: Record<string, unknown>, projectRoot: string): ScheduleRequest | { error: string } {
   const name = str(input["name"]);
   if (name === undefined) return { error: "missing name — schedule_list shows the schedules" };
-  const read = settingsFromToolInput(input);
-  if ("error" in read) return read;
   const clear = strings(input["clear"]);
   const unknown = clear.filter((field) => !(field in CLEARABLE));
   if (unknown.length > 0) return { error: `clear: must name only ${Object.keys(CLEARABLE).join(", ")}` };
   const cleared = Object.assign({}, ...clear.map((field) => CLEARABLE[field as keyof typeof CLEARABLE])) as ScheduleChanges;
   try {
-    return withScheduleChanges(scheduleRequestOf(findSchedule(projectRoot, name)), { ...cleared, ...read.settings });
+    const current = scheduleRequestOf(findSchedule(projectRoot, name));
+    const read = settingsFromToolInput(input, current.provider);
+    if ("error" in read) return read;
+    return withScheduleChanges(current, { ...cleared, ...read.settings });
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
   }
@@ -177,11 +191,18 @@ function editedFromToolInput(input: Record<string, unknown>, projectRoot: string
 
 /** The settings `schedule_create` and `schedule_edit` share. */
 const SETTING_PROPERTIES = {
-  cadence: { type: "string", description: 'cron, or "every N hours", "every 10 minutes from 09:00 to 21:00 on weekdays", "daily at HH:MM", "every monday and friday at HH:MM"' },
+  cadence: { type: "string", description: 'cron, or "every N hours", "every 10 minutes from 09:00 to 21:00 on weekdays", "daily at HH:MM", "every monday and friday at HH:MM"; for ONE run: "tomorrow at HH:MM", "today at HH:MM", "in N minutes|hours|days", "next friday at HH:MM", "YYYY-MM-DD HH:MM" (the operator\'s local time)' },
   prompt: { type: "string", description: "the task, in the operator's words, for the scheduled agent" },
   provider: { type: "string", description: "default: this session's provider" },
   model: { type: "string", description: "default: this session's model" },
   effort: { type: "string", enum: [...REASONING_EFFORT_LEVELS], description: "how much the model reasons, a level this model accepts; omit for the model's own default" },
+  fallback: {
+    type: "object",
+    properties: { provider: { type: "string", description: "default: the schedule's provider" }, model: { type: "string" } },
+    required: ["model"],
+    additionalProperties: false,
+    description: "optional, only when the operator asks for it: the model that does the run when the main one does not answer or its key is refused",
+  },
   rates: {
     type: "object",
     properties: { inputUsdPerMTok: { type: "number" }, outputUsdPerMTok: { type: "number" } },
@@ -323,11 +344,12 @@ export function scheduleTools(binding: ScheduleToolBinding): InteractiveTool[] {
         return { output: "schedule_create: no operator-confirmed draft for this request — nothing was written or installed", isError: true };
       }
       try {
-        const created = await confirmSchedule(binding.projectRoot, draft, binding.host ?? {});
+        const created = await confirmSchedule(binding.projectRoot, draft, binding.host ?? {}, binding.now?.());
+        const oneTime = (draft.entry["on"] as { once?: string }).once !== undefined;
         return {
           output:
-            `Schedule "${created.name}" is stored and installed (${created.backend}: ${created.unit}). It runs at ` +
-            `"${draft.cron}"; next: ${draft.nextRuns[0]?.toISOString() ?? "—"}. Reports land in the shell's Schedules section.`,
+            `Schedule "${created.name}" is stored and installed (${created.backend}: ${created.unit}). It runs ` +
+            `${oneTime ? "once" : `at "${draft.cron}"`}; next: ${draft.nextRuns[0]?.toISOString() ?? "—"}. Reports land in the shell's Schedules section.`,
           isError: false,
         };
       } catch (error) {
@@ -371,7 +393,7 @@ export function scheduleTools(binding: ScheduleToolBinding): InteractiveTool[] {
       const draft = confirmed(input, ctx?.confirmationToken);
       if (draft === undefined) return { output: "schedule_edit: no operator-confirmed draft for this change — nothing was changed", isError: true };
       try {
-        return { output: `Schedule ${editResultLine(await confirmScheduleEdit(binding.projectRoot, draft, binding.host ?? {}))} Next run: ${draft.nextRuns[0]?.toISOString() ?? "—"}.`, isError: false };
+        return { output: `Schedule ${editResultLine(await confirmScheduleEdit(binding.projectRoot, draft, binding.host ?? {}, binding.now?.()))} Next run: ${draft.nextRuns[0]?.toISOString() ?? "—"}.`, isError: false };
       } catch (error) {
         return { output: `schedule_edit failed: ${error instanceof Error ? error.message : String(error)}`, isError: true };
       }
@@ -395,8 +417,9 @@ export function scheduleTools(binding: ScheduleToolBinding): InteractiveTool[] {
         output: rows
           .map(
             (r) =>
-              `${r.name} [${r.enabled ? "enabled" : "paused"}] cron "${r.cron}" next ${r.nextRun?.toISOString() ?? "—"} ` +
+              `${r.name} [${r.enabled ? "enabled" : "paused"}] ${r.once !== undefined ? `once at ${describeOnce(r.once.at)}` : `cron "${r.cron}"`} next ${r.nextRun?.toISOString() ?? r.once?.state ?? "—"} ` +
               `last ${r.last === undefined ? "never" : `${r.last.outcome}${r.last.usd !== undefined ? ` $${r.last.usd.toFixed(4)}` : ""}`} ` +
+              (r.failing === undefined ? "" : r.failing.runs > 0 ? `failing since ${r.failing.since} (${r.failing.runs} run(s), ${r.failing.kind}) ` : `on its fallback model since ${r.failing.since} `) +
               `report ${r.reportPath ?? "none"}`,
           )
           .join("\n"),

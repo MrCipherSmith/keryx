@@ -13,7 +13,7 @@
 //   - rates: two optional numbers, composed to `in,out`; they only price the report. The ceiling is
 //     optional and informational.
 //
-// The form-friendly flags (`--repeat --minutes --hours --at --cron --rate-in --rate-out`) exist only
+// The form-friendly flags (`--repeat --minutes --hours --at --when --cron --rate-in --rate-out`) exist only
 // on this surface; `toShellScheduleLine` turns them into the shell's `--every` and `--rates`
 // before the shell's own parser sees the line, so the shell's CLI flags are unchanged.
 
@@ -41,6 +41,7 @@ const REPEAT_OPTIONS = [
   { value: "hours", label: "every N hours" },
   { value: "daily", label: "daily" },
   { value: "weekdays", label: "weekdays (Mon-Fri)" },
+  { value: "once", label: "once" },
   { value: "cron", label: "cron (advanced)" },
 ] as const;
 
@@ -94,8 +95,10 @@ async function connectedProviders(host: ShellCommandHost, session: { providerId:
 
 const numberOf = (value: number): string => String(value);
 
-/** The Repeat choice, and the value it needs, that say the same as `cron`; anything richer is edited as cron. */
+/** The Repeat choice, and the value it needs, that say the same as a stored cadence; anything richer is edited as cron. */
 function repeatOf(cron: string): { readonly repeat: string; readonly values: Readonly<Record<string, string>> } {
+  // One time is stored as `2027-01-05T10:00`.
+  if (/^\d{4}-/.test(cron)) return { repeat: "once", values: { when: cron.replace("T", " ") } };
   const [minute = "", hour = "", ...rest] = cron.split(" ");
   const everyDay = rest.join(" ") === "* * *";
   const minutes = /^\*\/(\d+)$/.exec(minute)?.[1];
@@ -181,7 +184,7 @@ export async function scheduleFormView(host: ShellCommandHost, edit?: string): P
   const fields: ShellViewField[] = [
     // An edit keeps the name: the timer and the run history go by it.
     ...(stored === undefined ? [{ id: "name", label: "Name", kind: "text", required: true, placeholder: "e.g. nightly-review" } as const] : []),
-    { id: "repeat", label: "Repeat", kind: "choice", required: true, options: [...REPEAT_OPTIONS], value: cadence.repeat },
+    { id: "repeat", label: "Repeat", kind: "choice", required: true, options: REPEAT_OPTIONS.filter((option) => option.value !== "once" || stored?.digest === undefined), value: cadence.repeat },
     {
       id: "minutes",
       label: "Every (minutes)",
@@ -209,6 +212,15 @@ export async function scheduleFormView(host: ShellCommandHost, edit?: string): P
       placeholder: "09:00",
       error: `Use ${TIME_NOTE}`,
       showWhen: { field: "repeat", equals: ["daily", "weekdays"] },
+    },
+    {
+      id: "when",
+      label: "When",
+      kind: "text",
+      required: true,
+      ...(cadence.values["when"] !== undefined ? { value: cadence.values["when"] } : {}),
+      placeholder: "e.g. 2027-01-05 10:00, tomorrow at 10:00, in 2 hours",
+      showWhen: { field: "repeat", equals: ["once"] },
     },
     {
       id: "cron",
@@ -241,7 +253,7 @@ export async function scheduleFormView(host: ShellCommandHost, edit?: string): P
     form: {
       fields,
       submitLabel: edit !== undefined ? "Review changes" : "Create",
-      submit: `/schedule ${target} --repeat {repeat} --minutes {minutes} --hours {hours} --at {at} --cron "{cron}" --provider {provider} ${modelFlags}${effortFlags}${freeForm ? " --mode {mode}" : ""}${stored === undefined ? " --rate-in {rateIn} --rate-out {rateOut}" : ""} --ceiling {ceiling}${freeForm ? " -- {prompt}" : ""}`,
+      submit: `/schedule ${target} --repeat {repeat} --minutes {minutes} --hours {hours} --at {at} --when "{when}" --cron "{cron}" --provider {provider} ${modelFlags}${effortFlags}${freeForm ? " --mode {mode}" : ""}${stored === undefined ? " --rate-in {rateIn} --rate-out {rateOut}" : ""} --ceiling {ceiling}${freeForm ? " -- {prompt}" : ""}`,
     },
   };
 }
@@ -250,7 +262,7 @@ export async function scheduleFormView(host: ShellCommandHost, edit?: string): P
 // The form's flags -> the shell's flags
 // ---------------------------------------------------------------------------
 
-const FORM_FLAGS = new Set(["--repeat", "--minutes", "--hours", "--at", "--cron", "--rate-in", "--rate-out"]);
+const FORM_FLAGS = new Set(["--repeat", "--minutes", "--hours", "--at", "--when", "--cron", "--rate-in", "--rate-out"]);
 
 const quoted = (token: string): string => (/[\s"']/.test(token) || token === "" ? `"${token.replace(/"/g, "")}"` : token);
 
@@ -267,6 +279,11 @@ function cadenceFor(repeat: string, flags: Map<string, string>): { phrase: strin
   if (repeat === "daily" || repeat === "weekdays") {
     const at = need("--at", "At (HH:MM)");
     return typeof at === "string" ? { phrase: `${repeat} at ${at}` } : at;
+  }
+  if (repeat === "once") {
+    const when = need("--when", "When");
+    // "once" in front makes a bare day or time one run instead of a weekly one.
+    return typeof when === "string" ? { phrase: /^once\b/i.test(when) ? when : `once ${when}` } : when;
   }
   if (repeat === "cron") {
     const cron = need("--cron", "Cron expression");
