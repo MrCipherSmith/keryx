@@ -22,6 +22,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 - The task text of a schedule is stored exactly as you wrote it. `/schedule` dropped quotes and apostrophes ("Don't" became "Dont") and joined all lines into one; the form in Keryx Desktop had a one-line field and lost the line breaks. Schedules created before keep the text they have: open **Edit** to correct it.
 - macOS: a frequent schedule limited to weekdays, such as `*/10 9-20 * * 1-5`, was refused because it needs more than 256 calendar entries. The limit is now 2,000.
+- A scheduled run now uses the endpoint you saved for its provider, as a chat does. Before, it called the provider's default address and could fail with `auth-failed`. The same holds for `flow-next` triggers, digests and pull request repair.
 - `keryx schedule add` from a keryx installed with npm or bun refused every schedule with "keryx is running from --no-env-file, inside this project". Keryx Desktop's own keryx was not affected.
 - A scheduled run whose message was blocked by a policy hook, for example because the machine has no sandbox, was recorded as `ok` with an empty report. It is now `failed`, with the reason.
 
