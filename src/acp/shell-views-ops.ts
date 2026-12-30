@@ -186,8 +186,7 @@ async function schedulesView(host: ShellCommandHost): Promise<ShellView> {
   const view = await loadTriggerLedgerView(host.cwd);
   const now = new Date();
   const rows = scheduledEntries(view).map((item) => {
-    const cron = item.entry.fire.kind === "schedule" ? item.entry.fire.cron : "";
-    const next = item.entry.enabled && cron.length > 0 ? formatNextRun(cron, now) : "paused";
+    const next = item.entry.enabled && item.entry.fire.kind === "schedule" ? formatNextRun(item.entry.fire, now, latestOutcome(item)) : "paused";
     return viewRow(item.entry.name, item.entry.name, {
       status: item.entry.enabled ? "active" : "paused",
       detail: `${isLocalSchedule(item) ? "local schedule" : "declared in triggers.json (read-only)"} · ${describeFire(item.entry.fire)}${scheduleModeSuffix(item)}\nnext ${next} · last ${formatLastOutcome(latestOutcome(item), now)}`,
@@ -206,7 +205,7 @@ async function scheduleDetailView(host: ShellCommandHost, name: string): Promise
   const item = scheduledEntries(view).find((candidate) => candidate.entry.name === name);
   if (item === undefined) return undefined;
   const install = await defaultDescribeInstall()(host.cwd, item).catch(() => undefined);
-  const next = item.entry.fire.kind === "schedule" && item.entry.enabled ? formatNextRun(item.entry.fire.cron, new Date()) : undefined;
+  const next = item.entry.fire.kind === "schedule" && item.entry.enabled ? formatNextRun(item.entry.fire, new Date(), latestOutcome(item)) : undefined;
   const report = await reportText(host.cwd, item).catch(() => "");
   return {
     title: `Schedule ${name}`,

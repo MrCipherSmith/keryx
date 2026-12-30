@@ -239,6 +239,15 @@ describe("launchd", () => {
     const removed = await uninstallSchedule(root, "check-github", "30 9 * * 1-5", host);
     expect(removed.removed).toEqual([path.join(agents, files[0]!)]);
   });
+
+  test("a run that takes its own timer down deletes the plist and never boots out the job it is running in", async () => {
+    const host = fakeHost("launchd");
+    await installSchedule(root, "check-github", "0 10 5 1 *", host);
+    host.calls.length = 0;
+    await uninstallSchedule(root, "check-github", "0 10 5 1 *", host, undefined, { fromOwnRun: true });
+    expect(await readdir(agents)).toEqual([]);
+    expect(host.calls.filter((c) => c.includes("bootout"))).toEqual([]);
+  });
 });
 
 describe("cron", () => {

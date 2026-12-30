@@ -21,6 +21,7 @@ import { unattendedOriginNote, unattendedOriginRefusal } from "../harness/tool/b
 import { GRANTED_TOOL_CATALOGUE } from "../trigger/granted-tools";
 import { GATE_SCRIPT_INTERPRETERS, type GateScriptInterpreter } from "../trigger/config";
 import type { ScheduleHost } from "../trigger/install";
+import { describeOnce } from "../trigger/once";
 import {
   confirmSchedule,
   draftSchedule,
@@ -97,6 +98,14 @@ function gateFromToolInput(value: unknown): { readonly gate?: ScheduleRequest["g
   };
 }
 
+function fallbackFromToolInput(value: unknown, provider: string): { readonly value?: NonNullable<ScheduleRequest["fallback"]> } | { readonly error: string } {
+  if (value === undefined || value === null) return {};
+  const raw = value as { provider?: unknown; model?: unknown };
+  const model = typeof value === "object" ? str(raw.model) : undefined;
+  if (model === undefined) return { error: "fallback: must be {model, provider?}" };
+  return { value: { provider: str(raw.provider) ?? provider, model } };
+}
+
 /** Turn the model's input into a request, or say what is missing. */
 export function requestFromToolInput(input: Record<string, unknown>, binding: ScheduleToolBinding): ScheduleRequest | { error: string } {
   const defaults = binding.defaults?.();
@@ -118,6 +127,8 @@ export function requestFromToolInput(input: Record<string, unknown>, binding: Sc
   if (missing.length > 0) return { error: `missing ${missing.join(", ")} — ask the operator for what you do not know` };
   const gate = gateFromToolInput(input["gate"]);
   if ("error" in gate) return gate;
+  const fallback = fallbackFromToolInput(input["fallback"], provider!);
+  if ("error" in fallback) return fallback;
   const mode = input["permissionMode"];
   const network = input["network"];
   const domains = strings(input["domains"]);
@@ -129,6 +140,7 @@ export function requestFromToolInput(input: Record<string, unknown>, binding: Sc
     prompt: prompt!,
     provider: provider!,
     model: model!,
+    ...(fallback.value !== undefined ? { fallback: fallback.value } : {}),
     ...(inRate !== undefined && outRate !== undefined ? { rates: { inputUsdPerMTok: inRate, outputUsdPerMTok: outRate } } : {}),
     ...(ceiling !== undefined ? { ceilingUsd: ceiling } : {}),
     ...(maxSeconds !== undefined ? { maxSeconds } : {}),
@@ -165,10 +177,17 @@ export function scheduleTools(binding: ScheduleToolBinding): InteractiveTool[] {
         type: "object",
         properties: {
           name: { type: "string", description: "short id: letters, digits, - _ . (max 64)" },
-          cadence: { type: "string", description: 'cron, or "every N hours", "every N minutes", "daily at HH:MM", "weekdays at HH:MM"' },
+          cadence: { type: "string", description: 'cron, or "every N hours", "every N minutes", "daily at HH:MM", "weekdays at HH:MM"; for ONE run: "tomorrow at HH:MM", "today at HH:MM", "in N minutes|hours|days", "next friday at HH:MM", "YYYY-MM-DD HH:MM" (the operator\'s local time)' },
           prompt: { type: "string", description: "the task, in the operator's words, for the scheduled agent" },
           provider: { type: "string", description: "default: this session's provider" },
           model: { type: "string", description: "default: this session's model" },
+          fallback: {
+            type: "object",
+            properties: { provider: { type: "string", description: "default: the schedule's provider" }, model: { type: "string" } },
+            required: ["model"],
+            additionalProperties: false,
+            description: "optional, only when the operator asks for it: the model that does the run when the main one does not answer or its key is refused",
+          },
           rates: {
             type: "object",
             properties: { inputUsdPerMTok: { type: "number" }, outputUsdPerMTok: { type: "number" } },
@@ -267,11 +286,12 @@ export function scheduleTools(binding: ScheduleToolBinding): InteractiveTool[] {
       }
       const draft = pending.draft;
       try {
-        const created = await confirmSchedule(binding.projectRoot, draft, binding.host ?? {});
+        const created = await confirmSchedule(binding.projectRoot, draft, binding.host ?? {}, binding.now?.());
+        const oneTime = (draft.entry["on"] as { once?: string }).once !== undefined;
         return {
           output:
-            `Schedule "${created.name}" is stored and installed (${created.backend}: ${created.unit}). It runs at ` +
-            `"${draft.cron}"; next: ${draft.nextRuns[0]?.toISOString() ?? "—"}. Reports land in the shell's Schedules section.`,
+            `Schedule "${created.name}" is stored and installed (${created.backend}: ${created.unit}). It runs ` +
+            `${oneTime ? "once" : `at "${draft.cron}"`}; next: ${draft.nextRuns[0]?.toISOString() ?? "—"}. Reports land in the shell's Schedules section.`,
           isError: false,
         };
       } catch (error) {
@@ -297,8 +317,9 @@ export function scheduleTools(binding: ScheduleToolBinding): InteractiveTool[] {
         output: rows
           .map(
             (r) =>
-              `${r.name} [${r.enabled ? "enabled" : "paused"}] cron "${r.cron}" next ${r.nextRun?.toISOString() ?? "—"} ` +
+              `${r.name} [${r.enabled ? "enabled" : "paused"}] ${r.once !== undefined ? `once at ${describeOnce(r.once.at)}` : `cron "${r.cron}"`} next ${r.nextRun?.toISOString() ?? r.once?.state ?? "—"} ` +
               `last ${r.last === undefined ? "never" : `${r.last.outcome}${r.last.usd !== undefined ? ` $${r.last.usd.toFixed(4)}` : ""}`} ` +
+              (r.failing === undefined ? "" : r.failing.runs > 0 ? `failing since ${r.failing.since} (${r.failing.runs} run(s), ${r.failing.kind}) ` : `on its fallback model since ${r.failing.since} `) +
               `report ${r.reportPath ?? "none"}`,
           )
           .join("\n"),

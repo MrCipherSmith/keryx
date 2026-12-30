@@ -35,7 +35,7 @@ import {
   type GateScriptInterpreter,
   type TriggerEntry,
 } from "./config";
-import { nextCronRuns, parseCadence } from "./cron";
+import { parseCadence } from "./cron";
 import { DIGEST_DEFAULT_TOPIC, DIGEST_DEFAULT_MEMORY_MB } from "./digest-config";
 import { DIGEST_TOOL_IDS, grantedToolSpec } from "./granted-tools";
 import {
@@ -50,6 +50,7 @@ import {
   type InstallPlan,
   type ScheduleHost,
 } from "./install";
+import { describeOnce, nextFireRuns, onceIsDue, onceState, ONCE_HINT, ONCE_LATE_LIMIT_DAYS, parseOnce, parseOnceValue, type OnceState } from "./once";
 import { latestRunByTrigger, readTriggerRuns, type TriggerRunRecord } from "./record";
 import { anchorDigest, markDigestResumed } from "./digest-state";
 import { REVIEW_STALL_MINUTES_DEFAULT } from "./review-config";
@@ -59,6 +60,7 @@ import { pinGrantedBinary, resolvesInsideProject, type BinaryPin } from "./grant
 import { gateArgumentPaths, GATE_MAX_STDERR_BYTES, gateScriptProjectProblem, pinGate } from "./gate";
 import { GATE_ITEM_MAX_ATTEMPTS } from "./gate-seen";
 import { GATE_MAX_ITEMS } from "./gate-guard";
+import { readFailureEpisode, writeFailureEpisode, type FailureEpisode } from "./schedule-failures";
 import { readScheduleState, writeScheduleState } from "./schedule-state";
 import { verifyStoredSchedule } from "./schedule-verify";
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
@@ -90,11 +92,16 @@ export function nestedAgentScheduleRefusal(env: Readonly<Record<string, string |
  */
 export interface ScheduleRequest {
   readonly name: string;
-  /** A cron expression or a phrase `parseCadence` understands ("every 4 hours"). */
+  /**
+   * A cron expression, a phrase `parseCadence` understands ("every 4 hours"), or one time
+   * `parseOnce` understands ("tomorrow at 10:00", "2027-01-05T10:00").
+   */
   readonly cadence: string;
   readonly prompt: string;
   readonly provider: string;
   readonly model: string;
+  /** Does the run when `provider`/`model` did not answer or its key was not accepted. Not for a digest or a review. */
+  readonly fallback?: { readonly provider: string; readonly model: string };
   readonly rates?: { readonly inputUsdPerMTok: number; readonly outputUsdPerMTok: number };
   readonly ceilingUsd?: number;
   readonly maxSeconds?: number;
@@ -227,8 +234,14 @@ function scheduleMode(request: ScheduleRequest): "ask" | "trust" | "auto" {
 
 /** Build a draft. Writes nothing and installs nothing. */
 export async function draftSchedule(request: ScheduleRequest, ctx: DraftContext): Promise<DraftResult> {
-  const cadence = parseCadence(request.cadence);
-  if (!cadence.ok) return { ok: false, problems: [`cadence: ${cadence.reason}`] };
+  const now = (ctx.now ?? (() => new Date()))();
+  const oneTime = parseOnce(request.cadence, now);
+  const cadence = oneTime ?? parseCadence(request.cadence);
+  if (!cadence.ok) {
+    return { ok: false, problems: [`cadence: ${cadence.reason}${oneTime === undefined ? `; for a single run, ${ONCE_HINT}` : ""}`] };
+  }
+  const once = oneTime?.ok === true ? oneTime.once : undefined;
+  const fire = { kind: "schedule", cron: cadence.cron, ...(once !== undefined ? { once } : {}) } as const;
   const isDigest = request.digest !== undefined;
   const tools = isDigest && (request.tools ?? []).length === 0 ? [...DIGEST_TOOL_IDS] : [...(request.tools ?? [])];
   const problems: string[] = [];
@@ -249,6 +262,10 @@ export async function draftSchedule(request: ScheduleRequest, ctx: DraftContext)
   if (ctx.checkCredential !== undefined) {
     const credential = await ctx.checkCredential(request.provider, request.model);
     if (!credential.ok) problems.push(`provider: ${credential.reason}`);
+    if (request.fallback !== undefined) {
+      const second = await ctx.checkCredential(request.fallback.provider, request.fallback.model);
+      if (!second.ok) problems.push(`fallback: ${second.reason}`);
+    }
   }
   const wrappers: Record<string, string> = {};
   for (const program of programs) {
@@ -326,6 +343,7 @@ export async function draftSchedule(request: ScheduleRequest, ctx: DraftContext)
       ...(request.rates !== undefined ? { rates: { inputUsdPerMTok: request.rates.inputUsdPerMTok, outputUsdPerMTok: request.rates.outputUsdPerMTok } } : {}),
       ...(request.ceilingUsd !== undefined ? { ceilingUsd: request.ceilingUsd } : {}),
       ...(request.maxSeconds !== undefined ? { maxSeconds: request.maxSeconds } : {}),
+      ...(request.fallback !== undefined ? { fallback: { provider: request.fallback.provider, model: request.fallback.model } } : {}),
     },
     grants: {
       network: request.network ?? "off",
@@ -359,7 +377,7 @@ export async function draftSchedule(request: ScheduleRequest, ctx: DraftContext)
   };
   const entry: Record<string, unknown> = {
     name: request.name,
-    on: { kind: "schedule", cron: cadence.cron },
+    on: fire,
     action,
     install: { argv: [...runnerNow.argv], env: { ...runnerNow.env } },
   };
@@ -372,15 +390,14 @@ export async function draftSchedule(request: ScheduleRequest, ctx: DraftContext)
   const plan = await planInstall(ctx.projectRoot, request.name, cadence.cron, host, runnerNow);
   if (plan.problem !== undefined) return { ok: false, problems: [`cadence: ${plan.problem}`] };
   const linger = plan.backend === "systemd" ? await lingerStatus(host) : "n/a";
-  const now = (ctx.now ?? (() => new Date()))();
-  const nextRuns = nextCronRuns(cadence.cron, now, 3);
+  const nextRuns = nextFireRuns(fire, now, 3);
   const draft: ScheduleDraft = {
     entry,
     cron: cadence.cron,
     nextRuns,
     plan,
     linger,
-    card: renderCard({ request, tools, repos, cron: cadence.cron, phrase: cadence.phrase, nextRuns, bins, wrappers, accounts, plan, linger, gate }),
+    card: renderCard({ request, tools, repos, once, cron: cadence.cron, phrase: cadence.phrase, nextRuns, bins, wrappers, accounts, plan, linger, gate }),
   };
   return { ok: true, draft };
 }
@@ -401,6 +418,8 @@ function renderCard(input: {
   request: ScheduleRequest;
   tools: readonly string[];
   repos: readonly string[];
+  /** Set for a one-time schedule: its local wall time. */
+  once: string | undefined;
   cron: string;
   phrase: string;
   nextRuns: readonly Date[];
@@ -430,7 +449,9 @@ function renderCard(input: {
         : "linger: n/a — cron runs while the machine is on; runs missed while it was off are NOT caught up";
   return [
     `Schedule "${request.name}" — confirm to store it and install a background timer`,
-    `cadence: ${input.cron}${input.phrase !== input.cron ? ` (${input.phrase})` : ""}`,
+    input.once !== undefined
+      ? `cadence: once, at ${describeOnce(input.once)} local time (${input.phrase}); after that run the timer is removed. It may start up to ${ONCE_LATE_LIMIT_DAYS} days late, never later`
+      : `cadence: ${input.cron}${input.phrase !== input.cron ? ` (${input.phrase})` : ""}`,
     `next runs: ${input.nextRuns.map((d) => d.toISOString()).join(", ") || "none within a year"}`,
     digest !== undefined
       ? `digest: GitHub (read-only) and the product board for ${input.repos.join(", ")}; delivered to this project's remote session topic, or the "${digest.topic ?? DIGEST_DEFAULT_TOPIC}" topic when it has none; memory limit ${digest.memoryLimitMb ?? DIGEST_DEFAULT_MEMORY_MB} MiB`
@@ -438,6 +459,9 @@ function renderCard(input: {
         ? `review: autonomous review (profile review-autonomous) of ${request.review.ref}, nobody at the keyboard — questions are answered by the safe default and journaled; stops at ${request.review.budgetMinutes ?? "no"} min / ${request.review.budgetTokens ?? "no"} tokens and after ${request.review.stallMinutes ?? REVIEW_STALL_MINUTES_DEFAULT} min without progress; reviews the source only (no browser checks); trusts the OS sandbox`
         : `prompt: ${request.prompt}`,
     `runner: ${request.provider}/${request.model}, permission mode ${scheduleMode(request)}${SCHEDULE_MODE_CARD_NOTE[scheduleMode(request)]}`,
+    ...(request.fallback !== undefined
+      ? [`fallback model: ${request.fallback.provider}/${request.fallback.model}, only when ${request.provider}/${request.model} does not answer or its key is not accepted; it does the task from the start with its own ${request.maxSeconds ?? 600}s, and its cost reads "cost unknown"`]
+      : []),
     `cost: reported in every run's report, never a limit${request.ceilingUsd !== undefined ? ` — a run over its $${request.ceilingUsd} ceiling is reported "over the ceiling" and not stopped` : ""}; ${
       request.rates !== undefined ? `rates $${request.rates.inputUsdPerMTok}/$${request.rates.outputUsdPerMTok} per M tokens in/out` : "no rates, so the cost reads \"cost unknown\""
     }; max ${request.maxSeconds ?? 600}s per run`,
@@ -508,7 +532,12 @@ export interface CreateResult {
  * CONFIRM: store the drafted entry with its content hash and install its timer. Call this only
  * after the operator has said yes to `draft.card`.
  */
-export async function confirmSchedule(projectRoot: string, draft: ScheduleDraft, host: ScheduleHost = {}): Promise<CreateResult> {
+export async function confirmSchedule(projectRoot: string, draft: ScheduleDraft, host: ScheduleHost = {}, now: Date = new Date()): Promise<CreateResult> {
+  // The card may have waited for its answer past the time it names; the timer would then fire next year.
+  const once = (draft.entry["on"] as { once?: string } | undefined)?.once;
+  if (once !== undefined && (parseOnceValue(once)?.getTime() ?? 0) <= now.getTime()) {
+    throw new Error(`${describeOnce(once)} passed before the schedule was confirmed; pick a new time`);
+  }
   const stored = await addConfirmedSchedule(projectRoot, draft.entry);
   // Flow 389: a digest is fired by `keryx serve`, so no OS timer is installed for it.
   if ((draft.entry["action"] as { digest?: unknown } | undefined)?.digest !== undefined) {
@@ -532,14 +561,18 @@ export interface ScheduleSummary {
   readonly enabled: boolean;
   readonly installed: boolean;
   readonly nextRun: Date | undefined;
+  /** Set for a one-time schedule: its local wall time, and whether it is still to run. */
+  readonly once?: { readonly at: string; readonly state: OnceState };
   readonly last: { readonly at: string; readonly outcome: string; readonly usd: number | undefined; readonly refusal?: string; readonly detail: string } | undefined;
   readonly reportPath: string | undefined;
+  /** Set while the schedule is broken (`runs` > 0) or works only on its fallback model (`runs` is 0). */
+  readonly failing?: Pick<FailureEpisode, "since" | "runs" | "kind">;
   readonly entry: TriggerEntry & { action: AgentTaskAction };
 }
 
-function scheduleEntries(projectRoot: string): (TriggerEntry & { action: AgentTaskAction; fire: { kind: "schedule"; cron: string } })[] {
+function scheduleEntries(projectRoot: string): (TriggerEntry & { action: AgentTaskAction; fire: { kind: "schedule"; cron: string; once?: string } })[] {
   return loadTriggersConfig(projectRoot).triggers.filter(
-    (t): t is TriggerEntry & { action: AgentTaskAction; fire: { kind: "schedule"; cron: string } } =>
+    (t): t is TriggerEntry & { action: AgentTaskAction; fire: { kind: "schedule"; cron: string; once?: string } } =>
       t.source === "store" && t.action.kind === "agent-task" && t.fire.kind === "schedule",
   );
 }
@@ -573,12 +606,16 @@ export async function listSchedules(projectRoot: string, options: { host?: Sched
     const installed =
       entry.action.digest !== undefined ||
       (await isScheduleInstalled(projectRoot, entry.name, entry.fire.cron, options.host ?? {}, entry.install).catch(() => false));
+    const episode = await readFailureEpisode(projectRoot, entry.name);
     out.push({
       name: entry.name,
       cron: entry.fire.cron,
       enabled: entry.enabled,
       installed,
-      nextRun: entry.enabled ? nextCronRuns(entry.fire.cron, now, 1)[0] : undefined,
+      nextRun: entry.enabled ? nextFireRuns(entry.fire, now, 1)[0] : undefined,
+      ...(entry.fire.once !== undefined
+        ? { once: { at: entry.fire.once, state: onceState(entry.fire.once, record?.outcome === "no-op" ? undefined : record?.at, now) } }
+        : {}),
       last:
         record === undefined
           ? undefined
@@ -590,13 +627,14 @@ export async function listSchedules(projectRoot: string, options: { host?: Sched
               detail: record.detail,
             },
       reportPath: record?.agentTask?.reportPath ?? latestReportPath(projectRoot, entry.name),
+      ...(episode !== undefined && episode.owner === entry.confirmedHash ? { failing: { since: episode.since, runs: episode.runs, kind: episode.kind } } : {}),
       entry,
     });
   }
   return out;
 }
 
-function findSchedule(projectRoot: string, name: string): TriggerEntry & { action: AgentTaskAction; fire: { kind: "schedule"; cron: string } } {
+function findSchedule(projectRoot: string, name: string): TriggerEntry & { action: AgentTaskAction; fire: { kind: "schedule"; cron: string; once?: string } } {
   const entry = scheduleEntries(projectRoot).find((e) => e.name === name);
   if (entry === undefined) throw new Error(`no schedule named "${name}" (keryx schedule list shows them)`);
   return entry;
@@ -615,8 +653,11 @@ export async function pauseStoredSchedule(projectRoot: string, name: string, hos
  * still exactly what was confirmed (L1: the MAC and every binary pin), and it reinstalls the
  * CONFIRMED runner (M1), never the invocation of whichever process pressed the key.
  */
-export async function resumeStoredSchedule(projectRoot: string, name: string, host: ScheduleHost = {}): Promise<void> {
+export async function resumeStoredSchedule(projectRoot: string, name: string, host: ScheduleHost = {}, now: Date = new Date()): Promise<void> {
   const entry = findSchedule(projectRoot, name);
+  if (onceIsDue(entry.fire, now)) {
+    throw new Error(`resume refused: "${name}" was a one-time run for ${describeOnce(entry.fire.once!)}, which has passed; create it again with a new time`);
+  }
   const verified = await verifyStoredSchedule(projectRoot, entry);
   if (!verified.ok) throw new Error(`resume refused: ${verified.reason}`);
   if (entry.install === undefined) {
@@ -625,6 +666,15 @@ export async function resumeStoredSchedule(projectRoot: string, name: string, ho
   if (entry.action.digest === undefined) await resumeSchedule(projectRoot, name, entry.fire.cron, host, entry.install);
   else await markDigestResumed(projectRoot, name);
   await setScheduleEnabled(projectRoot, name, true);
+}
+
+/**
+ * A one-time schedule has had its run: take its timer down and keep the entry, so its report and
+ * outcome stay in the list. Called by that run itself, after its record is written.
+ */
+export async function finishOneTimeSchedule(projectRoot: string, name: string, host: ScheduleHost = {}): Promise<void> {
+  const entry = findSchedule(projectRoot, name);
+  await uninstallSchedule(projectRoot, name, entry.fire.cron, host, entry.install, { fromOwnRun: true });
 }
 
 /** L1: is the stored entry still exactly what was confirmed? Shown on the Overview tab. */
@@ -649,6 +699,8 @@ export async function removeSchedule(projectRoot: string, name: string, host: Sc
   const result = entry.action.digest !== undefined ? { removed: [], skipped: [] } : await uninstallSchedule(projectRoot, name, entry.fire.cron, host, entry.install);
   await removeStoredSchedule(projectRoot, name);
   await forgetGateItems(projectRoot, name);
+  // The same schedule created again carries the same signature, so its old failures must not go with it.
+  await writeFailureEpisode(projectRoot, name, undefined).catch(() => {});
   return result;
 }
 

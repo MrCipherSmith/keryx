@@ -19,8 +19,8 @@
 //      the project root is bound READ-ONLY. Network is off unless the grant says `full`.
 //      `trust` refuses (`sandbox-unavailable`) when the hardened sandbox cannot
 //      be built. `ask` is read-only by construction.
-//   4. the provider must report token usage, then the spend is reserved under the
-//      project-wide lock (AC14), exactly as for `flow-next`; routing must accept the pin.
+//   4. the provider must be built and routing must accept the pin. When the model or its key is
+//      missing and the schedule has a fallback model, that one is prepared instead.
 //   4b. flow 562: the GATE, when the schedule has one (`../trigger/gate.ts`), only now that
 //      no refusal above can stop the run. Its files are re-checked, it runs outside the
 //      sandbox like a granted tool, and its result decides whether a model turn starts:
@@ -31,6 +31,8 @@
 //   5. one agent turn. The roster is the read tools, `shell_exec` (sandboxed) and the GRANTED
 //      tools (AC3). There is no `apply_patch`, web, MCP, subagent or `ask_user`. The unattended
 //      floor comes first and the entry's permission mode after it. Every approval request is denied.
+//   5b. a turn that ended because the model did not answer is done once more, from the start, on the
+//      fallback model, when the schedule has one.
 //   6. the DISPATCHER, not the agent, writes the final message to
 //      `.metaproject/data/trigger/reports/<name>/<runId>.md`, under a header
 //      (AC2). The directory is self-ignoring, and the floor keeps the agent out of it.
@@ -83,6 +85,7 @@ import {
 } from "../trigger/run-report";
 import { enqueueDelivery } from "../scheduler/digest-delivery";
 import { selectNewItems, type GateSeen } from "../trigger/gate-seen";
+import type { ScheduleProblem, ScheduleProblemKind } from "../trigger/schedule-failures";
 import { readScheduleState, stateOrEmpty, writeScheduleState } from "../trigger/schedule-state";
 import { identityOf, sameIdentity, type VerifiedFile } from "../trigger/granted-binary";
 import { confirmedContentProblem, verifyGrantedBinaries } from "../trigger/schedule-verify";
@@ -94,6 +97,7 @@ import {
 } from "../trigger/granted-tools";
 import type {
   DispatchRefusalCode,
+  FallbackRunRecord,
   GateRunRecord,
   GrantedCallRecord,
   NetworkDecisionEntry,
@@ -115,6 +119,7 @@ import {
   resolveUnattendedRouting,
   routedUnattendedProvider,
   type UnattendedRoutingDeps,
+  type UnattendedRoutingResolution,
 } from "../harness/routing/unattended-adapter";
 import {
   createSpendMeter,
@@ -133,6 +138,8 @@ export interface AgentTaskResult {
   readonly cost: TriggerRunCost;
   readonly agentTask: TriggerAgentTaskRecord;
   readonly exitCode: 0 | 1;
+  /** What the operator should hear about: why the run failed, or that the fallback model did it. */
+  readonly problem?: ScheduleProblem;
 }
 
 /** Injectable seams. Production passes none. */
@@ -589,20 +596,8 @@ async function runLocked(
         }`
       : `none (${sandbox.reason}) — "ask" mode, every shell_exec refused`;
 
-    // --- 4. provider, then the reservation (AC14) ----------------------------
-    const built = (deps.makeProvider ?? makeScheduleProvider)(dispatch);
-    if ("error" in built) {
-      if (built.code !== undefined) return refusal(runId, built.code, built.error, action);
-      return {
-        outcome: "failed",
-        detail: `schedule "${entry.name}" not started: ${built.error}`,
-        cost: { recorded: false, reason: "no model was called — the provider could not be built" },
-        agentTask: { runId, permissionMode: dispatch.permissionMode, network: action.grants.network },
-        exitCode: 1,
-      };
-    }
+    // --- 4. the model: provider and routing, for the schedule's own model or its fallback ---
     const env = deps.grantedEnv ?? process.env;
-    const providerFor = cachedRoutingProviders(dispatch, built, deps.makeProvider ?? makeScheduleProvider);
     // Resolve the exact roster before routing so capability and context gates inspect the request that will run.
     const extraSecrets = await ghAuthToken(binaries.realpaths["gh"], grantedCwd, env);
     const grantedCalls: GrantedCallRecord[] = [];
@@ -610,55 +605,35 @@ async function runLocked(
       .map((id) => grantedToolSpec(id))
       .filter((spec): spec is GrantedToolSpec => spec !== undefined)
       .map((spec) => grantedTool(spec, action, grantedCwd, env, grantedCalls, binaries.realpaths, extraSecrets, binaries.stats));
+    const shell = sandboxedRunner(workdir, sandbox);
+    let shellRuns = 0;
     const tools = [
       ...builtinReadOnlyTools(projectRoot),
-      shellExecTool(workdir, sandboxedRunner(workdir, sandbox)),
+      shellExecTool(workdir, (...call: Parameters<CommandRunner>) => {
+        shellRuns += 1;
+        return shell(...call);
+      }),
       ...granted,
       ...(deps.extraTools ?? []),
     ];
     const offending = tools.filter((tool) => isUnattendedExcludedTool(tool.definition.name));
     if (offending.length > 0) throw new Error(`agent-task roster must not offer: ${offending.map((tool) => tool.definition.name).join(", ")}`);
-    // Routing is checked before the gate runs (a refused schedule must not run its out-of-sandbox
-    // gate), so this pre-check sees the prompt without the gate's block. Every real request is
-    // routed again with its actual messages when it is sent (`routedUnattendedProvider`).
-    const routingPrompt = buildAgentTaskPrompt(entry, action);
-    const routingShellConfig = loadShellConfig(deps.routingConfigDir);
-    const routingModelParams = resolveProviderModelParamsByName(dispatch.provider, routingShellConfig, deps.routingConfigDir);
-    const routingRuntime = {
-      maxOutputTokens: resolveAgentMaxOutputTokens({
-        env: process.env,
-        providerMaxOutputTokens: routingModelParams.maxOutputTokens,
-        globalMaxOutputTokens: routingShellConfig.maxOutputTokens,
-      }),
-      modelParams: routingModelParams,
-      systemInstruction: buildAgentSystemInstruction(undefined, {
-        providerId: dispatch.provider,
-        modelId: dispatch.model,
-        toolNames: tools.map((tool) => tool.definition.name),
-      }),
-      costNeverGates: true,
-    };
-    const routing = await resolveUnattendedRouting(
-      projectRoot,
-      dispatch,
-      `unattended:${runId}:agent-task`,
-      providerFor,
-      routingPrompt,
-      tools.map((tool) => tool.definition),
-      undefined,
-      routingRuntime,
-      deps,
-    );
-    const routingDecision = routing.receipt?.decision;
-    if (routingDecision !== undefined && routingDecision.status !== "selected") {
-      const reason = routingDecision.status === "blocked" ? routingDecision.reason : routingDecision.status;
-      return refusal(
-        runId,
-        "routing-blocked",
-        `routing refused the explicit unattended provider/model pin: ${reason} (decision ${routingDecision.decisionId})`,
-        action,
-      );
+    const redact = (text: string): string => clipItem(scrubGrantedOutput(text, env, extraSecrets));
+    let model = await prepareModel(projectRoot, entry, action, dispatch, runId, tools, deps);
+    let fallback: FallbackRunRecord | undefined;
+    const second = dispatch.fallback === undefined ? undefined : fallbackDispatch(dispatch, dispatch.fallback);
+    if (!model.ok && model.unanswered && second !== undefined) {
+      const reason = redact(model.result.detail);
+      const other = await prepareModel(projectRoot, entry, action, second, runId, tools, deps);
+      // Neither can start: the schedule's own model is what the operator has to fix, so its reason is the run's.
+      if (other.ok) {
+        fallback = { provider: second.provider, model: second.model, reason };
+        model = other;
+      } else {
+        model = { ...model, result: withFallbackFailure(model.result, second, redact(other.result.detail)) };
+      }
     }
+    if (!model.ok) return model.result;
     // --- 4b. the gate (flow 562): every refusal above has had its say ------------
     let gateRecord: GateRunRecord | undefined;
     let gateBlock = "";
@@ -671,119 +646,38 @@ async function runLocked(
       gateBlock = gated.block;
     }
     const taskPrompt = buildAgentTaskPrompt(entry, action, gateBlock);
-    // Owner decision 2026-11-18: a schedule's cost is REPORTED, never a gate. There is no spend
-    // reservation, no ceiling check and no spend stop; the meter only measures.
-    const controller = new AbortController();
-    const meter = createSpendMeter(dispatch, undefined, () => {});
     const denials: UnattendedDenial[] = [];
-    let timedOut = false;
-    let providerError: string | undefined;
-    let terminal: string | undefined;
-    let finishReason: string | undefined;
-    let crashed: string | undefined;
-    const history: NormalizedMessage[] = [];
-    const disarm = (deps.armTimeout ?? defaultArmTimeout)(dispatch.maxSeconds * 1000, () => {
-      timedOut = true;
-      controller.abort();
-    });
-    try {
-      const provider = guardUsage(
-        routedUnattendedProvider(
-          projectRoot,
-          deps.routingConfigDir,
-          dispatch,
-          undefined,
-          built,
-          providerFor,
-          routing,
-          (usage) => usage === undefined ? meter.markUsageMissing() : meter.onUsage(usage),
-        ),
-        () => meter.markUsageMissing(),
-      );
-      // Flow 306 (W6 T9, AC9): same unattended-untrusted, non-interactive
-      // hook wiring as `trigger-dispatch.ts` — see that call site's comment.
-      const shellHooks = buildShellHookRuntime({
-        projectRoot,
-        sessionId: runId,
-        runId,
-        interactive: false,
-        profileId: "unattended-untrusted",
-      });
-      // R700-01: headless — no terminal to ask "trust this?" in, so surface
-      // untrusted/changed project hooks, a load failure, tighten-only
-      // warnings and gate-off banners on stderr instead.
-      for (const line of shellHooks?.notices ?? []) console.error(line);
-      const agentDeps: AgentDeps = {
-        provider,
-        providerId: dispatch.provider,
-        modelId: dispatch.model,
-        tools,
-        controlNonce: generateControlNonce(),
-        systemInstruction: routingRuntime.systemInstruction,
-        idSeq: () => randomUUID(),
-        unattended: true,
-        maxOutputTokens: routing.maxOutputTokens,
-        modelParams: routing.modelParams,
-        // An unattended run keeps the `ask` limit whatever its entry's mode: the larger limits (trust 200, auto 200) are for an operator at the keyboard.
-        maxRounds: resolveAgentMaxRounds(process.env, "ask"),
-        // Nor does it get trust mode's plan follow-through nudges: nobody is there to stop them.
-        planFollowThrough: false,
-        hardDeny: unattendedRefusal,
-        ...(shellHooks !== undefined ? { hooks: shellHooks } : {}),
-      };
-      const io: AgentIO = {
-        write: () => {},
-        onSystem: (text) => {
-          if (/\[(?:error|blocked)\]/.test(text)) providerError ??= text.replace(/\s+/g, " ").trim().slice(0, 400);
-        },
-        onUsage: (usage) => {
-          if (routing.execution === undefined) meter.onUsage(usage);
-        },
-        // The ONLY permission mode is the entry's — never the project default, never a saved allowlist.
-        permissionMode: () => dispatch.permissionMode,
-        readOnly: () => false,
-        requestApproval: deniedUnattendedApproval(dispatch.permissionMode, denials),
-        onAutoApproved: () => {},
-        onUnattendedDenial: (tool, reason) => {
-          denials.push({ tool, reason });
-        },
-        onTerminalState: (state) => {
-          terminal = state.reason;
-        },
-      };
-      const result = await runAgentTurn(io, agentDeps, history, taskPrompt, { signal: controller.signal, automaticReview: false });
-      finishReason = result.finishReason;
-      if (result.caughtToolErrors !== undefined && result.caughtToolErrors.length > 0) {
-        // Review r1 (item 1, MAJOR regression): before AC4 (flow 354, L-12)
-        // hardened `runAgentTurn`'s sequential tool loop, a throwing tool
-        // made this call reject, which the `catch` below turned into
-        // `crashed` — a run whose tool crashed is now recorded "completed"
-        // unless read explicitly here. Same `crashed`/`why` classification,
-        // now driven by the result field instead of a rejection.
-        crashed = result.caughtToolErrors.map((e) => `${e.toolName}: ${e.message}`).join("; ");
+    let turn = await runModelTurn(projectRoot, model, tools, taskPrompt, runId, denials, deps);
+    let cost = turn.cost;
+    // A shell command that had the network may have changed something out there, so it is never run twice.
+    const repeatable = action.grants.network === "off" || shellRuns === 0;
+    if (turn.failure?.unanswered === true && fallback === undefined && second !== undefined && repeatable) {
+      const reason = redact(turn.failure.why);
+      const other = await prepareModel(projectRoot, entry, action, second, runId, tools, deps);
+      if (other.ok) {
+        fallback = { provider: second.provider, model: second.model, reason };
+        turn = await runModelTurn(projectRoot, other, tools, taskPrompt, runId, denials, deps);
+        cost = addCosts(cost, turn.cost);
+      } else {
+        turn = { ...turn, failure: { ...turn.failure, why: `${turn.failure.why}; the fallback model ${second.provider}/${second.model} could not start: ${redact(other.result.detail)}` } };
       }
-    } catch (error) {
-      crashed = error instanceof Error ? error.message : String(error);
-    } finally {
-      disarm();
     }
-
-    const cost = meter.cost();
+    const own = `${dispatch.provider}/${dispatch.model}`;
     const why =
-      timedOut
-            ? `timed out after ${dispatch.maxSeconds}s`
-            : crashed !== undefined
-              ? `the agent run threw: ${crashed}`
-              : providerError !== undefined
-                ? `provider error: ${providerError}`
-                : terminal !== undefined
-                  ? `the turn stopped unattended (${terminal})`
-                  : finishReason !== undefined
-                    ? `the turn was cut short (${finishReason})`
-                    : undefined;
+      turn.failure === undefined
+        ? undefined
+        : fallback === undefined
+          ? turn.failure.why
+          : `${own}: ${fallback.reason}; then the fallback model ${fallback.provider}/${fallback.model}: ${turn.failure.why}`;
+    const problem: ScheduleProblem | undefined =
+      turn.failure !== undefined
+        ? { kind: turn.failure.kind, text: why! }
+        : fallback !== undefined
+          ? { kind: "fallback-used", text: `${own} could not do the run (${fallback.reason}), so ${fallback.provider}/${fallback.model} did it.` }
+          : undefined;
     const outcome: TriggerRunOutcomeKind = why === undefined ? "ok" : "failed";
     // Only a turn that ended normally, with a message, finishes its items; any other leaves them to be offered again.
-    const finalMessage = lastAssistantText(history);
+    const finalMessage = lastAssistantText(turn.history);
     const seenNote = outcome === "ok" && finalMessage.trim().length > 0 && gateFinished !== undefined ? await finishGateItems(projectRoot, entry.name, gateFinished) : "";
     const found = findRunReport(finalMessage);
     const runReport = await settleRunReport(projectRoot, entry, found?.report, (text) => scrubGrantedOutput(text, env, extraSecrets), deps.notify, runId, now);
@@ -798,7 +692,7 @@ async function runLocked(
       const file = path.join(dir, `${runId}.md`);
       await writeFile(
         file,
-        renderReport({ entry, action, runId, at: now().toISOString(), outcome, why, cost, grantedCalls, denials, sandboxNote, prose: found?.prose ?? finalMessage, networkDecisions, gate: gateRecord, runReport }),
+        renderReport({ entry, action, runId, at: now().toISOString(), outcome, why, cost, grantedCalls, denials, sandboxNote, prose: found?.prose ?? finalMessage, networkDecisions, gate: gateRecord, runReport, fallback }),
         "utf8",
       );
       await pruneReports(dir, action.report.keep);
@@ -812,6 +706,7 @@ async function runLocked(
       outcome,
       detail:
         `${outcome === "ok" ? "report written" : `run ${outcome}: ${why}`}${reportPath !== undefined ? ` → ${reportPath}` : ""}${reportNote}${seenNote} ` +
+        `${fallback !== undefined ? `[model: ${own} could not do it (${fallback.reason}); fallback ${fallback.provider}/${fallback.model} used] ` : ""}` +
         `[sandbox: ${sandboxNote}; ${grantedCalls.length} granted call(s); ${denials.length} denial(s)` +
         `${action.grants.network === "allowlist" ? `; ${networkRefusals} network refusal(s)` : ""}; ` +
         `${costSentence(cost, dispatch.ceilingUsd)}]`,
@@ -826,13 +721,256 @@ async function runLocked(
         ...(networkDecisions.length > 0 ? { networkDecisions } : {}),
         ...(gateRecord !== undefined ? { gate: gateRecord } : {}),
         runReport,
+        ...(fallback !== undefined ? { fallback } : {}),
       },
+      ...(problem !== undefined ? { problem } : {}),
       exitCode: outcome === "ok" ? 0 : 1,
     };
   } finally {
     await closeProxy();
     await cleanup();
   }
+}
+
+/** Failures of a model that a fallback model can make up for: it, or the key for it, is not there. */
+const UNANSWERED_ROUTING: ReadonlySet<string> = new Set(["auth-failed", "credentials-missing", "model-unavailable", "cooldown", "attempts-exhausted"]);
+
+interface PreparedModel {
+  readonly ok: true;
+  readonly dispatch: TriggerDispatch;
+  readonly built: ProviderPort;
+  readonly providerFor: ReturnType<typeof cachedRoutingProviders>;
+  readonly routing: UnattendedRoutingResolution;
+  readonly systemInstruction: string;
+}
+
+/** The same task on the fallback model. The rates price the schedule's own model, so they do not go along. */
+function fallbackDispatch(dispatch: TriggerDispatch, fallback: { readonly provider: string; readonly model: string }): TriggerDispatch {
+  const { rates: _rates, baseUrl: _baseUrl, fallback: _fallback, ...shared } = dispatch;
+  return { ...shared, provider: fallback.provider, model: fallback.model };
+}
+
+function withFallbackFailure(result: AgentTaskResult, fallback: TriggerDispatch, why: string): AgentTaskResult {
+  const note = `; the fallback model ${fallback.provider}/${fallback.model} could not start either: ${why}`;
+  return {
+    ...result,
+    detail: `${result.detail}${note}`,
+    ...(result.problem !== undefined ? { problem: { ...result.problem, text: `${result.problem.text}${note}` } } : {}),
+  };
+}
+
+function addCosts(first: TriggerRunCost, fallback: TriggerRunCost): TriggerRunCost {
+  return {
+    recorded: false,
+    reason: "cost unknown: the fallback model did the run, and the schedule's rates are for its own model",
+    tokens: { input: (first.tokens?.input ?? 0) + (fallback.tokens?.input ?? 0), output: (first.tokens?.output ?? 0) + (fallback.tokens?.output ?? 0) },
+  };
+}
+
+/**
+ * Build the provider of one model and have routing accept it, before anything runs. `unanswered` on
+ * a refusal means the model or its key is missing, so another model may take over; a policy that
+ * forbids the model is not that.
+ */
+async function prepareModel(
+  projectRoot: string,
+  entry: TriggerEntry,
+  action: AgentTaskAction,
+  dispatch: TriggerDispatch,
+  runId: string,
+  tools: readonly InteractiveTool[],
+  deps: AgentTaskDeps,
+): Promise<PreparedModel | { readonly ok: false; readonly unanswered: boolean; readonly result: AgentTaskResult }> {
+  const build = deps.makeProvider ?? makeScheduleProvider;
+  const built = build(dispatch);
+  if ("error" in built) {
+    if (built.code !== undefined) return { ok: false, unanswered: false, result: refusal(runId, built.code, built.error, action) };
+    return {
+      ok: false,
+      unanswered: true,
+      result: {
+        outcome: "failed",
+        detail: `schedule "${entry.name}" not started: ${built.error}`,
+        cost: { recorded: false, reason: "no model was called — the provider could not be built" },
+        agentTask: { runId, permissionMode: dispatch.permissionMode, network: action.grants.network },
+        problem: { kind: "credential", text: built.error },
+        exitCode: 1,
+      },
+    };
+  }
+  const providerFor = cachedRoutingProviders(dispatch, built, build);
+  // Routing is checked before the gate runs (a refused schedule must not run its out-of-sandbox
+  // gate), so this pre-check sees the prompt without the gate's block. Every real request is
+  // routed again with its actual messages when it is sent (`routedUnattendedProvider`).
+  const shellConfig = loadShellConfig(deps.routingConfigDir);
+  const modelParams = resolveProviderModelParamsByName(dispatch.provider, shellConfig, deps.routingConfigDir);
+  const systemInstruction = buildAgentSystemInstruction(undefined, {
+    providerId: dispatch.provider,
+    modelId: dispatch.model,
+    toolNames: tools.map((tool) => tool.definition.name),
+  });
+  const routing = await resolveUnattendedRouting(
+    projectRoot,
+    dispatch,
+    `unattended:${runId}:agent-task`,
+    providerFor,
+    buildAgentTaskPrompt(entry, action),
+    tools.map((tool) => tool.definition),
+    undefined,
+    {
+      maxOutputTokens: resolveAgentMaxOutputTokens({
+        env: process.env,
+        providerMaxOutputTokens: modelParams.maxOutputTokens,
+        globalMaxOutputTokens: shellConfig.maxOutputTokens,
+      }),
+      modelParams,
+      systemInstruction,
+      costNeverGates: true,
+    },
+    deps,
+  );
+  const decision = routing.receipt?.decision;
+  if (decision !== undefined && decision.status !== "selected") {
+    const reason = decision.status === "blocked" ? decision.reason : decision.status;
+    return {
+      ok: false,
+      unanswered: UNANSWERED_ROUTING.has(reason),
+      result: refusal(runId, "routing-blocked", `routing refused the explicit unattended provider/model pin: ${reason} (decision ${decision.decisionId})`, action),
+    };
+  }
+  return { ok: true, dispatch, built, providerFor, routing, systemInstruction };
+}
+
+interface ModelTurn {
+  readonly history: readonly NormalizedMessage[];
+  readonly cost: TriggerRunCost;
+  /** Why the turn did not finish. `unanswered`: the model itself failed to answer, so another one may do the run. */
+  readonly failure?: { readonly why: string; readonly kind: ScheduleProblemKind; readonly unanswered: boolean };
+}
+
+/**
+ * One agent turn on one prepared model.
+ *
+ * Owner decision 2026-11-18: a schedule's cost is REPORTED, never a gate. There is no spend
+ * reservation, no ceiling check and no spend stop; the meter only measures.
+ */
+async function runModelTurn(
+  projectRoot: string,
+  model: PreparedModel,
+  tools: readonly InteractiveTool[],
+  taskPrompt: string,
+  runId: string,
+  denials: UnattendedDenial[],
+  deps: AgentTaskDeps,
+): Promise<ModelTurn> {
+  const { dispatch, routing } = model;
+  const controller = new AbortController();
+  const meter = createSpendMeter(dispatch, undefined, () => {});
+  let timedOut = false;
+  let providerError: string | undefined;
+  let terminal: string | undefined;
+  let finishReason: string | undefined;
+  let crashed: string | undefined;
+  let answered = false;
+  let unanswered = false;
+  const history: NormalizedMessage[] = [];
+  const disarm = (deps.armTimeout ?? defaultArmTimeout)(dispatch.maxSeconds * 1000, () => {
+    timedOut = true;
+    controller.abort();
+  });
+  try {
+    const provider = guardUsage(
+      routedUnattendedProvider(
+        projectRoot,
+        deps.routingConfigDir,
+        dispatch,
+        undefined,
+        model.built,
+        model.providerFor,
+        routing,
+        (usage) => usage === undefined ? meter.markUsageMissing() : meter.onUsage(usage),
+      ),
+      () => meter.markUsageMissing(),
+    );
+    // Flow 306 (W6 T9, AC9): same unattended-untrusted, non-interactive
+    // hook wiring as `trigger-dispatch.ts` — see that call site's comment.
+    const shellHooks = buildShellHookRuntime({
+      projectRoot,
+      sessionId: runId,
+      runId,
+      interactive: false,
+      profileId: "unattended-untrusted",
+    });
+    // R700-01: headless — no terminal to ask "trust this?" in, so surface
+    // untrusted/changed project hooks, a load failure, tighten-only
+    // warnings and gate-off banners on stderr instead.
+    for (const line of shellHooks?.notices ?? []) console.error(line);
+    const agentDeps: AgentDeps = {
+      provider,
+      providerId: dispatch.provider,
+      modelId: dispatch.model,
+      tools: [...tools],
+      controlNonce: generateControlNonce(),
+      systemInstruction: model.systemInstruction,
+      idSeq: () => randomUUID(),
+      unattended: true,
+      maxOutputTokens: routing.maxOutputTokens,
+      modelParams: routing.modelParams,
+      // An unattended run keeps the `ask` limit whatever its entry's mode: the larger limits (trust 200, auto 200) are for an operator at the keyboard.
+      maxRounds: resolveAgentMaxRounds(process.env, "ask"),
+      // Nor does it get trust mode's plan follow-through nudges: nobody is there to stop them.
+      planFollowThrough: false,
+      hardDeny: unattendedRefusal,
+      ...(shellHooks !== undefined ? { hooks: shellHooks } : {}),
+    };
+    const io: AgentIO = {
+      write: (text) => {
+        if (text.trim().length > 0) answered = true;
+      },
+      onSystem: (text) => {
+        if (/\[(?:error|blocked)\]/.test(text)) providerError ??= text.replace(/\s+/g, " ").trim().slice(0, 400);
+      },
+      onUsage: (usage) => {
+        if (routing.execution === undefined) meter.onUsage(usage);
+      },
+      // The ONLY permission mode is the entry's — never the project default, never a saved allowlist.
+      permissionMode: () => dispatch.permissionMode,
+      readOnly: () => false,
+      requestApproval: deniedUnattendedApproval(dispatch.permissionMode, denials),
+      onAutoApproved: () => {},
+      onUnattendedDenial: (tool, reason) => {
+        denials.push({ tool, reason });
+      },
+      onTerminalState: (state) => {
+        terminal = state.reason;
+      },
+    };
+    const result = await runAgentTurn(io, agentDeps, history, taskPrompt, { signal: controller.signal, automaticReview: false });
+    finishReason = result.finishReason;
+    // Any failed model call but one the task itself caused: a prompt too long for the model is not an outage.
+    unanswered = result.providerError !== undefined && result.finishReason !== "no-progress" && !["context_overflow", "cancelled"].includes(result.providerError.kind ?? "");
+    if (result.caughtToolErrors !== undefined && result.caughtToolErrors.length > 0) {
+      // Review r1 (item 1, MAJOR regression): before AC4 (flow 354, L-12)
+      // hardened `runAgentTurn`'s sequential tool loop, a throwing tool
+      // made this call reject, which the `catch` below turned into
+      // `crashed` — a run whose tool crashed is now recorded "completed"
+      // unless read explicitly here. Same `crashed`/`why` classification,
+      // now driven by the result field instead of a rejection.
+      crashed = result.caughtToolErrors.map((e) => `${e.toolName}: ${e.message}`).join("; ");
+    }
+  } catch (error) {
+    crashed = error instanceof Error ? error.message : String(error);
+  } finally {
+    disarm();
+  }
+  const cost = meter.cost();
+  const failed = (kind: ScheduleProblemKind, why: string, unanswered = false): ModelTurn => ({ history, cost, failure: { why, kind, unanswered } });
+  if (timedOut) return failed("timeout", `timed out after ${dispatch.maxSeconds}s`, !answered && !history.some((message) => message.role === "assistant"));
+  if (crashed !== undefined) return failed("crash", `the agent run threw: ${crashed}`);
+  if (providerError !== undefined) return failed("provider", `provider error: ${providerError}`, unanswered);
+  if (terminal !== undefined) return failed("cut-short", `the turn stopped unattended (${terminal})`);
+  if (finishReason !== undefined) return failed("cut-short", `the turn was cut short (${finishReason})`);
+  return { history, cost };
 }
 
 /** Telegram is set up for this user: serve has a target to deliver to. */
@@ -1152,6 +1290,7 @@ function renderReport(input: {
   networkDecisions: readonly NetworkDecisionEntry[];
   gate: GateRunRecord | undefined;
   runReport: RunReportRecord;
+  fallback: FallbackRunRecord | undefined;
 }): string {
   const cost = input.cost.recorded
     ? `${costSentence(input.cost, input.action.dispatch.ceilingUsd)} (${input.cost.tokens?.input ?? 0} in / ${input.cost.tokens?.output ?? 0} out tokens)`
@@ -1163,7 +1302,10 @@ function renderReport(input: {
     `- at: ${input.at}`,
     `- outcome: ${input.outcome}${input.why !== undefined ? ` — ${input.why}` : ""}`,
     `- cost: ${cost}`,
-    `- runner: ${input.action.dispatch.provider}/${input.action.dispatch.model}, mode ${input.action.dispatch.permissionMode}`,
+    input.fallback === undefined
+      ? `- runner: ${input.action.dispatch.provider}/${input.action.dispatch.model}, mode ${input.action.dispatch.permissionMode}`
+      : `- runner: ${input.fallback.provider}/${input.fallback.model} (the fallback model), mode ${input.action.dispatch.permissionMode}`,
+    ...(input.fallback !== undefined ? [`- own model: ${input.action.dispatch.provider}/${input.action.dispatch.model} could not do the run: ${input.fallback.reason}`] : []),
     `- permission mode: ${input.action.dispatch.permissionMode} — ${scheduleModeNote(input.action.dispatch.permissionMode)}`,
     `- sandbox: ${input.sandboxNote}`,
     ...(input.gate !== undefined
