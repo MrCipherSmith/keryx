@@ -38,9 +38,9 @@ import {
   TASK_USAGE,
   triggerRunNow,
 } from "../commands/shell-subcommands";
-import { discardProposal, previewProposal, proposalLine, publishProposal, type PublishDeps } from "../commands/schedule-proposals";
-import { nestedAgentScheduleRefusal } from "../trigger/schedules";
-import { listProposals, readProposal } from "../trigger/work-proposals";
+import {
+  discardProposal, listProposals, nestedAgentScheduleRefusal, previewProposal, proposalLine, publishProposal, readProposal, type PublishDeps,
+} from "../commands/schedule-proposals";
 import type { ShellCommandHost, ShellCommandOutcome } from "./shell-command-runners";
 import { action, viewRow, type ShellView, type ShellViewAction } from "./shell-views";
 import { actionOutcome, refusal, viewOutcome } from "./shell-views-outcome";

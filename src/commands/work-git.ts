@@ -11,6 +11,7 @@ import { mkdir, rm, symlink } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { withoutGitDiscoveryOverrides } from "../lib/git-env";
+import { revisionOperand } from "../lib/git-revision";
 import { commitEdits, repairPathAllowed } from "../review/pr-repair-git";
 import type { WorkItem } from "../trigger/work-items";
 import { createWorktree } from "../worktree/create";
@@ -85,7 +86,7 @@ export async function openWorkCheckout(input: {
     await inProject("check-ref-format", `refs/heads/${item.baseBranch}`);
     await inProject("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--", workRemoteUrl(input.repo, options),
       ...(item.kind === "pr-fix" ? [`+refs/pull/${item.number}/head:${refs}/head`, ...(merging ? [baseRef] : [])] : [baseRef]));
-    if ((await inProject("rev-parse", `${refs}/${item.kind === "pr-fix" ? "head" : "base"}`)).trim() !== start) {
+    if ((await inProject("rev-parse", "--verify", ...revisionOperand(`${refs}/${item.kind === "pr-fix" ? "head" : "base"}`))).trim() !== start) {
       throw new Error("the branch moved on GitHub while the checkout was being prepared");
     }
     // `metaproject` only: installing dependencies would run the checked-out package scripts outside the sandbox.
@@ -103,10 +104,10 @@ export async function openWorkCheckout(input: {
 
     let conflicts: string[] = [];
     if (merging) {
-      const base = (await inProject("rev-parse", `${refs}/base`)).trim();
+      const base = (await inProject("rev-parse", "--verify", ...revisionOperand(`${refs}/base`))).trim();
       if (!FULL_SHA.test(base)) throw new Error("the base branch could not be read");
       try {
-        await inCheckout(["merge", "--quiet", "--no-commit", "--no-ff", base]);
+        await inCheckout(["merge", "--quiet", "--no-commit", "--no-ff", ...revisionOperand(base)]);
       } catch (error) {
         conflicts = (await inCheckout(["diff", "--name-only", "--diff-filter=U", "-z"])).split("\0").filter(Boolean);
         if (conflicts.length === 0) throw error;
@@ -123,7 +124,7 @@ export async function openWorkCheckout(input: {
           checkWhitespace: false,
         });
         if (sha === null) return undefined;
-        const files = (await inCheckout(["diff", "--name-only", "-z", start, sha])).split("\0").filter(Boolean);
+        const files = (await inCheckout(["diff", "--name-only", "-z", ...revisionOperand(start), sha])).split("\0").filter(Boolean);
         return { sha, files };
       },
     };
@@ -158,7 +159,7 @@ export async function pushWork(input: {
   const { projectRoot, commit, base, target, expected, options } = input;
   if (!FULL_SHA.test(commit) || !FULL_SHA.test(base) || (expected !== undefined && expected !== base)) throw new Error("the stored commit is not valid");
   await workGit(projectRoot, ["check-ref-format", `refs/heads/${target}`], options);
-  await workGit(projectRoot, ["merge-base", "--is-ancestor", base, commit], options);
+  await workGit(projectRoot, ["merge-base", "--is-ancestor", ...revisionOperand(base), commit], options);
   await workGit(projectRoot, ["push", "--quiet", "--no-follow-tags", `--force-with-lease=refs/heads/${target}:${expected ?? ""}`, "--",
     workRemoteUrl(input.repo, options), `${commit}:refs/heads/${target}`], options);
 }

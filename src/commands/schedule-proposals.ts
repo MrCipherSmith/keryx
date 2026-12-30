@@ -14,6 +14,7 @@
 
 import { execFile } from "node:child_process";
 import { cardSafe } from "../lib/card-safe";
+import { revisionOperand } from "../lib/git-revision";
 import { withGithubEnv } from "../lib/github-env-scope";
 import { projectGithubEnvironment } from "../review/project-github-env";
 import { resolveReviewPackagePath } from "../review/managed";
@@ -21,10 +22,13 @@ import { publishReview } from "../review/publish";
 import { laterRoundOf, registerSessionPackageForProject, sessionPublication } from "../review/session-attempt";
 import { githubFindPublished, githubPostPullReview, githubReviewedHeadInPull } from "../review/session-publish-github";
 import { githubPrFiles } from "../flow/tracker/github";
-import { resolveOnPath } from "../trigger/schedules";
-import { decideProposal, listProposals, withPendingProposal, type WorkChange, type WorkProposal } from "../trigger/work-proposals";
+import { nestedAgentScheduleRefusal, resolveOnPath } from "../trigger/schedules";
+import { decideProposal, listProposals, readProposal, withPendingProposal, type WorkChange, type WorkProposal } from "../trigger/work-proposals";
 import { trackerPrLookup } from "./operator-confirm-review";
 import { dropWorkBranch, pushWork, remoteTip, workGit, type WorkGitOptions } from "./work-git";
+
+/** For `../acp`, which reaches core only through a command module. */
+export { listProposals, nestedAgentScheduleRefusal, readProposal };
 
 const DIFF_LINES = 400;
 
@@ -85,7 +89,7 @@ async function publishChange(
   if (defaultBranch === "" || [defaultBranch, change.baseBranch, "main", "master"].includes(change.target)) {
     throw new Error(`refusing to push to ${change.target}: a schedule's result never goes to a default or base branch`);
   }
-  const tip = (await workGit(projectRoot, ["rev-parse", "--verify", "--quiet", `refs/heads/${change.branch}`], git).catch(() => "")).trim();
+  const tip = (await workGit(projectRoot, ["rev-parse", "--verify", "--quiet", ...revisionOperand(`refs/heads/${change.branch}`)], git).catch(() => "")).trim();
   if (tip !== change.commit) {
     throw new Error(`the local branch ${change.branch} no longer holds the prepared commit ${change.commit.slice(0, 8)} — push it yourself, or run keryx schedule discard ${proposal.id}`);
   }
@@ -98,7 +102,7 @@ async function publishChange(
   }
   const title = change.message.split("\n")[0]!;
   const body = [`Fixes #${proposal.number}`, "", proposal.summary.replace(/(?<![\w`])@[\w/-]+/g, "`$&`")].join("\n");
-  const diff = (await workGit(projectRoot, ["show", "--format=", "--cc", "--no-ext-diff", "--no-textconv", "--no-color", change.commit, "--"], git)).trimEnd().split("\n");
+  const diff = (await workGit(projectRoot, ["show", "--format=", "--cc", "--no-ext-diff", "--no-textconv", "--no-color", ...revisionOperand(change.commit), "--"], git)).trimEnd().split("\n");
   const failed = change.commands.filter((command) => !command.ok).length;
   const confirmed = await request.confirm(
     proposal.kind === "pr-fix" ? `Push this fix to pull request #${proposal.number}?` : `Push this fix and open a draft pull request for issue #${proposal.number}?`,
