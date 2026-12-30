@@ -1227,13 +1227,14 @@ version checks and the flows parsers and argv builder.
 - Model picker (composer): one chip shows the model and its reasoning effort
   and opens one popover for provider, model and effort. The provider column
   lists the providers of the session's model option (`<provider>/<model>`
-  values), so it always matches what the session can switch to. Choosing a
+  values), so it always matches what the session can switch to, and has a
+  filter by name. Choosing a
   provider only narrows the model list; the session switches when a model is
   picked (`session/set_config_option`). The search covers every provider. The
   effort row lists the levels of the `thought_level` option, or says that the
   model has none. The popover stays open after a pick, and a
   `config_option_update` refreshes it. The last provider row is "Add or
-  manage…", which opens the Providers dialog (`/connect`); a single provider is
+  manage…", pinned under the list, which opens the Providers dialog (`/connect`); a single provider is
   still listed so that row stays reachable.
 - Providers dialog (`/connect`, also from the model picker): Connected and
   Add tabs, Test, Disconnect, API-key field (password input), base URL,

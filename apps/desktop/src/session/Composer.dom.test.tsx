@@ -200,7 +200,7 @@ test("an account's models show its name in the chip's description and in the pic
   const chip = () => host.querySelector<HTMLElement>('button[aria-label^="Model:"]')!;
   expect(chip().title).toMatch(/^Work · deepseek-chat/);
   await act(async () => chip().click());
-  expect(pickerRows("Provider").map(text)).toEqual(["deepseek", "Work", "Add or manage…"]);
+  expect(pickerRows("Provider").map(text)).toEqual(["deepseek", "Work"]);
   // TST-R4-W3-F-001: the mark follows the provider id, not the label: only the active account's row has it.
   expect(pickerRows("Provider").filter(on).map(text)).toEqual(["Work"]);
   // The list holds the account's own models, found by the account id.

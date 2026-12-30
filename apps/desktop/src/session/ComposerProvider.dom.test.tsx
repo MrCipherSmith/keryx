@@ -49,6 +49,7 @@ const click = (el: Element) => act(() => (el as HTMLElement).click());
 const chip = () => host.querySelector<HTMLElement>('button[aria-label^="Model:"]')!;
 const picker = () => document.querySelector<HTMLElement>(".model-picker");
 const rows = (group: string) => Array.from(document.querySelectorAll<HTMLElement>(`.model-picker [aria-label="${group}"] button`));
+const manage = () => document.querySelector<HTMLElement>(".model-picker-manage")!;
 const names = (group: string) => rows(group).map((e) => (e.textContent ?? "").trim());
 const pressed = (group: string) => rows(group).filter((e) => e.getAttribute("aria-pressed") === "true").map((e) => (e.textContent ?? "").trim());
 const row = (group: string, name: string) => rows(group).find((e) => e.textContent?.trim() === name)!;
@@ -68,10 +69,10 @@ test("one chip opens provider and model together; the last provider row opens th
   expect(chip().getAttribute("aria-label")).toBe("Model: anthropic · sonnet");
   expect(host.querySelector('button[aria-label="Provider"]')).toBeNull();
   await click(chip());
-  expect(names("Provider")).toEqual(["anthropic", "grok", "Add or manage…"]);
+  expect(names("Provider")).toEqual(["anthropic", "grok"]);
   expect(names("Model")).toEqual(["sonnet", "opus"]);
   expect(pressed("Model")).toEqual(["sonnet"]);
-  await click(row("Provider", "Add or manage…"));
+  await click(manage());
   expect(calls).toEqual(["providers"]);
   expect(picker()).toBeNull();
 });
@@ -108,7 +109,7 @@ test("a config_option_update refreshes the picker; a provider that is gone falls
   await click(chip());
   await click(row("Provider", "grok"));
   await act(() => render(modelOption("anthropic/sonnet", [opt("anthropic", "sonnet")])));
-  expect(names("Provider")).toEqual(["anthropic", "Add or manage…"]);
+  expect(names("Provider")).toEqual(["anthropic"]);
   expect(names("Model")).toEqual(["sonnet"]);
   await click(chip());
 });
@@ -131,6 +132,32 @@ test("the search covers every provider and names each row's; Free only narrows t
   await type(search(), "paid");
   expect(names("Model")).toEqual([]);
   expect(picker()?.textContent).toContain("No model matches.");
+  await click(chip());
+});
+
+test("the provider filter matches the name and the id, leaves the models alone and Enter shows the first match", async () => {
+  const calls: string[] = [];
+  const work = { value: "deepseek-2/chat", name: "chat", description: "Work" };
+  await act(() => mount(calls)(modelOption("anthropic/sonnet", [opt("anthropic", "sonnet"), opt("deepseek", "chat"), work, opt("grok", "grok-4")])));
+  await click(chip());
+  const filter = document.querySelector<HTMLInputElement>('input[aria-label="Filter providers"]')!;
+  await type(filter, "deep");
+  expect(names("Provider")).toEqual(["deepseek", "Work"]);
+  expect(names("Model")).toEqual(["sonnet"]);
+  await type(filter, "work");
+  await key(filter, "Enter");
+  expect(pressed("Provider")).toEqual(["Work"]);
+  expect(names("Model")).toEqual(["chat"]);
+  expect(document.activeElement).toBe(search());
+  expect(calls).toEqual([]);
+  await type(filter, "nothing");
+  expect(names("Provider")).toEqual([]);
+  expect(picker()?.textContent).toContain("No provider matches.");
+  expect(manage()).not.toBeNull();
+  // Each opening starts with an empty filter.
+  await click(chip());
+  await click(chip());
+  expect(names("Provider")).toHaveLength(4);
   await click(chip());
 });
 
