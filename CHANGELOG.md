@@ -5,6 +5,28 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-30
+
+CLI 1.1.0 with Keryx Desktop 0.7.0. Scheduled tasks have their own screen in Keryx Desktop, can be agreed in a chat and can work on code, and nothing they prepare reaches GitHub without you. A new flow can be discussed before it is created. The documentation covers all of it: https://mrciphersmith.github.io/keryx/
+
+Before you update:
+
+- Update the CLI and Keryx Desktop together, and restart `keryx serve`: it sends the notification about a failed scheduled run to Telegram.
+- Run `keryx update` in a project to get the `flow-draft` and `condition-watch` skills there.
+- Schedules created before keep their stored text, also where quotes or line breaks were lost. Open **Edit** to correct it.
+- `keryx schedule list` and the confirmation card now show local time. They showed UTC.
+
+### Live check
+
+- Run by: <name>
+- Build: <keryx version and commit, Desktop version>
+- Result: <pass | fail: step N, what happened | skipped: why>
+
+Not checked at the release:
+
+- The schedule notifications were not sent through a real Telegram bot.
+- Publishing a review that a schedule prepared was not tried on GitHub: it needs a second account.
+
 ### Added
 
 - Discuss a new flow before it is created. The new skill `flow-draft` leads the talk: options first, then one question at a time, then arguments against the choice. The answers go into a draft that keryx also shows as a page, and `keryx flow init --draft <name>` creates the flow from it with its criteria frozen. A draft with an open question, no fact about the project, or a criterion nobody can check creates nothing.
