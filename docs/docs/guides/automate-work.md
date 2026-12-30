@@ -26,7 +26,7 @@ keryx schedule add --name pr-check --every "every 4 hours" \
   --tool gh.pr.list --tool gh.pr.checks --repo owner/name
 ```
 
-keryx shows a **confirmation card** with the next run times, the prompt, the model, the network access and every tool the run may use. Nothing is saved or installed until you confirm.
+keryx shows a **confirmation card** with the next run times in local time, the prompt, the model, the network access and every tool the run may use. Nothing is saved or installed until you confirm.
 
 ### Times
 
@@ -36,7 +36,7 @@ For one run, name one time: `tomorrow at 10:00`, `in 2 hours`, `next friday at 1
 
 ### When a run fails
 
-keryx tells you once, with a notification on this machine and, when Telegram is connected and `keryx serve` runs, a message there. It stays quiet until the schedule works again or fails for another kind of reason. `keryx schedule list` shows `FAILING` in the meantime.
+keryx tells you once, with a notification on this machine and, when Telegram is connected and `keryx serve` runs, a message there. It stays quiet until the schedule works again or fails for another kind of reason: a key that is refused after an outage is a second message. `keryx schedule list` shows `FAILING` in the meantime.
 
 To keep the work going when a provider is down or a key is refused, add a second model:
 
@@ -44,7 +44,7 @@ To keep the work going when a provider is down or a key is refused, add a second
 keryx schedule add ... --fallback-model <model> --fallback-provider <provider>
 ```
 
-The run starts again on that model, and the report says which one did the work. More in the [CLI reference](../cli-reference.md#schedule).
+The run starts again on that model, and the report, and the Schedules screen in Keryx Desktop, say which one did the work. More in the [CLI reference](../cli-reference.md#schedule).
 
 ### What an unattended run may do
 

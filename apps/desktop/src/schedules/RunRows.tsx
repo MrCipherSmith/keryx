@@ -28,6 +28,7 @@ export function RunRows({ runs, taskLabel, onReport, onContinue }: {
                 <span className="schedules-sub"> {[older.length ? `${older.length + 1} checks` : "", costText(run.usd), taskLabel?.(run)].filter(Boolean).join(" · ")}</span>
               </span>
               {older.length ? null : <span className="schedules-sub">{run.summary}</span>}
+              {run.fallback && !label.problem ? <span className="schedules-sub">Done by the second model, {run.fallback.model}</span> : null}
               {run.checkFailed ? <span className="field-error">The check script does not work: {run.checkFailed}</span> : null}
             </div>
             {older.length ? null : <Button size="sm" onClick={() => onReport(run)}>{report ? "Report" : "Details"}</Button>}

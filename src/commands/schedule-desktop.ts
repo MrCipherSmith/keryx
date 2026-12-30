@@ -217,6 +217,7 @@ async function runRow(root: string, record: TriggerRunRecord): Promise<DesktopSc
     ...(task?.refusal !== undefined ? { refusal: task.refusal } : {}),
     summary: line(summary !== undefined && summary.trim().length > 0 ? summary : detail),
     ...(task?.gate?.fallbackAt !== undefined ? { checkFailed: line(task.gate.reason ?? "the check failed") } : {}),
+    ...(task?.fallback !== undefined ? { fallback: { model: line(`${task.fallback.provider}/${task.fallback.model}`), reason: line(task.fallback.reason) } } : {}),
     ...(record.cost.recorded ? { usd: record.cost.usd } : {}),
     ...(task?.reportPath !== undefined ? { reportPath: cardSafe(task.reportPath) } : {}),
   };
