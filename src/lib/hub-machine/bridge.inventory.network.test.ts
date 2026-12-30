@@ -1,5 +1,5 @@
 import {expect,test} from 'bun:test';
-import {readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {readFileSync,rmSync,truncateSync,writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {allowAll,bridgeHarness,git,newFilePatch,wait} from './bridge.test-support';
 import {callRound,okReply,scriptedProvider} from '../../commands/agent.test-helpers';
@@ -36,8 +36,8 @@ test('a checkout changed between connections reaches Hub as a higher inventory v
  const committed=await wait(read,v=>v.connected&&v.inventory!.checkouts[0]!.headSha===head);
  expect(committed.inventory!.inventoryVersion).toBeGreaterThan(version);expect(committed.inventory!.checkouts[0]).toMatchObject({clean:true,available:true,agentProfiles:[{readiness:'ready'}]});
  await created(committed,'Committed checkout');
- // A dirty checkout after a restart is shown dirty at its real HEAD and still admits a session.
- await restart(started.bridge);writeFileSync(path.join(state.cwd,'untracked.txt'),'left behind\n');await restart(started.bridge);
+ // A dirty checkout after a restart is shown dirty at its real HEAD and still admits a session, here above the former 20 MiB snapshot limit.
+ await restart(started.bridge);writeFileSync(path.join(state.cwd,'untracked.txt'),Buffer.alloc(21*1024*1024,1));await restart(started.bridge);
  const dirty=await wait(read,v=>v.connected&&v.inventory!.checkouts[0]!.clean===false);
  expect(dirty.inventory!.inventoryVersion).toBeGreaterThan(committed.inventory!.inventoryVersion);expect(dirty.inventory!.checkouts[0]).toMatchObject({headSha:head,clean:false,available:true,agentProfiles:[{readiness:'ready',reason:'none'}]});
  await created(dirty,'Dirty checkout');
@@ -49,7 +49,7 @@ test('a checkout changed between connections reaches Hub as a higher inventory v
 
 test('an edited checkout over the snapshot quota is reported unavailable, and becomes available once it fits',async()=>{
  const state=await local();const large=path.join(state.cwd,'large.bin');
- writeFileSync(large,Buffer.alloc(SNAPSHOT_QUOTA.bytes+1,1));
+ writeFileSync(large,'');truncateSync(large,SNAPSHOT_QUOTA.bytes+1); // Sparse: the size counts, no disk is used.
  const started=await startBridge(state,{inventoryIntervalMs:200},scriptedProvider([okReply]));
  const read=()=>get<MachineView>(`/hub/v2/machines/${state.machine.machineId}`);
  const over=await wait(read,v=>v.connected&&v.inventory!==null);

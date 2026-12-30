@@ -4,12 +4,15 @@ import path from 'node:path';
 import { withoutGitDiscoveryOverrides } from '../git-env';
 import { parsePatchTargets } from '../patch-risk';
 import { safeHubPath } from '../../hub/git-delivery';
-import { canonicalDigest, type Control, type ProtocolResult } from '../../remote-control/protocol';
+import type { Control, ProtocolResult } from '../../remote-control/protocol';
 import { redactSensitiveText } from '../../security/redact';
-import { SNAPSHOT_QUOTA, captureBaseline, verifyBaseline, type WorkspaceBaseline } from './checkout-lease';
+import { SNAPSHOT_QUOTA, captureBaseline, verifyBaseline, type SnapshotQuota, type WorkspaceBaseline } from './checkout-lease';
 import { MachineError, machineFailure } from './errors';
 import { isMetaprojectManagedPath } from '../metaproject-gitignore';
 import type { EffectRefusal } from '../../session/host-types';
+/** Whether a file is the same in two captures; cheap, because it runs over every file of a large checkout after each tool call. */
+const sameCapture = (before: WorkspaceBaseline['files'][string] | undefined, after: WorkspaceBaseline['files'][string] | undefined): boolean =>
+    before?.hash === after?.hash && before?.mode === after?.mode && before?.symlink === after?.symlink;
 function safeEffectPath(cwd: string, relative: string): void {
     let current = realpathSync(cwd);
     const parts = relative.split('/');
@@ -59,7 +62,7 @@ export function validateOwnedEffectPaths(cwd: string, paths: readonly string[]):
         safeHubPath(candidate); safeEffectPath(cwd, candidate); visiblePatchPath(cwd, candidate);
     }
 }
-export function createOwnedWorkspace(cwd: string, assertOwnership: () => void = () => { }, initial?: WorkspaceBaseline) {
+export function createOwnedWorkspace(cwd: string, assertOwnership: () => void = () => { }, initial?: WorkspaceBaseline, quota: SnapshotQuota = SNAPSHOT_QUOTA) {
     let owned = initial ?? captureBaseline(cwd, { requireClean: true }), start = owned, conflict = false;
     const aliases = new Set([owned.digest]);
     if (initial && !verifyBaseline(cwd, initial))
@@ -130,7 +133,7 @@ export function createOwnedWorkspace(cwd: string, assertOwnership: () => void = 
                         throw new MachineError('invalid-arguments');
                     // A patch that could take the snapshot over its quota is refused now; afterwards its write could not be measured.
                     const growth = patchGrowthBound(input.patch), usage = current.usage;
-                    if (growth !== undefined && usage !== undefined && (usage.bytes + growth > SNAPSHOT_QUOTA.bytes || usage.entries + targets.filter(target => !(target.path in current.files)).length > SNAPSHOT_QUOTA.entries))
+                    if (growth !== undefined && usage !== undefined && (usage.bytes + growth > quota.bytes || usage.entries + targets.filter(target => !(target.path in current.files)).length > quota.entries))
                         throw new MachineError('quota-exceeded');
                 }
                 if (toolName === 'rewind_restore') {
@@ -190,7 +193,7 @@ export function createOwnedWorkspace(cwd: string, assertOwnership: () => void = 
                 const after = captureBaseline(cwd, { requireClean: false });
                 if (after.head !== effect.before.head || after.indexDigest !== effect.before.indexDigest)
                     throw new MachineError('workspace-conflict');
-                const changed = [...new Set([...Object.keys(effect.before.files), ...Object.keys(after.files)])].filter(file => canonicalDigest(effect.before.files[file] ?? null) !== canonicalDigest(after.files[file] ?? null));
+                const changed = [...new Set([...Object.keys(effect.before.files), ...Object.keys(after.files)])].filter(file => !sameCapture(effect.before.files[file], after.files[file]));
                 if (changed.some(file => !effect.paths.has(file)) || (result.isError && changed.length))
                     throw new MachineError('workspace-conflict');
                 owned = after;
@@ -206,7 +209,7 @@ export function createOwnedWorkspace(cwd: string, assertOwnership: () => void = 
             const changes: Control['ResultUpload']['changes'] = [];
             let bytes = 0;
             for (const file of [...new Set([...Object.keys(start.files), ...Object.keys(owned.files)])].sort()) {
-                if (canonicalDigest(start.files[file] ?? null) === canonicalDigest(owned.files[file] ?? null))
+                if (sameCapture(start.files[file], owned.files[file]))
                     continue;
                 safeHubPath(file);
                 const entry = owned.files[file];

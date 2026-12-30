@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A session started from the Hub now works in a large checkout. The limit was 10,000 files or 20 MiB, so the checkout was reported as `checkout-unavailable`; it is now 50,000 files or 2 GiB, and files that did not change are not read again at every step. The limit for the changes a session sends to the Hub stays at 5,000 files and 20 MiB.
+
 ## [1.1.0] - 2026-12-30
 
 CLI 1.1.0 with Keryx Desktop 0.7.0. Scheduled tasks have their own screen in Keryx Desktop, can be agreed in a chat and can work on code, and nothing they prepare reaches GitHub without you. A new flow can be discussed before it is created. The documentation covers all of it: https://mrciphersmith.github.io/keryx/

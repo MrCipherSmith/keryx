@@ -2,7 +2,7 @@ import { withoutGitDiscoveryOverrides } from '../git-env';
 import { MachineError } from './errors';
 import { isMetaprojectManagedPath } from '../metaproject-gitignore';
 import { createHash, randomUUID } from 'node:crypto';
-import { constants, closeSync, fstatSync, existsSync, fsyncSync, lstatSync, openSync, readFileSync, readlinkSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
+import { constants, closeSync, fstatSync, existsSync, fsyncSync, lstatSync, openSync, readFileSync, readSync, readlinkSync, realpathSync, unlinkSync, writeFileSync, type BigIntStats } from 'node:fs';
 import path from 'node:path';
 function git(cwd: string, args: string[]): Buffer { const r = Bun.spawnSync(['git', '--no-optional-locks', '-C', cwd, ...args],{env:withoutGitDiscoveryOverrides(process.env)}); if (r.exitCode !== 0)
     throw new MachineError('invalid-checkout'); return Buffer.from(r.stdout); }
@@ -79,7 +79,8 @@ export interface WorkspaceBaseline {
     matchesCommit?: boolean;
 }
 /** The bounded provenance snapshot: beyond either limit a capture refuses with quota-exceeded. */
-export const SNAPSHOT_QUOTA={bytes:20*1024*1024,entries:10000} as const;
+export const SNAPSHOT_QUOTA={bytes:2*1024*1024*1024,entries:50_000} as const;
+export type SnapshotQuota = { readonly bytes: number; readonly entries: number };
 const GIT_OPERATION_MARKERS = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-apply', 'rebase-merge', 'index.lock'];
 const operationMarked = (admin: string): boolean => GIT_OPERATION_MARKERS.some(p => existsSync(path.join(admin, p)));
 const gitOperationActive = (cwd: string): boolean => operationMarked(git(cwd, ['rev-parse', '--absolute-git-dir']).toString().trim());
@@ -108,34 +109,86 @@ function committedObjects(cwd: string, head: string): Map<string, CommittedObjec
     }
     return objects;
 }
-function matchesBlob(object: CommittedObject | undefined, mode: string, bytes: Buffer): boolean {
-    if (object?.mode !== mode)
-        return false;
-    const hash = createHash(object.id.length === 40 ? 'sha1' : 'sha256');
-    return hash.update(`blob ${bytes.length}\0`).update(bytes).digest('hex') === object.id;
-}
 const snapshotNames = (cwd: string, untracked: string[]): string[] => [...new Set([...git(cwd, ['ls-files', '-z', '--cached']).toString().split('\0').filter(Boolean), ...untracked])].sort();
-const overQuota = (bytes: number, entries: number): boolean => bytes > SNAPSHOT_QUOTA.bytes || entries >= SNAPSHOT_QUOTA.entries;
+type SnapshotPath = { name: string; file: string; stat?: BigIntStats };
 /**
- * Refuses with quota-exceeded where {@link captureBaseline} would, from file sizes alone. For an edited checkout, whose
- * capture with `requireClean` stops at checkout-dirty before it measures anything.
+ * Every path of the snapshot in order, checked to stay inside the checkout and measured from file sizes alone; `stat` is absent
+ * for a deleted file. The one place that decides what a snapshot may hold, so an inventory and a capture refuse alike.
  */
-export function assertSnapshotFits(cwd: string): void {
-    let total = 0, entries = 0;
-    for (const name of snapshotNames(cwd, untrackedNames(cwd))) {
-        const file = path.join(cwd, name);
-        const stat = existsSync(file) ? lstatSync(file) : undefined;
-        if (stat?.isFile()) {
-            total += stat.size;
-            if (overQuota(total, entries))
+function* snapshotPaths(cwd: string, names: string[], quota: SnapshotQuota): Generator<SnapshotPath, void> {
+    if (names.length > quota.entries)
+        throw new MachineError('quota-exceeded');
+    const root = realpathSync(cwd), inside = (target: string): boolean => target === root || target.startsWith(root + path.sep);
+    // Resolved once per walk: thousands of files share a few folders.
+    const folders = new Map<string, boolean>();
+    let bytes = 0;
+    for (const name of names) {
+        if (name.split('/').includes('..') || path.isAbsolute(name))
+            throw new MachineError('unsafe-workspace-path');
+        const file = path.join(root, name), folder = path.dirname(file);
+        let present = folders.get(folder);
+        if (present === undefined) {
+            present = existsSync(folder);
+            if (present && !inside(realpathSync(folder)))
+                throw new MachineError('unsafe-workspace-path');
+            folders.set(folder, present);
+        }
+        const stat = present ? lstatSync(file, { bigint: true, throwIfNoEntry: false }) : undefined;
+        if (stat === undefined || (stat.isSymbolicLink() && !existsSync(file))) {
+            yield { name, file };
+            continue;
+        }
+        if (stat.isSymbolicLink()) {
+            if (!inside(realpathSync(file)))
+                throw new MachineError('unsafe-workspace-path');
+        }
+        else if (!stat.isFile())
+            throw new MachineError('unsupported-workspace-file');
+        else {
+            bytes += Number(stat.size);
+            if (bytes > quota.bytes)
                 throw new MachineError('quota-exceeded');
         }
-        entries++;
+        yield { name, file, stat };
     }
 }
+/** Refuses where {@link captureBaseline} of the same files would, without reading any content. */
+export function assertSnapshotFits(cwd: string, quota: SnapshotQuota = SNAPSHOT_QUOTA): void {
+    for (const _ of snapshotPaths(cwd, snapshotNames(cwd, untrackedNames(cwd)), quota)) { /* measured by the walk */ }
+}
+type FileHash = { fingerprint: string; hash: string; blob?: string };
+/**
+ * Content hashes of the last capture per checkout. A session captures several times around every tool call, and reading a large
+ * checkout again each time would stop the daemon for seconds. As Git's index does, a file counts as unchanged while its identity,
+ * size, mode, mtime and ctime are; ctime cannot be set back by a program that edits a file.
+ */
+const capturedHashes = new Map<string, Map<string, FileHash>>();
+/** A file changed this recently may change again within the same timestamp, so its hash is not reused. */
+const SETTLED_MS = 2000;
+const fingerprintOf = (stat: BigIntStats): string => [stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
+/** Hashes the raw bytes in pieces, never holding a whole file; `reusable` only when the file was settled and did not change meanwhile. */
+function hashFile(file: string, buffer: Buffer, blobAlgorithm: 'sha1' | 'sha256' | undefined): { value: FileHash; reusable: boolean } {
+    const started = Date.now(), fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+        const stat = fstatSync(fd, { bigint: true }), fingerprint = fingerprintOf(stat);
+        const hash = createHash('sha256'), blob = blobAlgorithm && createHash(blobAlgorithm).update(`blob ${stat.size}\0`);
+        for (let read = readSync(fd, buffer); read > 0; read = readSync(fd, buffer)) {
+            const chunk = buffer.subarray(0, read);
+            hash.update(chunk);
+            blob?.update(chunk);
+        }
+        const reusable = fingerprintOf(fstatSync(fd, { bigint: true })) === fingerprint && Number(stat.ctimeMs) < started - SETTLED_MS;
+        return { value: { fingerprint, hash: hash.digest('hex'), ...(blob ? { blob: blob.digest('hex') } : {}) }, reusable };
+    }
+    finally {
+        closeSync(fd);
+    }
+}
+const blobAlgorithmOf = (object: CommittedObject): 'sha1' | 'sha256' => object.id.length === 40 ? 'sha1' : 'sha256';
 export function captureBaseline(cwd: string, options: {
     requireClean: boolean;
     verifyCommitContents?: boolean;
+    quota?: SnapshotQuota;
 }): WorkspaceBaseline {
     const head = currentCheckoutHead(cwd);
     if (gitOperationActive(cwd))
@@ -143,44 +196,46 @@ export function captureBaseline(cwd: string, options: {
     const untracked = untrackedNames(cwd);
     if (options.requireClean && (trackedChanges(cwd) || untracked.length))
         throw new MachineError('checkout-dirty');
-    const names = snapshotNames(cwd, untracked);
+    const paths = [...snapshotPaths(cwd, snapshotNames(cwd, untracked), options.quota ?? SNAPSHOT_QUOTA)];
     // Git status can hide working bytes via index flags and clean/smudge filters. Full-file upload needs the raw bytes.
     const committed = options.verifyCommitContents && untracked.length === 0 ? committedObjects(cwd, head) : undefined;
     let matchesCommit = committed !== undefined;
     const entries: unknown[] = [];
     const files:WorkspaceBaseline['files']={};
+    const root = realpathSync(cwd), known = capturedHashes.get(root), captured = new Map<string, FileHash>();
+    const buffer = Buffer.allocUnsafe(1024 * 1024);
     let total = 0;
-    for (const name of names) {
-        if (name.split('/').includes('..') || path.isAbsolute(name))
-            throw new MachineError('unsafe-workspace-path');
-        const file = path.join(cwd, name);
-        if (!existsSync(file)) {
+    for (const { name, file, stat } of paths) {
+        if (!stat) {
             entries.push([name, 'deleted']);
             matchesCommit = false;
             continue;
         }
-        const resolved = realpathSync(file);
-        if (!resolved.startsWith(realpathSync(cwd) + path.sep))
-            throw new MachineError('unsafe-workspace-path');
-        const stat = lstatSync(file);
+        const mode = Number(stat.mode) & 0o777, object = committed?.get(name);
         if (stat.isSymbolicLink()) {
             const link = readlinkSync(file, {encoding:'buffer'});
             const target = link.toString();
-            entries.push([name, 'symlink', target]);files[name]={mode:stat.mode&0o777,hash:'symlink',symlink:target};
-            if (matchesCommit)
-                matchesCommit = matchesBlob(committed!.get(name), '120000', link);
+            entries.push([name, 'symlink', target]);files[name]={mode,hash:'symlink',symlink:target};
+            matchesCommit &&= object?.mode === '120000' && createHash(blobAlgorithmOf(object)).update(`blob ${link.length}\0`).update(link).digest('hex') === object.id;
             continue;
         }
-        if (!stat.isFile())
-            throw new MachineError('unsupported-workspace-file');
-        total += stat.size;
-        if (overQuota(total, entries.length))
-            throw new MachineError('quota-exceeded');
-        const bytes = readFileSync(file);
-        const hash=createHash('sha256').update(bytes).digest('hex');files[name]={mode:stat.mode&0o777,hash};entries.push([name,stat.mode&0o777,hash]);
-        if (matchesCommit)
-            matchesCommit = matchesBlob(committed!.get(name), stat.mode & 0o111 ? '100755' : '100644', bytes);
+        total += Number(stat.size);
+        const algorithm = object && blobAlgorithmOf(object), old = known?.get(name);
+        let value: FileHash;
+        if (old?.fingerprint === fingerprintOf(stat) && (algorithm === undefined || old.blob !== undefined)) {
+            value = old;
+            captured.set(name, old);
+        }
+        else {
+            const read = hashFile(file, buffer, algorithm);
+            value = read.value;
+            if (read.reusable)
+                captured.set(name, value);
+        }
+        files[name]={mode,hash:value.hash};entries.push([name,mode,value.hash]);
+        matchesCommit &&= object?.mode === (mode & 0o111 ? '100755' : '100644') && value.blob === object.id;
     }
+    capturedHashes.set(root, captured);
     const index=git(cwd,['diff','--cached','--binary']);return {head,files,usage:{bytes:total,entries:entries.length},indexDigest:createHash('sha256').update(index).digest('hex'),digest:createHash('sha256').update(JSON.stringify([head,index.toString(),entries])).digest('hex'),
         ...(options.verifyCommitContents ? {matchesCommit: matchesCommit && committed?.size === entries.length && index.length === 0} : {})};
 }

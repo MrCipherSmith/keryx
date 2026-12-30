@@ -297,7 +297,8 @@ Every action, its pins and every refusal code are in the
   profile cannot be widened remotely. A confirmation that needs the machine's own
   terminal cannot be answered in the web.
 - **Headless checkout limits.** Starting a new headless session requires a
-  workspace snapshot within 10,000 entries and 20 MiB. A headless session
+  workspace snapshot within 50,000 files and 2 GiB; ignored files do not
+  count. A headless session
   cannot take over another serve checkout lease. The same Hub also prevents
   its interactive and headless sessions from claiming the same mapped checkout.
   Forking requires a separate clean checkout.
