@@ -52,7 +52,7 @@ git ignores its folder. Never commit the package to a side branch, edit
 
 Spend, confirmations, signatures and gate outcomes across flows:
 `keryx governance report`. Recurring or one-off unattended agent turns:
-`keryx schedule add|list|show|pause|resume|run|remove`.
+`keryx schedule add|edit|list|show|pause|resume|run|remove`.
 
 ## Entry
 
