@@ -142,6 +142,16 @@ async function writeRawStore(projectRoot: string, entries: readonly Record<strin
   );
 }
 
+/** The entry with its signature over exactly this content. Throws on a malformed entry or a missing key. */
+function signedEntry(entry: Record<string, unknown>): StoredScheduleEntry {
+  const { confirmedHash: _ignored, ...content } = entry;
+  const problems = triggerEntryProblems(content);
+  if (problems.length > 0) throw new Error(`schedule refused: ${problems.join("; ")}`);
+  const key = ensureScheduleKey();
+  if (!key.ok) throw new Error(`schedule refused: ${key.reason}`);
+  return { ...content, confirmedHash: scheduleMac(key.key, scheduleContentCanonical(content)) } as StoredScheduleEntry;
+}
+
 /**
  * Add a confirmed schedule. Refuses a malformed entry, and refuses a name already in the store.
  * `confirmedHash` is computed HERE from the exact entry being stored, so a caller
@@ -149,12 +159,7 @@ async function writeRawStore(projectRoot: string, entries: readonly Record<strin
  * HMAC keyed by this machine's schedule key (`./schedule-key.ts`), which is created on first use.
  */
 export async function addConfirmedSchedule(projectRoot: string, entry: Record<string, unknown>): Promise<StoredScheduleEntry> {
-  const { confirmedHash: _ignored, ...content } = entry;
-  const problems = triggerEntryProblems(content);
-  if (problems.length > 0) throw new Error(`schedule refused: ${problems.join("; ")}`);
-  const key = ensureScheduleKey();
-  if (!key.ok) throw new Error(`schedule refused: ${key.reason}`);
-  const stored = { ...content, confirmedHash: scheduleMac(key.key, scheduleContentCanonical(content)) } as StoredScheduleEntry;
+  const stored = signedEntry(entry);
   await withStoreLock(projectRoot, async () => {
     const entries = await readRawStore(projectRoot);
     if (entries.some((e) => e["name"] === stored.name)) {
@@ -163,6 +168,37 @@ export async function addConfirmedSchedule(projectRoot: string, entry: Record<st
     await writeRawStore(projectRoot, [...entries, stored]);
   });
   return stored;
+}
+
+/**
+ * Replace a stored schedule with a newly confirmed version of itself, signed again. `previousHash` is
+ * the version the operator's card was drawn from: when the store holds another one, nothing is written.
+ * Pause state is not content, so it is kept. Returns the replaced entry, for {@link putBackSchedule}.
+ */
+export async function replaceConfirmedSchedule(
+  projectRoot: string,
+  previousHash: string,
+  entry: Record<string, unknown>,
+): Promise<{ readonly stored: StoredScheduleEntry; readonly previous: Record<string, unknown> }> {
+  const signed = signedEntry(entry);
+  return withStoreLock(projectRoot, async () => {
+    const entries = await readRawStore(projectRoot);
+    const index = entries.findIndex((e) => e["name"] === signed.name);
+    const previous = entries[index];
+    if (previous === undefined) throw new Error(`no schedule named "${signed.name}" — it was removed after the card was shown`);
+    if (previous["confirmedHash"] !== previousHash) throw new Error(`schedule "${signed.name}" changed after the card was shown — nothing was written, start the edit again`);
+    const stored = { ...signed, ...(previous["enabled"] !== undefined ? { enabled: previous["enabled"] } : {}) } as StoredScheduleEntry;
+    await writeRawStore(projectRoot, entries.map((e, i) => (i === index ? stored : e)));
+    return { stored, previous };
+  });
+}
+
+/** Undo {@link replaceConfirmedSchedule} when the timer could not follow it. */
+export async function putBackSchedule(projectRoot: string, previous: Record<string, unknown>): Promise<void> {
+  await withStoreLock(projectRoot, async () => {
+    const entries = await readRawStore(projectRoot);
+    await writeRawStore(projectRoot, entries.map((e) => (e["name"] === previous["name"] ? previous : e)));
+  });
 }
 
 /** Set `enabled` on one stored schedule. Content (and so the hash) is unchanged. Returns false when absent. */

@@ -172,6 +172,7 @@ export function scheduleActions(item: TriggerEntryView): ShellViewAction[] {
   return [
     item.entry.enabled ? action("Pause", `/schedules pause ${name}`) : action("Resume", `/schedules resume ${name}`),
     ...(item.entry.enabled ? [run] : []),
+    action("Edit", `/schedule edit ${name}`),
     action("Delete", `/schedules delete ${name}`, `Delete schedule ${name}? This uninstalls its timer and removes the entry.`),
   ];
 }
@@ -278,6 +279,14 @@ export async function runSchedule(host: ShellCommandHost, args: string): Promise
   const confirmed = /^confirmed(\s|$)/.test(trimmed);
   const raw = confirmed ? trimmed.replace(/^confirmed\s*/, "") : trimmed;
   if (raw.length === 0) return viewOutcome(await scheduleFormView(host));
+  const editing = /^edit\s+(\S+)$/.exec(raw)?.[1];
+  if (editing !== undefined) {
+    try {
+      return viewOutcome(await scheduleFormView(host, editing));
+    } catch (error) {
+      return refusal(`/schedule edit: ${errorText(error)}`);
+    }
+  }
   const shellLine = toShellScheduleLine(raw);
   if ("error" in shellLine) return refusal(`/schedule: ${shellLine.error}`);
   const lines: string[] = [];
@@ -305,7 +314,7 @@ export async function runSchedule(host: ShellCommandHost, args: string): Promise
   const command = `/schedule confirmed ${shellLine.line}`;
   const confirm = card.join("\n");
   // The card is the question: a client that cannot ask reads the text and runs `command` itself.
-  return { text: `${confirm}\n\nNothing is created yet. To create it, run:\n${command}\n`, confirmAction: { label: "Confirm", confirm, command } };
+  return { text: `${confirm}\n\n${raw.startsWith("edit ") ? "Nothing is changed yet. To change it, run:" : "Nothing is created yet. To create it, run:"}\n${command}\n`, confirmAction: { label: "Confirm", confirm, command } };
 }
 
 // ---------------------------------------------------------------------------

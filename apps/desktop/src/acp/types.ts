@@ -86,7 +86,7 @@ export interface ViewRow {
 export interface ViewField {
   id: string;
   label: string;
-  kind: "text" | "secret" | "choice" | "toggle" | "number" | "time" | (string & {});
+  kind: "text" | "multiline" | "secret" | "choice" | "toggle" | "number" | "time" | (string & {});
   options?: Array<string | { value: string; label?: string }>;
   value?: string | boolean | null;
   /** A hint shown while a text field is empty. */

@@ -586,7 +586,7 @@ async function runAgentTask(
       cost: { recorded: false, reason: "the run was refused before any model call" },
       agentTask: { runId: `once-${startedAt.getTime().toString(36)}`, refusal: "one-time-passed" },
     });
-    await takeDownTimer(projectRoot, name, overrides.host);
+    await takeDownTimer(projectRoot, entry, overrides.host);
     return;
   }
   let result;
@@ -609,7 +609,7 @@ async function runAgentTask(
       const runId = `crash-${startedAt.getTime().toString(36)}`;
       await settleFailureNotice(projectRoot, entry, { runId, outcome: "failed", problem: { kind: "crash", text: message } }, overrides.failureNotice);
     }
-    if (due) await takeDownTimer(projectRoot, name, overrides.host);
+    if (due) await takeDownTimer(projectRoot, entry, overrides.host);
     return;
   }
   const line = `keryx trigger run ${name}: ${result.outcome} — ${result.detail}`;
@@ -626,7 +626,7 @@ async function runAgentTask(
     cost: result.cost,
     agentTask: { ...result.agentTask, ...(failureNotice !== undefined ? { failureNotice } : {}) },
   });
-  if (due) await takeDownTimer(projectRoot, name, overrides.host);
+  if (due) await takeDownTimer(projectRoot, entry, overrides.host);
 }
 
 /** What went wrong with a finished run, or `undefined` when nothing the operator must hear about did. */
@@ -642,9 +642,9 @@ function problemOf(result: AgentTaskResult, once: boolean): ScheduleProblem | un
 }
 
 /** The one run of a one-time schedule is over: its timer goes, its entry and report stay. */
-async function takeDownTimer(projectRoot: string, name: string, host: ScheduleHost | undefined): Promise<void> {
+async function takeDownTimer(projectRoot: string, { name, fire }: TriggerEntry, host: ScheduleHost | undefined): Promise<void> {
   try {
-    await finishOneTimeSchedule(projectRoot, name, host);
+    if (fire.kind === "schedule") await finishOneTimeSchedule(projectRoot, name, fire.once, host);
   } catch (error) {
     // Harmless: a timer left behind fires in a year and is refused as too late.
     console.error(`keryx trigger run ${name}: the one-time timer could not be removed (${error instanceof Error ? error.message : String(error)}); \`keryx schedule remove ${name}\` does it`);

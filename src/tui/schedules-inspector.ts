@@ -143,6 +143,7 @@ export function overviewLines(item: TriggerEntryView, now: Date, install: Instal
   } else if (task !== undefined) {
     lines.push(
       `runner     ${task.dispatch.provider}/${task.dispatch.model}`,
+      ...(task.dispatch.effort !== undefined ? [`effort     ${task.dispatch.effort}`] : []),
       ...(task.dispatch.fallback !== undefined ? [`fallback   ${task.dispatch.fallback.provider}/${task.dispatch.fallback.model} (when the runner does not answer or its key is refused)`] : []),
       `mode       ${task.dispatch.permissionMode} (${scheduleModeNote(task.dispatch.permissionMode)})`,
       `cost       reported in every run, never a limit; ${task.dispatch.ceilingUsd === undefined ? "no ceiling" : `ceiling $${task.dispatch.ceilingUsd} is informational`}; max ${task.dispatch.maxSeconds}s per run`,

@@ -228,7 +228,7 @@ describe("/schedule form", () => {
 
   test("cadence is a selector whose values are the ones the shell's parser accepts", async () => {
     const form = viewOf(await run(modelHost("claude-x"), "schedule")).form;
-    expect(valuesOf(fieldOf(form, "repeat")?.options)).toEqual(["minutes", "hours", "daily", "weekdays", "cron"]);
+    expect(valuesOf(fieldOf(form, "repeat")?.options)).toEqual(["minutes", "hours", "daily", "weekdays", "once", "cron"]);
     expect(valuesOf(fieldOf(form, "minutes")?.options)).toEqual(["5", "6", "10", "12", "15", "20", "30"]); // what parseCadence accepts (its refusal text lists only 5,10,15,20,30)
     expect(valuesOf(fieldOf(form, "hours")?.options)).toEqual(["1", "2", "3", "4", "6", "8", "12"]);
     expect(fieldOf(form, "minutes")?.showWhen).toEqual({ field: "repeat", equals: ["minutes"] });
@@ -429,13 +429,13 @@ describe("/schedules", () => {
         },
       }) as never;
     const active = scheduleActions(local(true));
-    expect(active.map((item) => item.command)).toEqual(["/schedules pause check", "/schedules run check", "/schedules delete check"]);
+    expect(active.map((item) => item.command)).toEqual(["/schedules pause check", "/schedules run check", "/schedule edit check", "/schedules delete check"]);
     expect(active[1]?.confirm).toContain("Permission mode trust");
     expect(active[1]?.confirm).toContain("cost is reported, not limited");
-    expect(active[2]?.confirm).toContain("Delete schedule check");
+    expect(active[3]?.confirm).toContain("Delete schedule check");
     const paused = scheduleActions(local(false));
-    expect(paused.map((item) => item.command)).toEqual(["/schedules resume check", "/schedules delete check"]);
-    expect(paused[1]?.confirm).toBeDefined();
+    expect(paused.map((item) => item.command)).toEqual(["/schedules resume check", "/schedule edit check", "/schedules delete check"]);
+    expect(paused[2]?.confirm).toBeDefined();
   });
 
   test("the subcommands refuse an unknown schedule, a missing name and an event trigger", async () => {
@@ -535,7 +535,7 @@ describe("/schedule", () => {
     const host = scheduleHost(root, unitDir);
     const form = viewOf(await run(host, "schedule"));
     expect(form.form?.submit).toContain("/schedule --name {name}");
-    expect(form.form?.fields.map((field) => field.id)).toEqual(["name", "repeat", "minutes", "hours", "at", "cron", "provider", "model:anthropic", "mode", "rateIn", "rateOut", "ceiling", "prompt"]);
+    expect(form.form?.fields.map((field) => field.id)).toEqual(["name", "repeat", "minutes", "hours", "at", "when", "cron", "provider", "model:anthropic", "effort:anthropic:0", "mode", "rateIn", "rateOut", "ceiling", "prompt"]);
 
     expect(form.form?.submitLabel).toBe("Create");
 
@@ -566,6 +566,8 @@ describe("/schedule", () => {
       const every = /--every ("[^"]*"|\S+)/.exec(converted.line)?.[1]?.replace(/"/g, "") ?? "";
       expect(parseCadence(every).ok).toBe(true);
     }
+    expect(toShellScheduleLine('--name a --repeat once --when "2027-01-05 10:00" --cron "" -- x')).toEqual({ line: '--name a --every "once 2027-01-05 10:00" -- x' });
+    expect(toShellScheduleLine('--name a --repeat once --when "" --cron "" -- x')).toEqual({ error: "When is required" });
     expect(toShellScheduleLine("--name a --repeat daily -- x")).toEqual({ error: "At (HH:MM) is required" });
     // A hand-typed line, `--cron` included, is the shell's own and is left alone.
     const typed = '--name a --cron "0 9 * * *" --rates 1,2 -- x';
@@ -615,6 +617,46 @@ describe("/schedule", () => {
     expect(detail.body).toMatch(/mode\s+auto \(/);
   });
 
+  test("the form keeps a prompt of several lines with quotes and apostrophes, and Edit opens it filled in and changes only what differs", async () => {
+    const root = project();
+    const host = scheduleHost(root, tempDir("keryx-acp-schedule-units-"));
+    const prompt = `Don't miss "urgent" PRs.\n\n- list them -- newest first\n- say who's waiting`;
+    const draft = (await run(host, "schedule", `--name check --repeat hours --hours 4 --at  --provider anthropic --model claude-x --mode trust --rate-in  --rate-out  --ceiling  -- ${prompt}`)).confirmAction!;
+    expect(draft.confirm).toContain(`prompt:\n  | Don't miss "urgent" PRs.\n  | \n  | - list them -- newest first`);
+    await run(host, "schedule", draft.command.replace("/schedule ", ""));
+    const stored = () => loadTriggersConfig(root).triggers.find((t) => t.name === "check")!;
+    expect(stored().action).toMatchObject({ prompt });
+
+    const row = viewOf(await run(host, "schedules")).rows.find((candidate) => candidate.id === "check");
+    expect(row?.actions.map((a) => a.command)).toContain("/schedule edit check");
+    const form = viewOf(await run(host, "schedule", "edit check")).form!;
+    const valueOf = (id: string) => form.fields.find((field) => field.id === id)?.value;
+    expect([valueOf("repeat"), valueOf("hours"), valueOf("mode"), valueOf("prompt")]).toEqual(["hours", "4", "trust", prompt]);
+    expect(form.fields.map((field) => field.id)).not.toContain("name");
+    expect(form.submit).toStartWith("/schedule edit check --repeat");
+
+    const edit = (await run(host, "schedule", `edit check --repeat minutes --minutes 30 --provider anthropic --model claude-x --mode trust --ceiling  -- ${prompt}`)).confirmAction!;
+    expect(edit.confirm).toContain("+ cadence: */30 * * * *");
+    expect(edit.confirm).not.toContain("urgent");
+    expect((await run(host, "schedule", edit.command.replace("/schedule ", ""))).text).toContain('"check" changed (cadence)');
+    expect(stored().fire).toEqual({ kind: "schedule", cron: "*/30 * * * *" });
+    expect(stored().action).toMatchObject({ prompt });
+    // One time opens as one time, and saving it unchanged is no change.
+    const once = (await run(host, "schedule", `edit check --repeat once --when "in 3 days" -- ${prompt}`)).confirmAction!;
+    await run(host, "schedule", once.command.replace("/schedule ", ""));
+    const fields = viewOf(await run(host, "schedule", "edit check")).form!.fields;
+    const when = fields.find((field) => field.id === "when")?.value;
+    expect(fields.find((field) => field.id === "repeat")?.value).toBe("once");
+    expect(stored().fire).toMatchObject({ once: String(when).replace(" ", "T") });
+    expect((await run(host, "schedule", `edit check --repeat once --when "${when}" --cron "" -- ${prompt}`)).text).toContain("nothing changes");
+    expect((await run(host, "schedule", "edit nobody")).refused).toBe(true);
+  });
+
+  test("an emptied optional field clears the stored one on an edit, and is only left out on a creation", () => {
+    expect(toShellScheduleLine("edit a --repeat hours --hours 4 --effort  --ceiling  -- x")).toEqual({ line: 'edit a --no-effort --no-ceiling --every "every 4 hours" -- x' });
+    expect(toShellScheduleLine("--name a --repeat hours --hours 4 --effort  --ceiling  -- x")).toEqual({ line: '--name a --every "every 4 hours" -- x' });
+  });
+
   test("giving only one of the two rates is refused; both empty is fine", () => {
     const one = toShellScheduleLine("--name a --repeat hours --hours 4 --rate-in 3 --rate-out -- x");
     expect("error" in one && one.error).toContain("both Input $/1M and Output $/1M");
@@ -638,8 +680,8 @@ describe("/schedule", () => {
     expect((await readdir(unitDir)).length).toBeGreaterThan(0);
     const listed = viewOf(await run(host, "schedules"));
     const row = listed.rows.find((candidate) => candidate.id === "check");
-    expect(row?.actions.map((item) => item.command)).toEqual(["/schedules pause check", "/schedules run check", "/schedules delete check"]);
-    expect(row?.actions[2]?.confirm).toContain("Delete schedule check");
+    expect(row?.actions.map((item) => item.command)).toEqual(["/schedules pause check", "/schedules run check", "/schedule edit check", "/schedules delete check"]);
+    expect(row?.actions[3]?.confirm).toContain("Delete schedule check");
 
     const bad = await run(host, "schedule", "--every nonsense");
     expect(bad.refused).toBe(true);

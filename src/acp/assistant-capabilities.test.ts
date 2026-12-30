@@ -50,7 +50,7 @@ describe("operator cards", () => {
   });
 
   test("a keryx verb that a card runs names a card the chat really has", () => {
-    const cards = new Set([...cardSpecs.map((spec) => spec.name), "schedule_create"]);
+    const cards = new Set([...cardSpecs.map((spec) => spec.name), "schedule_create", "schedule_edit"]);
     for (const verb of KERYX_QUERY_LEFT_OUT) {
       if (verb.card !== undefined) expect(cards.has(verb.card)).toBe(true);
       expect(verb.capability).toBe(verb.card === undefined ? "never" : "change-with-card");

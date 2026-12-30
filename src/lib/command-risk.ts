@@ -854,7 +854,7 @@ export function touchesFlowConfirm(command: string): boolean {
  * costs the confirmation.
  */
 const SCHEDULER_CONTROL_PATTERNS: readonly RegExp[] = [
-  /\bschedule\s+(?:add|remove|pause|resume|run)\b/,
+  /\bschedule\s+(?:add|edit|remove|pause|resume|run)\b/,
   /\btrigger\s+(?:schedule|install)\b/,
   /\bassistant\s+autostart\s+(?:on|off)\b/,
   /\btrigger\s+run\b[^\n;&|]*--schedule\b/,
@@ -873,7 +873,7 @@ const SYSTEMCTL_CONTROL_VERBS: ReadonlySet<string> = new Set([
 ]);
 
 /** `keryx schedule <verb>` verbs that create, change or run a schedule. */
-const SCHEDULE_VERBS: ReadonlySet<string> = new Set(["add", "remove", "pause", "resume", "run"]);
+const SCHEDULE_VERBS: ReadonlySet<string> = new Set(["add", "edit", "remove", "pause", "resume", "run"]);
 
 /** Command words that run the rest of the line as another command. `spawn` is expect's, inside its script. */
 const WRAPPER_COMMANDS: ReadonlySet<string> = new Set([

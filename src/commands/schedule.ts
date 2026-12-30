@@ -5,6 +5,7 @@
 // and `keryx governance report` see scheduled runs with no second bookkeeping.
 //
 //   add      draft → print the confirmation card → confirm (TTY y/N, or --yes) → store + install
+//   edit     the same card for the settings that change → confirm → sign again, keep the run history
 //   list     name, cadence, enabled/paused, installed, next run, last outcome + cost, last report
 //   show     one schedule: the card-like detail, its last runs, the latest report
 //   pause    disable the timer and mark the entry disabled
@@ -17,32 +18,35 @@ import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { runTriggerOnce } from "./trigger";
-import { providerHasUsableCredential } from "./trigger-dispatch";
+import { defaultCheckCredential, defaultCheckEffort } from "./schedule-checks";
 import { readTriggerRuns } from "../trigger/record";
 import type { ScheduleBackend, ScheduleHost } from "../trigger/install";
 import {
   confirmSchedule,
+  confirmScheduleEdit,
   draftSchedule,
+  draftScheduleEdit,
+  editResultLine,
+  findSchedule,
   listSchedules,
   pauseStoredSchedule,
   removeSchedule,
   resumeStoredSchedule,
+  scheduleRequestOf,
+  withScheduleChanges,
   type DraftContext,
+  type ScheduleChanges,
   type ScheduleRequest,
   type ScheduleSummary,
   gateCardLines,
 } from "../trigger/schedules";
 import { GATE_SCRIPT_INTERPRETERS, type GateScriptInterpreter } from "../trigger/config";
+import { isReasoningEffortLevel, REASONING_EFFORT_LEVELS } from "../lib/reasoning-effort";
 import { cardSafe } from "../lib/card-safe";
 import { describeOnce, ONCE_HINT, ONCE_LATE_LIMIT_DAYS } from "../trigger/once";
 import { GRANTED_TOOL_CATALOGUE } from "../trigger/granted-tools";
 import { digestStatus, digestStatusLines } from "../scheduler/digest-status";
 import { digestEntries } from "../scheduler/digest-ticker";
-
-/** Flow 302: the real checks, reused so a draft agrees with what `keryx trigger run` would do. Production's default; tests inject a fake to stay hermetic. */
-async function defaultCheckCredential(provider: string, model: string): ReturnType<NonNullable<DraftContext["checkCredential"]>> {
-  return providerHasUsableCredential({ provider, model });
-}
 
 /** Seams for tests. Production passes none. */
 export interface ScheduleCommandDeps {
@@ -53,6 +57,8 @@ export interface ScheduleCommandDeps {
   readonly accountOf?: DraftContext["accountOf"];
   /** Default: `providerHasUsableCredential` (`./trigger-dispatch`) — the same construction the dispatcher uses at run time. */
   readonly checkCredential?: DraftContext["checkCredential"];
+  /** Default: the model's capability profile (`./schedule-checks`). */
+  readonly checkEffort?: DraftContext["checkEffort"];
   readonly cwd?: string;
   /** The environment to read the agent-shell marker from (default `process.env`). */
   readonly env?: Record<string, string | undefined>;
@@ -68,10 +74,10 @@ export interface ScheduleCommandDeps {
  * like to the approval floor. `remove` and `pause` only reduce what runs, so they need
  * no terminal (the approval floor still asks about them).
  */
-const NEEDS_TERMINAL = new Set(["add", "resume", "run"]);
+const NEEDS_TERMINAL = new Set(["add", "edit", "resume", "run"]);
 
 /** Subcommands that create, change or run a schedule: never from inside an agent's shell (flow 295 F2). */
-const OPERATOR_ONLY = new Set(["add", "remove", "pause", "resume", "run"]);
+const OPERATOR_ONLY = new Set(["add", "edit", "remove", "pause", "resume", "run"]);
 
 async function ttyConfirm(question: string): Promise<boolean> {
   if (!process.stdin.isTTY) return false;
@@ -87,7 +93,7 @@ async function ttyConfirm(question: string): Promise<boolean> {
 const NO_TERMINAL_REASON =
   "needs an interactive terminal on both stdin and stdout, and refuses to run from a pipe, an agent's shell, " +
   "an MCP or ACP client, or an unattended run (--yes included). Inside keryx shell, call the " +
-  "schedule_create / schedule_resume / schedule_run tool: the operator answers it as a card. Outside keryx shell, run this command in a terminal.";
+  "schedule_create / schedule_edit / schedule_resume / schedule_run tool: the operator answers it as a card. Outside keryx shell, run this command in a terminal.";
 
 function flagValues(args: readonly string[], flag: string): string[] {
   const out: string[] = [];
@@ -113,8 +119,8 @@ function hostFrom(args: readonly string[], deps: ScheduleCommandDeps): ScheduleH
 const USAGE = `keryx schedule — scheduled agent tasks that run in the background
 
 Usage:
-  keryx schedule add --name <name> --every "<cadence>" --prompt "<task>" \\
-      --provider <p> --model <m> [--fallback-model <m> [--fallback-provider <p>]] \\
+  keryx schedule add --name <name> --every "<cadence>" (--prompt "<task>" | --prompt-file <file>) \\
+      --provider <p> --model <m> [--effort <level>] [--fallback-model <m> [--fallback-provider <p>]] \\
       [--mode ask|trust|auto] [--rates <in>,<out>] [--ceiling <usd>] \\
       [--max-seconds 600] [--network off|full|allowlist] \\
       [--domain example.com]... [--port 443]... [--tool <id>]... [--repo owner/name]... [--backend systemd|launchd|cron] \\
@@ -126,6 +132,7 @@ Usage:
   keryx schedule add --review-pr <pull request URL> --name <name> --every "<cadence>" \\
       --provider <p> --model <m> [--rates <in>,<out>] [--ceiling <usd>] \\
       [--budget-minutes N] [--budget-tokens N] [--stall-minutes N] [--max-seconds N] [--yes]
+  keryx schedule edit <name> [any flag of "add" except --name] [--no-gate] [--no-tools] [--no-effort] [--no-fallback] [--no-rates] [--no-ceiling] [--yes]
   keryx schedule list
   keryx schedule show <name>
   keryx schedule pause <name>
@@ -137,6 +144,15 @@ Usage:
 permission mode, the network mode, every granted tool with the binary and account it acts as, and
 exactly what will be installed. Nothing is written until you confirm: y at the prompt, or
 --yes. Without a TTY and without --yes it refuses.
+
+"edit" changes a stored schedule: give only the flags to change. A list flag (--tool, --repo,
+--domain) replaces the whole list. The card shows the settings that change, before and after;
+your yes signs the new version. The run history stays, and so does a pause. Another provider or
+model drops the old --rates and --effort, and a fallback that is now the same model. A granted program or gate file that changed on disk is pinned again.
+
+--prompt-file reads the task from a file once; its text is stored, at most 20,000 characters.
+--effort sets how much the model reasons, one of the levels this model accepts; without it the
+model uses its own default.
 
 Permission mode (--mode, default ask): what the unattended run may do. Nobody is there to answer a
 prompt, so "ask" means every command that would need approval is DENIED (read-only calls and granted
@@ -154,7 +170,8 @@ A failed run is told once, by a notification on this machine and in Telegram whe
 connected (\`keryx serve\` sends it), and not again until a run succeeds. \`list\` shows FAILING.
 
 Cadence: a 5-field cron expression, "every N hours", "every N minutes", "hourly",
-"daily at HH:MM", "weekdays at HH:MM", "every monday at HH:MM".
+"daily at HH:MM", "weekdays at HH:MM", "every monday and friday at HH:MM", or a part of the
+day: "every 10 minutes from 09:00 to 21:00 on weekdays" (last run 20:50; the days are optional).
 One run instead of a repeating one: ${ONCE_HINT}
 (local time, at most a year ahead). Its timer is removed after the run; the report stays in the
 list. If the machine was off, the run may start up to ${ONCE_LATE_LIMIT_DAYS} days late, and never later.
@@ -216,7 +233,7 @@ export async function scheduleCommand(args: string[], deps: ScheduleCommandDeps 
   if (sub !== undefined && OPERATOR_ONLY.has(sub) && (deps.env ?? process.env)["KERYX_TOOL_CALL"] === "1") {
     console.error(
       `keryx schedule ${sub}: refused inside an agent's shell (KERYX_TOOL_CALL=1). A schedule is created or changed only by ` +
-        "the operator. Inside keryx shell, call the schedule_create / schedule_resume / schedule_run / schedule_pause / schedule_remove tool: the operator answers it as a card. Outside keryx shell, run this command in a terminal.",
+        "the operator. Inside keryx shell, call the schedule_create / schedule_edit / schedule_resume / schedule_run / schedule_pause / schedule_remove tool: the operator answers it as a card. Outside keryx shell, run this command in a terminal.",
     );
     process.exitCode = 1;
     return;
@@ -238,6 +255,8 @@ export async function scheduleCommand(args: string[], deps: ScheduleCommandDeps 
         return;
       case "add":
         return await addSubcommand(cwd, args.slice(1), deps);
+      case "edit":
+        return await editSubcommand(cwd, args.slice(1), deps);
       case "list":
         return await listSubcommand(cwd, hostFrom(args, deps), deps);
       case "show":
@@ -273,16 +292,32 @@ function numberFlag(args: readonly string[], name: string): number | undefined {
   return value;
 }
 
-/** Parse `keryx schedule add` flags into a request. Missing required flags are reported together. */
-export function requestFromArgs(args: readonly string[]): ScheduleRequest {
+/** The text of `--prompt` or `--prompt-file`; `given` is a prompt the caller already has verbatim. */
+function promptFrom(args: readonly string[], given: string | undefined): string | undefined {
+  const file = flag(args, "--prompt-file");
+  if (args.includes("--prompt-file") && file === undefined) throw new Error("--prompt-file needs the file to read");
+  const inline = given ?? flag(args, "--prompt");
+  if (file === undefined) return inline;
+  if (inline !== undefined) throw new Error("--prompt-file replaces the prompt text: give one or the other");
+  return readFileSync(file, "utf8").replace(/^\uFEFF/, "").trim();
+}
+
+/**
+ * The settings `args` name, and nothing they leave out: `add` makes a request of them, `edit` lays them
+ * over the stored schedule. `prompt` is the task text when the caller has it apart from the flags;
+ * `ownProvider` is the stored provider, which a fallback model without a provider of its own takes.
+ */
+function settingsFromArgs(args: readonly string[], prompt?: string, ownProvider?: string): ScheduleChanges {
   const isDigest = args.includes("--digest");
   const reviewRef = flag(args, "--review-pr");
   if (args.includes("--review-pr") && reviewRef === undefined) throw new Error("--review-pr needs a pull request URL");
   if (isDigest && reviewRef !== undefined) throw new Error("--digest and --review-pr cannot be combined");
-  const missing = ["--name", ...(isDigest || reviewRef !== undefined ? [] : ["--prompt"]), "--provider", "--model"].filter((f) => flag(args, f) === undefined);
   const cadence = flag(args, "--every") ?? flag(args, "--cron");
-  if (cadence === undefined) missing.push("--every (or --cron)");
-  if (missing.length > 0) throw new Error(`missing ${missing.join(", ")} — see \`keryx schedule --help\``);
+  const text = promptFrom(args, prompt);
+  const provider = flag(args, "--provider");
+  const model = flag(args, "--model");
+  const effort = flag(args, "--effort");
+  if (effort !== undefined && !isReasoningEffortLevel(effort)) throw new Error(`--effort must be one of ${REASONING_EFFORT_LEVELS.join(", ")}`);
   const ratesRaw = flag(args, "--rates");
   const [inRate, outRate] = ratesRaw === undefined ? [undefined, undefined] : ratesRaw.split(",").map(Number);
   if (ratesRaw !== undefined && !(Number.isFinite(inRate) && Number.isFinite(outRate))) throw new Error('--rates must be "<in>,<out>" USD per million tokens');
@@ -307,13 +342,9 @@ export function requestFromArgs(args: readonly string[]): ScheduleRequest {
   const maxSeconds = numberFlag(args, "--max-seconds");
   const memoryMb = numberFlag(args, "--memory-mb");
   const topic = flag(args, "--topic");
-  if (!isDigest && (topic !== undefined || memoryMb !== undefined)) throw new Error("--topic and --memory-mb belong to a digest: add --digest");
   const budgetMinutes = numberFlag(args, "--budget-minutes");
   const budgetTokens = numberFlag(args, "--budget-tokens");
   const stallMinutes = numberFlag(args, "--stall-minutes");
-  if (reviewRef === undefined && (budgetMinutes !== undefined || budgetTokens !== undefined || stallMinutes !== undefined)) {
-    throw new Error("--budget-minutes, --budget-tokens and --stall-minutes belong to a review: add --review-pr <url>");
-  }
   const gateProgram = flag(args, "--gate");
   if (args.includes("--gate") && gateProgram === undefined) throw new Error("--gate needs the program to run");
   // An argument that starts with "-" must be written `--gate-arg=<arg>`: the space form would
@@ -333,63 +364,110 @@ export function requestFromArgs(args: readonly string[]): ScheduleRequest {
   const gateOnlyNew = args.includes("--gate-only-new");
   if (gateScript !== undefined && (gateProgram !== undefined || gateArgs.length > 0)) throw new Error("--gate-script replaces --gate and --gate-arg: give one or the other");
   if (gateInterpreter !== undefined && gateScript === undefined) throw new Error("--gate-interpreter belongs to --gate-script <file>");
-  if (gateProgram === undefined && gateScript === undefined && (gateArgs.length > 0 || gateTimeout !== undefined || gateFallback !== undefined || gateFailOn.length > 0 || gateOnlyNew)) {
-    throw new Error("--gate-arg, --gate-timeout, --gate-fallback-minutes, --gate-fail-on and --gate-only-new belong to a gate: add --gate <program> or --gate-script <file>");
-  }
+  const gate = {
+    ...(gateScript !== undefined ? { script: { text: readFileSync(gateScript, "utf8"), ...(gateInterpreter !== undefined ? { interpreter: gateInterpreter as GateScriptInterpreter } : {}) } } : {}),
+    ...(gateProgram !== undefined ? { command: [gateProgram, ...gateArgs] } : {}),
+    ...(gateOnlyNew ? { onlyNew: true } : {}),
+    ...(gateTimeout !== undefined ? { timeoutSeconds: gateTimeout } : {}),
+    ...(gateFallback !== undefined ? { fallbackIntervalMinutes: gateFallback } : {}),
+    ...(gateFailOn.length > 0 ? { failOn: gateFailOn } : {}),
+  };
+  if (gateProgram === undefined && gateArgs.length > 0) throw new Error("--gate-arg belongs to a gate program: add --gate <program>");
+  const review = {
+    ...(reviewRef !== undefined ? { ref: reviewRef } : {}),
+    ...(budgetMinutes !== undefined ? { budgetMinutes } : {}),
+    ...(budgetTokens !== undefined ? { budgetTokens } : {}),
+    ...(stallMinutes !== undefined ? { stallMinutes } : {}),
+  };
+  const digest = { ...(topic !== undefined ? { topic } : {}), ...(memoryMb !== undefined ? { memoryLimitMb: memoryMb } : {}) };
   return {
-    name: flag(args, "--name")!,
-    cadence: cadence!,
-    prompt: flag(args, "--prompt") ?? "",
-    ...(reviewRef !== undefined
-      ? {
-          review: {
-            ref: reviewRef,
-            ...(budgetMinutes !== undefined ? { budgetMinutes } : {}),
-            ...(budgetTokens !== undefined ? { budgetTokens } : {}),
-            ...(stallMinutes !== undefined ? { stallMinutes } : {}),
-          },
-        }
-      : {}),
-    ...(isDigest ? { digest: { ...(topic !== undefined ? { topic } : {}), ...(memoryMb !== undefined ? { memoryLimitMb: memoryMb } : {}) } } : {}),
-    provider: flag(args, "--provider")!,
-    model: flag(args, "--model")!,
-    ...(fallbackModel !== undefined ? { fallback: { provider: fallbackProvider ?? flag(args, "--provider")!, model: fallbackModel } } : {}),
+    ...(cadence !== undefined ? { cadence } : {}),
+    ...(text !== undefined ? { prompt: text } : {}),
+    ...(provider !== undefined ? { provider } : {}),
+    ...(model !== undefined ? { model } : {}),
+    ...(effort !== undefined ? { effort } : {}),
+    ...(fallbackModel !== undefined ? { fallback: { provider: fallbackProvider ?? provider ?? ownProvider ?? "", model: fallbackModel } } : {}),
     ...(inRate !== undefined && outRate !== undefined ? { rates: { inputUsdPerMTok: inRate, outputUsdPerMTok: outRate } } : {}),
     ...(ceilingUsd !== undefined ? { ceilingUsd } : {}),
     ...(maxSeconds !== undefined ? { maxSeconds } : {}),
     ...(mode !== undefined ? { permissionMode: mode } : {}),
     ...(network !== undefined ? { network } : {}),
-    tools,
-    repos,
+    ...(tools.length > 0 ? { tools } : {}),
+    ...(repos.length > 0 ? { repos } : {}),
     ...(domains.length > 0 ? { domains } : {}),
     ...(ports.length > 0 ? { ports } : {}),
-    ...(gateProgram !== undefined || gateScript !== undefined
-      ? {
-          gate: {
-            ...(gateScript !== undefined
-              ? { script: { text: readFileSync(gateScript, "utf8"), ...(gateInterpreter !== undefined ? { interpreter: gateInterpreter as GateScriptInterpreter } : {}) } }
-              : { command: [gateProgram!, ...gateArgs] }),
-            ...(gateOnlyNew ? { onlyNew: true } : {}),
-            ...(gateTimeout !== undefined ? { timeoutSeconds: gateTimeout } : {}),
-            ...(gateFallback !== undefined ? { fallbackIntervalMinutes: gateFallback } : {}),
-            ...(gateFailOn.length > 0 ? { failOn: gateFailOn } : {}),
-          },
-        }
-      : {}),
+    ...(isDigest || Object.keys(digest).length > 0 ? { digest } : {}),
+    // Without a pull request these are only valid laid over a stored review; `add` refuses them.
+    ...(Object.keys(review).length > 0 ? { review: review as NonNullable<ScheduleRequest["review"]> } : {}),
+    ...(Object.keys(gate).length > 0 ? { gate } : {}),
+  };
+}
+
+/** Parse `keryx schedule add` flags into a request. Missing required flags are reported together. */
+export function requestFromArgs(args: readonly string[], prompt?: string): ScheduleRequest {
+  const settings = settingsFromArgs(args, prompt);
+  const isDigest = args.includes("--digest");
+  const isReview = args.includes("--review-pr");
+  const missing = [
+    ...(flag(args, "--name") === undefined ? ["--name"] : []),
+    ...(settings.prompt === undefined && !isDigest && !isReview ? ["--prompt (or --prompt-file)"] : []),
+    ...(settings.provider === undefined ? ["--provider"] : []),
+    ...(settings.model === undefined ? ["--model"] : []),
+    ...(settings.cadence === undefined ? ["--every (or --cron)"] : []),
+  ];
+  if (missing.length > 0) throw new Error(`missing ${missing.join(", ")} — see \`keryx schedule --help\``);
+  if (settings.digest !== undefined && !isDigest) throw new Error("--topic and --memory-mb belong to a digest: add --digest");
+  if (settings.review !== undefined && !isReview) throw new Error("--budget-minutes, --budget-tokens and --stall-minutes belong to a review: add --review-pr <url>");
+  if (settings.gate != null && settings.gate.command === undefined && settings.gate.script === undefined) {
+    throw new Error("--gate-arg, --gate-timeout, --gate-fallback-minutes, --gate-fail-on and --gate-only-new belong to a gate: add --gate <program> or --gate-script <file>");
+  }
+  return { prompt: "", tools: [], repos: [], ...settings, name: flag(args, "--name")! } as ScheduleRequest;
+}
+
+/** What `--no-<setting>` clears on an edit. */
+const CLEARED_BY: Readonly<Record<string, ScheduleChanges>> = {
+  "--no-gate": { gate: null },
+  "--no-rates": { rates: null },
+  "--no-ceiling": { ceilingUsd: null },
+  "--no-effort": { effort: null },
+  "--no-fallback": { fallback: null },
+  "--no-tools": { tools: [], repos: [] },
+};
+
+/** The stored schedule `name` as a request: what an edit starts from, and what an editor opens filled in. */
+export function storedScheduleRequest(projectRoot: string, name: string): ScheduleRequest {
+  return scheduleRequestOf(findSchedule(projectRoot, name));
+}
+
+/** `keryx schedule edit <name>` flags laid over the stored schedule. */
+export function editedRequest(current: ScheduleRequest, args: readonly string[], prompt?: string): ScheduleRequest {
+  const settings = settingsFromArgs(args, prompt, current.provider);
+  if (args.includes("--name")) throw new Error("a schedule cannot be renamed — its timer and run history go by the name");
+  if (settings.digest !== undefined && current.digest === undefined) throw new Error("--digest, --topic and --memory-mb belong to a digest, and this schedule is not one");
+  if (settings.review !== undefined && current.review === undefined) throw new Error("--review-pr and its budgets belong to a review, and this schedule is not one");
+  if (settings.gate !== undefined && current.gate === undefined && settings.gate?.command === undefined && settings.gate?.script === undefined) {
+    throw new Error("this schedule has no gate: add --gate <program> or --gate-script <file>");
+  }
+  const cleared = Object.entries(CLEARED_BY).filter(([name]) => args.includes(name)).map(([, change]) => change);
+  return withScheduleChanges(current, Object.assign({}, ...cleared, settings) as ScheduleChanges);
+}
+
+function draftContext(projectRoot: string, host: ScheduleHost, deps: ScheduleCommandDeps): DraftContext {
+  return {
+    projectRoot,
+    host,
+    checkCredential: deps.checkCredential ?? defaultCheckCredential,
+    checkEffort: deps.checkEffort ?? defaultCheckEffort,
+    ...(deps.now !== undefined ? { now: deps.now } : {}),
+    ...(deps.resolveProgram !== undefined ? { resolveProgram: deps.resolveProgram } : {}),
+    ...(deps.accountOf !== undefined ? { accountOf: deps.accountOf } : {}),
   };
 }
 
 async function addSubcommand(cwd: string, args: string[], deps: ScheduleCommandDeps): Promise<void> {
   const request = requestFromArgs(args);
   const host = hostFrom(args, deps);
-  const drafted = await draftSchedule(request, {
-    projectRoot: cwd,
-    host,
-    checkCredential: deps.checkCredential ?? defaultCheckCredential,
-    ...(deps.now !== undefined ? { now: deps.now } : {}),
-    ...(deps.resolveProgram !== undefined ? { resolveProgram: deps.resolveProgram } : {}),
-    ...(deps.accountOf !== undefined ? { accountOf: deps.accountOf } : {}),
-  });
+  const drafted = await draftSchedule(request, draftContext(cwd, host, deps));
   if (!drafted.ok) {
     console.error("keryx schedule add: refused —");
     for (const problem of drafted.problems) console.error(`  - ${problem}`);
@@ -452,8 +530,11 @@ async function showSubcommand(cwd: string, name: string | undefined, host: Sched
   console.log(formatSummary(row));
   const status = await digestStatus(cwd, row);
   if (status !== undefined) for (const line of digestStatusLines(status)) console.log(`    ${line}`);
-  else console.log(`    prompt: ${a.prompt}`);
-  console.log(`    runner: ${a.dispatch.provider}/${a.dispatch.model}${a.dispatch.fallback !== undefined ? ` (fallback ${a.dispatch.fallback.provider}/${a.dispatch.fallback.model})` : ""}, permission mode ${a.dispatch.permissionMode}, ${a.dispatch.ceilingUsd === undefined ? "no ceiling" : `ceiling $${a.dispatch.ceilingUsd} (informational)`}, max ${a.dispatch.maxSeconds}s`);
+  else {
+    const [first, ...more] = a.prompt.split("\n");
+    console.log(more.length === 0 ? `    prompt: ${cardSafe(first!)}` : ["    prompt:", ...[first!, ...more].map((line) => `      ${cardSafe(line)}`)].join("\n"));
+  }
+  console.log(`    runner: ${a.dispatch.provider}/${a.dispatch.model}${a.dispatch.effort !== undefined ? `, reasoning effort ${a.dispatch.effort}` : ""}${a.dispatch.fallback !== undefined ? ` (fallback ${a.dispatch.fallback.provider}/${a.dispatch.fallback.model})` : ""}, permission mode ${a.dispatch.permissionMode}, ${a.dispatch.ceilingUsd === undefined ? "no ceiling" : `ceiling $${a.dispatch.ceilingUsd} (informational)`}, max ${a.dispatch.maxSeconds}s`);
   console.log(
     `    network: ${a.grants.network}${a.grants.network === "allowlist" ? ` [${a.grants.domains.join(", ")}] port ${a.grants.ports !== undefined && a.grants.ports.length > 0 ? a.grants.ports.join("/") : "443/80 default"}` : ""}; ` +
       `granted tools: ${a.grants.tools.join(", ") || "none"}; repos: ${a.grants.repos.join(", ") || "none"}`,
@@ -477,6 +558,27 @@ async function simpleAction(cwd: string, name: string | undefined, verb: string,
       ? `keryx schedule ${verb}: digest "${name}" ${verb === "pause" ? "paused (serve will not run it; a message already queued is still delivered)" : "resumed (serve runs it from the next cron time)"}.`
       : `keryx schedule ${verb}: "${name}" ${verb === "pause" ? "paused (timer disabled, entry disabled)" : "resumed (timer enabled)"}.`,
   );
+}
+
+async function editSubcommand(cwd: string, args: string[], deps: ScheduleCommandDeps): Promise<void> {
+  const name = args[0];
+  if (name === undefined || name.startsWith("-")) throw new Error("usage: keryx schedule edit <name> [the flags of `add` to change] [--yes]");
+  const flags = args.slice(1);
+  const host = hostFrom(flags, deps);
+  const drafted = await draftScheduleEdit(name, editedRequest(storedScheduleRequest(cwd, name), flags), draftContext(cwd, host, deps));
+  if (!drafted.ok) {
+    console.error("keryx schedule edit: refused —");
+    for (const problem of drafted.problems) console.error(`  - ${problem}`);
+    process.exitCode = 1;
+    return;
+  }
+  for (const line of drafted.draft.card) console.log(line);
+  const yes = flags.includes("--yes");
+  if (!yes && !(await (deps.confirm ?? ttyConfirm)(`Change schedule "${name}"?`))) {
+    console.log("keryx schedule edit: not confirmed — nothing was changed.");
+    return;
+  }
+  console.log(`keryx schedule edit: ${editResultLine(await confirmScheduleEdit(cwd, drafted.draft, host, deps.now?.()))}`);
 }
 
 async function removeSubcommand(cwd: string, args: string[], deps: ScheduleCommandDeps): Promise<void> {

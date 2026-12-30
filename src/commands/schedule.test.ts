@@ -6,11 +6,13 @@ import { chmodSync, copyFileSync, mkdirSync } from "node:fs";
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { scheduleCommand, type ScheduleCommandDeps } from "./schedule";
 import { loadTriggersConfig, scheduleStorePath } from "../trigger/config";
+import { verifyStoredSchedule } from "../trigger/schedule-verify";
+import { finishOneTimeSchedule } from "../trigger/schedules";
 import { readTriggerRuns } from "../trigger/record";
 import type { CommandResult, ScheduleHost } from "../trigger/install";
 import { projectScheduleHash } from "../trigger/schedule";
@@ -160,7 +162,7 @@ describe("keryx schedule add", () => {
   test("missing required flags are reported together and nothing is written", async () => {
     await scheduleCommand(["add", "--name", "x"], deps());
     expect(process.exitCode).toBe(1);
-    expect(out.join("\n")).toContain("missing --prompt, --provider, --model, --every (or --cron)");
+    expect(out.join("\n")).toContain("missing --prompt (or --prompt-file), --provider, --model, --every (or --cron)");
     expect(existsSync(scheduleStorePath(root))).toBe(false);
   });
 
@@ -290,6 +292,157 @@ describe("list / pause / resume / run / remove", () => {
   });
 });
 
+describe("edit", () => {
+  const stored = () => {
+    const entry = loadTriggersConfig(root).triggers.find((t) => t.name === "check-github");
+    if (entry?.action.kind !== "agent-task") throw new Error("not stored");
+    return { ...entry, action: entry.action };
+  };
+  const timer = (): string => `keryx-${projectScheduleHash(root)}-check-github.timer`;
+
+  beforeEach(async () => {
+    await scheduleCommand([...ADD, "--yes"], deps());
+    out = [];
+    calls = [];
+  });
+
+  test("changes only the named settings, signs again and leaves the timer alone when it is not concerned", async () => {
+    const before = stored();
+    await scheduleCommand(["edit", "check-github", "--mode", "trust", "--prompt", "Only the red ones.", "--yes"], deps());
+    const after = stored();
+    expect(after.action.prompt).toBe("Only the red ones.");
+    expect(after.action.dispatch).toEqual({ ...before.action.dispatch, permissionMode: "trust" });
+    // The test's program is copied anew for each draft, so its inode and time differ.
+    expect({ ...after.action.grants, binDigests: {} }).toEqual({ ...before.action.grants, binDigests: {} });
+    expect(after.fire).toEqual(before.fire);
+    expect(after.confirmedHash).not.toBe(before.confirmedHash!);
+    expect(await verifyStoredSchedule(root, after)).toEqual({ ok: true });
+    expect(calls.filter((c) => /enable|disable/.test(c))).toEqual([]);
+    const text = out.join("\n");
+    expect(text).toContain("  - prompt: Check open PRs and summarise what needs my attention.\n  + prompt: Only the red ones.");
+    expect(text).toContain("unchanged: cadence, cost and time limit, network, granted tools, timer");
+    expect(text).toContain("changed (prompt, runner); its timer stays as it was");
+  });
+
+  test("a new cadence rewrites and restarts the timer; a paused schedule stays paused and gets it on resume", async () => {
+    await scheduleCommand(["edit", "check-github", "--every", "daily at 07:15", "--yes"], deps());
+    expect(calls.filter((c) => /enable|disable/.test(c))).toEqual([`systemctl --user disable --now ${timer()}`, `systemctl --user enable --now ${timer()}`]);
+    expect(await readFile(path.join(unitDir, timer()), "utf8")).toContain("07:15:00");
+    await scheduleCommand(["pause", "check-github"], deps());
+    calls = [];
+    out = [];
+    await scheduleCommand(["edit", "check-github", "--every", "daily at 08:20", "--yes"], deps());
+    expect(calls.filter((c) => c.includes("enable"))).toEqual([]);
+    expect(out.join("\n")).toContain("stays paused");
+    expect(stored().enabled).toBe(false);
+    await scheduleCommand(["resume", "check-github"], deps());
+    expect(await readFile(path.join(unitDir, timer()), "utf8")).toContain("08:20:00");
+  });
+
+  test("a timer that cannot be rewritten puts the old schedule back", async () => {
+    const before = stored();
+    let failed = false;
+    const base = deps();
+    const host: ScheduleHost = {
+      ...base.host,
+      run: async (command, args, stdin) => {
+        if (args.includes("enable") && !failed) {
+          failed = true;
+          return { code: 1, stdout: "", stderr: "no bus" };
+        }
+        return base.host!.run!(command, args, stdin);
+      },
+    };
+    await scheduleCommand(["edit", "check-github", "--every", "daily at 07:15", "--yes"], { ...base, host });
+    expect(process.exitCode).toBe(1);
+    expect(out.join("\n")).toContain("the schedule is as it was before");
+    expect(stored()).toEqual(before);
+    expect(await readFile(path.join(unitDir, timer()), "utf8")).not.toContain("07:15:00");
+  });
+
+  test("another model drops the rates that priced the old one; --no-ceiling clears", async () => {
+    await scheduleCommand(["edit", "check-github", "--model", "m2", "--no-ceiling", "--yes"], deps());
+    const { dispatch } = stored().action;
+    expect([dispatch.model, dispatch.rates, dispatch.ceilingUsd]).toEqual(["m2", undefined, undefined]);
+  });
+
+  test("a gate keeps its script when only its timeout changes, and can be taken away", async () => {
+    const file = path.join(keyHome, "watch.sh");
+    await writeFile(file, "echo one\n");
+    await scheduleCommand(["edit", "check-github", "--gate-script", file, "--gate-only-new", "--yes"], deps());
+    await scheduleCommand(["edit", "check-github", "--gate-timeout", "30", "--yes"], deps());
+    expect(stored().action.gate).toMatchObject({ script: "echo one\n", onlyNew: true, timeoutSeconds: 30 });
+    await scheduleCommand(["edit", "check-github", "--no-gate", "--yes"], deps());
+    expect(stored().action.gate).toBeUndefined();
+  });
+
+  test("an effort level is checked against the model, shown on the card and stored", async () => {
+    const checkEffort = (_p: string, _m: string, effort: string) => (effort === "high" ? undefined : "it accepts high");
+    await scheduleCommand(["edit", "check-github", "--effort", "max", "--yes"], deps({ checkEffort }));
+    expect(out.join("\n")).toContain("effort: it accepts high");
+    expect(stored().action.dispatch.effort).toBeUndefined();
+    await scheduleCommand(["edit", "check-github", "--effort", "high", "--yes"], deps({ checkEffort }));
+    expect(stored().action.dispatch.effort).toBe("high");
+    expect(out.join("\n")).toContain("+ runner: fake/m, reasoning effort high");
+  });
+
+  test("a granted program replaced on disk is pinned again, and the card says so", async () => {
+    const gh = path.join(keyHome, "bin", "gh");
+    const other = Bun.which("cat")!;
+    const resolveProgram = (): string => gh;
+    copyFileSync(other, gh);
+    expect((await verifyStoredSchedule(root, stored())).ok).toBe(false);
+    await scheduleCommand(["edit", "check-github", "--yes"], deps({ resolveProgram }));
+    expect(out.join("\n")).toContain("changed on disk since it was confirmed; it is pinned again");
+    expect(await verifyStoredSchedule(root, stored())).toEqual({ ok: true });
+  });
+
+  test("refused: no change, a rename, an unsigned store edit, a card gone stale, another kind", async () => {
+    const refusal = async (...args: string[]): Promise<string> => {
+      out = [];
+      await scheduleCommand(["edit", "check-github", ...args, "--yes"], deps());
+      return out.join("\n");
+    };
+    expect(await refusal()).toContain("nothing changes");
+    expect(await refusal("--name", "b")).toContain("cannot be renamed");
+    expect(await refusal("--topic", "x")).toContain("not one");
+    const before = await readFile(scheduleStorePath(root), "utf8");
+    // The answer comes after somebody else changed the schedule.
+    await scheduleCommand(["edit", "check-github", "--mode", "trust"], deps({
+      confirm: async () => {
+        await scheduleCommand(["edit", "check-github", "--max-seconds", "30", "--yes"], deps());
+        return true;
+      },
+    }));
+    expect(out.join("\n")).toContain("changed after the card was shown");
+    expect(stored().action.dispatch).toMatchObject({ permissionMode: "ask", maxSeconds: 30 });
+    await writeFile(scheduleStorePath(root), before.replace("needs my attention", "is public"));
+    expect(await refusal("--mode", "trust")).toContain("changed after the operator confirmed it");
+  });
+});
+
+describe("--prompt-file and the prompt limit", () => {
+  const withFile = (file: string): string[] => ADD.map((arg) => (arg === "--prompt" ? "--prompt-file" : arg.startsWith("Check open PRs") ? file : arg));
+
+  test("reads the task from a file, line breaks and quotes included", async () => {
+    const file = path.join(keyHome, "task.md");
+    const text = `# Task\n\nDon't list "drafts".\n`;
+    await writeFile(file, text.replace(/\n/g, "\r\n"));
+    await scheduleCommand([...withFile(file), "--yes"], deps());
+    expect(loadTriggersConfig(root).triggers[0]?.action).toMatchObject({ prompt: text.trim() });
+  });
+
+  test("20,000 characters are stored, one more is refused", async () => {
+    const file = path.join(keyHome, "long.md");
+    await writeFile(file, "x".repeat(20_001));
+    await scheduleCommand([...withFile(file), "--yes"], deps());
+    expect(out.join("\n")).toContain("at most 20000 characters, this one has 20001");
+    await writeFile(file, "x".repeat(20_000));
+    await scheduleCommand([...withFile(file), "--yes"], deps());
+    expect(loadTriggersConfig(root).triggers).toHaveLength(1);
+  });
+});
+
 describe("one-time runs and the fallback model", () => {
   const at = (cadence: string): string[] => ADD.map((a) => (a === "every 4 hours" ? cadence : a));
   const dispatchOf = () => {
@@ -347,5 +500,69 @@ describe("one-time runs and the fallback model", () => {
     await scheduleCommand([...ADD, "--fallback-provider", "spare", "--fallback-model", "s"], deps({ confirm: async () => true, checkCredential }));
     expect(process.exitCode).toBe(1);
     expect(existsSync(scheduleStorePath(root))).toBe(false);
+  });
+
+  const edit = (...args: string[]): string[] => ["edit", "check-github", ...args, "--yes"];
+  const fireOf = () => loadTriggersConfig(root).triggers[0]?.fire;
+  const cards = async (args: string[], over: ScheduleCommandDeps = {}): Promise<string> => {
+    out = [];
+    await scheduleCommand(args, deps(over));
+    return out.join("\n");
+  };
+
+  test("editing only the prompt keeps the one time and the fallback", async () => {
+    await scheduleCommand([...at("tomorrow at 10:00"), "--fallback-model", "m2", "--yes"], deps());
+    const [fire, dispatch] = [fireOf(), dispatchOf()];
+    const card = await cards(edit("--prompt", "Another task."));
+    expect(card).toContain("unchanged: cadence, runner, fallback model,");
+    expect([fireOf(), dispatchOf()]).toEqual([fire, dispatch]);
+  });
+
+  test("the card shows a new time, a repeating cadence and another fallback, before and after", async () => {
+    await scheduleCommand([...at("tomorrow at 10:00"), "--fallback-model", "m2", "--yes"], deps());
+    const moved = await cards(edit("--every", "2026-09-25 11:00", "--fallback-provider", "spare", "--fallback-model", "m3"));
+    expect(moved).toMatch(/ {2}- cadence: once, at 2026-09-24 10:00 .*\n(?:.*\n)*? {2}\+ cadence: once, at 2026-09-25 11:00 /);
+    expect(moved).toMatch(/ {2}- fallback model: fake\/m2.*\n {2}\+ fallback model: spare\/m3/);
+    expect(fireOf()).toMatchObject({ once: "2026-09-25T11:00" });
+    // The same minute every year is another cadence than that one time.
+    await scheduleCommand(edit("--cron", "0 11 25 9 *"), deps());
+    expect(fireOf()).toEqual({ kind: "schedule", cron: "0 11 25 9 *" });
+  });
+
+  test("a fallback can be cleared, and goes when it becomes the schedule's own model", async () => {
+    await scheduleCommand([...ADD, "--fallback-model", "m2", "--yes"], deps());
+    expect(await cards(edit("--model", "m2"))).toContain("  - fallback model: fake/m2");
+    expect(dispatchOf()).toMatchObject({ model: "m2" });
+    expect(dispatchOf()?.fallback).toBeUndefined();
+    // Without a provider of its own a fallback takes the stored one.
+    await scheduleCommand(edit("--fallback-model", "m3"), deps());
+    expect(dispatchOf()?.fallback).toEqual({ provider: "fake", model: "m3" });
+    await scheduleCommand(edit("--no-fallback"), deps());
+    expect(dispatchOf()?.fallback).toBeUndefined();
+  });
+
+  test("an edit confirmed after its new time passed changes nothing", async () => {
+    await scheduleCommand([...ADD, "--yes"], deps());
+    const before = await readFile(scheduleStorePath(root), "utf8");
+    let now = new Date(2026, 8, 23, 5, 7, 0);
+    const text = await cards(["edit", "check-github", "--every", "today at 05:10"], { now: () => now, confirm: async () => ((now = new Date(2026, 8, 23, 5, 11, 0)), true) });
+    expect(text).toContain("passed before the schedule was confirmed");
+    expect(await readFile(scheduleStorePath(root), "utf8")).toBe(before);
+  });
+
+  test("a one-time schedule that has run needs a new time to be edited, and then gets its timer again", async () => {
+    await scheduleCommand([...at("tomorrow at 10:00"), "--yes"], deps());
+    const later = { now: () => new Date(2026, 8, 25, 5, 0) };
+    await finishOneTimeSchedule(root, "check-github", "2026-09-24T10:00", deps().host);
+    expect(await readdir(unitDir)).toEqual([]);
+    expect(await cards(edit("--prompt", "Another task."), later)).toContain("has already passed; give this one-time schedule a new time");
+    // systemd refuses to disable a unit that is gone, so the edit must not depend on it.
+    const base = deps(later);
+    const run: ScheduleHost["run"] = async (command, args, stdin) => (args.includes("disable") ? { code: 1, stdout: "", stderr: "unit does not exist" } : base.host!.run!(command, args, stdin));
+    expect(await cards(edit("--every", "2026-09-26 10:00"), { ...later, host: { ...base.host, run } })).toContain("its timer is updated");
+    expect((await readdir(unitDir)).length).toBe(2);
+    // The old run ends only now: the new timer is not its own.
+    await finishOneTimeSchedule(root, "check-github", "2026-09-24T10:00", deps().host);
+    expect((await readdir(unitDir)).length).toBe(2);
   });
 });

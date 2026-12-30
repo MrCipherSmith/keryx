@@ -79,7 +79,7 @@ import {
 import { withFileLock } from "../lib/fs";
 import { ensureLocksDir, keryxLocksDir } from "../lib/maintenance-lock";
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
-import { envWithSavedApiKeys, loadShellConfig } from "../lib/shell-config";
+import { envWithSavedApiKeys, loadShellConfig, savedProviderBaseUrl } from "../lib/shell-config";
 import { spendFromTokens } from "../review/caps";
 import { closedFlowNextText, flowNotInProgress, taskAttemptCount, TaskClaimRefused, unattendedHold } from "../flow/service";
 import type { FlowService, FlowTask } from "../flow/types";
@@ -227,13 +227,18 @@ export function providerReportsUsage(provider: string, dir?: string): boolean {
   return providerByName(provider, dir)?.streamUsage === true;
 }
 
-/** The one provider construction every dispatch path shares; `dir` is the config dir an account id is resolved in (the user dir when omitted). */
+/**
+ * The one provider construction every dispatch path shares; `dir` is the config dir an account id is resolved in (the
+ * user dir when omitted). Without a `baseUrl` of its own, a dispatch runs at the endpoint the user saved for the
+ * provider, as a session does: the registry default can refuse a key that belongs to that endpoint.
+ */
 function buildDispatchProvider(dispatch: Pick<TriggerDispatch, "provider" | "model" | "baseUrl">, dir?: string): ProviderPort {
+  const baseUrl = dispatch.baseUrl ?? savedProviderBaseUrl(dispatch.provider, dir);
   return makeProvider(dispatch.provider, dispatch.model, {
     fetch: globalThis.fetch,
     env: envWithSavedApiKeys(process.env, dir),
     ...(dir !== undefined ? { configDir: dir } : {}),
-    ...(dispatch.baseUrl !== undefined ? { baseUrl: dispatch.baseUrl } : {}),
+    ...(baseUrl !== undefined ? { baseUrl } : {}),
   });
 }
 

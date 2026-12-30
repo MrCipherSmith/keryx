@@ -230,6 +230,17 @@ afterEach(async () => {
   await rm(aside, { recursive: true, force: true });
 });
 
+test("the schedule's reasoning effort reaches the model request; without one nothing is asked", async () => {
+  const base = entry();
+  const action = base["action"] as { dispatch: Record<string, unknown> };
+  await addConfirmedSchedule(root, { ...base, action: { ...action, dispatch: { ...action.dispatch, effort: "high" } } });
+  await addConfirmedSchedule(root, entry({}, "plain"));
+  const provider = scripted([finalText("a"), finalText("b")]);
+  await run(provider);
+  await run(provider, "plain");
+  expect(provider.requests.map((request) => request.options?.reasoning)).toEqual(["high", undefined]);
+});
+
 describe("AC2: one unattended turn, and a report the dispatcher writes", () => {
   test("the final message lands in reports/<name>/<runId>.md with outcome, cost, granted calls and denials; the directory is gitignored", async () => {
     await addConfirmedSchedule(root, entry({ mode: "ask" }));
@@ -799,6 +810,15 @@ describe("the fallback model", () => {
     expect(told).toHaveLength(1);
     expect(told[0]).toContain("used its fallback model");
     expect(record.agentTask?.failureNotice).toMatchObject({ status: "told", kind: "fallback-used" });
+  });
+
+  test("the fallback runs without the effort level, which belongs to the own model", async () => {
+    const e = withFallback() as { action: { dispatch: Record<string, unknown> } };
+    e.action.dispatch["effort"] = "high";
+    await addConfirmedSchedule(root, e as unknown as Record<string, unknown>);
+    const [own, spare] = [scripted([DOWN]), scripted([finalText("done")])];
+    expect((await runWith(own, spare)).outcome).toBe("ok");
+    expect([own.requests[0]?.options?.reasoning, spare.requests[0]?.options?.reasoning]).toEqual(["high", undefined]);
   });
 
   test("a missing key of the own model: the fallback does the run", async () => {

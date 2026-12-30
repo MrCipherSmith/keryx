@@ -70,7 +70,12 @@ keryx schedule pause pr-check
 keryx schedule resume pr-check
 keryx schedule run pr-check       # one run now
 keryx schedule remove pr-check
+keryx schedule edit pr-check --every "every 10 minutes from 09:00 to 21:00 on weekdays"
 ```
+
+`edit` takes the flags of `add`, only the ones to change. It shows what changes, before and after, and asks; the run history stays. Or ask the agent: "run pr-check only on weekdays". In Keryx Desktop, use **Edit** in the Schedules tab.
+
+A long task is easier to keep in a file: `--prompt-file task.md`. `--effort high` makes the model reason more in each run, if the model has such a level.
 
 `/schedules` in the shell shows the same with keys for each action.
 
@@ -105,7 +110,7 @@ keryx schedule add --name watch-build --every "every 10 minutes" \
   --gate-script ./check-build.sh --gate-only-new --gate-fallback-minutes 1440
 ```
 
-An update of the system can replace the interpreter (`sh`, `python3`). keryx then refuses to run the schedule until you create it again, because the program is not the one you confirmed. `keryx schedule list` shows the refusal.
+An update of the system can replace the interpreter (`sh`, `python3`). keryx then refuses to run the schedule until you confirm it again with `keryx schedule edit <name>`, because the program is not the one you confirmed. `keryx schedule list` shows the refusal.
 
 ## React to git events with triggers
 

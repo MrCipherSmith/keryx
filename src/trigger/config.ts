@@ -47,6 +47,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { readConfigFile } from "../lib/config-dir";
 import { hiddenInCard } from "../lib/card-safe";
+import { REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "../lib/reasoning-effort";
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import type { BinaryPin, FilePin } from "./granted-binary";
 // Runtime import of a pure helper; gate.ts imports this module for types only, so there is no cycle at load.
@@ -337,6 +338,8 @@ export const DEFAULT_AGENT_TASK_REPORT_KEEP = 20;
 export interface TriggerDispatch {
   readonly provider: string;
   readonly model: string;
+  /** How much the model reasons, on a free-form `agent-task` only. Absent: the model's own default. */
+  readonly effort?: ReasoningEffortLevel;
   /** `ask` (default): every non-read call is denied. `trust`: non-destructive calls run; the unattended floor still applies. */
   readonly permissionMode: UnattendedPermissionMode;
   /**
@@ -542,13 +545,16 @@ function actionProblems(value: unknown): string[] {
   return [];
 }
 
+/** The longest prompt a schedule stores. The operator reads all of it on the confirmation card. */
+export const SCHEDULE_PROMPT_MAX_CHARS = 20_000;
+
 /** Flow 295 (AC1, AC4): every problem with an `agent-task` action; empty means valid. */
 function agentTaskProblems(raw: Record<string, unknown>): string[] {
   const problems: string[] = [];
   if (typeof raw.prompt !== "string" || raw.prompt.trim().length === 0) {
     problems.push("action.prompt: required — the free-form task the scheduled agent is given");
-  } else if (raw.prompt.length > 4000) {
-    problems.push("action.prompt: at most 4000 characters");
+  } else if (raw.prompt.length > SCHEDULE_PROMPT_MAX_CHARS) {
+    problems.push(`action.prompt: at most ${SCHEDULE_PROMPT_MAX_CHARS} characters, this one has ${raw.prompt.length}`);
   }
   if (raw.dispatch === undefined) {
     problems.push("action.dispatch: required — {provider, model}. An agent task always calls a model, so it needs a runner.");
@@ -591,6 +597,9 @@ function agentTaskProblems(raw: Record<string, unknown>): string[] {
       problems.push("action.gate: a gate belongs to a free-form agent task — not to a digest or a review");
     }
     problems.push(...gateProblems(raw.gate));
+  }
+  if ((raw.digest !== undefined || raw.review !== undefined) && (raw.dispatch as { effort?: unknown } | null | undefined)?.effort !== undefined) {
+    problems.push("action.dispatch.effort: belongs to a free-form agent task — not to a digest or a review");
   }
   return problems;
 }
@@ -767,6 +776,12 @@ function dispatchProblems(value: unknown, agentTask = false): string[] {
   if (typeof raw.model !== "string" || raw.model.trim().length === 0) {
     problems.push("action.dispatch.model: required, non-empty string");
   }
+  if (raw.effort !== undefined) {
+    if (!agentTask) problems.push("action.dispatch.effort: only a schedule may set it");
+    else if (typeof raw.effort !== "string" || !(REASONING_EFFORT_LEVELS as readonly string[]).includes(raw.effort)) {
+      problems.push(`action.dispatch.effort: must be one of ${REASONING_EFFORT_LEVELS.join(", ")}`);
+    }
+  }
   const allowedModes: readonly string[] = agentTask ? UNATTENDED_PERMISSION_MODES : FLOW_DISPATCH_PERMISSION_MODES;
   if (raw.permissionMode !== undefined) {
     if (raw.permissionMode === "auto" && !agentTask) {
@@ -891,6 +906,7 @@ function normalizeAgentTask(action: AgentTaskAction): AgentTaskAction {
     dispatch: {
       provider: raw.provider,
       model: raw.model,
+      ...(raw.effort !== undefined ? { effort: raw.effort } : {}),
       permissionMode: raw.permissionMode ?? "ask",
       ...(raw.rates !== undefined ? { rates: { inputUsdPerMTok: raw.rates.inputUsdPerMTok, outputUsdPerMTok: raw.rates.outputUsdPerMTok } } : {}),
       ...(raw.ceilingUsd !== undefined ? { ceilingUsd: raw.ceilingUsd } : {}),
