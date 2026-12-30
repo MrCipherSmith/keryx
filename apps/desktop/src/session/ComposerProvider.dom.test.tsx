@@ -162,3 +162,23 @@ test("keyboard: Enter takes the first match and closes, arrows walk the lists, E
   expect(picker()).toBeNull();
   expect(document.activeElement).toBe(chip());
 });
+
+test("another surface can open it below its button and word the effort note itself", async () => {
+  const { ModelPicker } = await import("./ModelPicker");
+  const anchor = document.createElement("button");
+  anchor.getBoundingClientRect = () => ({ left: 100, right: 200, top: 40, bottom: 64, width: 100, height: 24, x: 100, y: 40, toJSON: () => ({}) });
+  document.body.append(anchor);
+  const level = { id: "thought_level", name: "Reasoning", category: "thought_level", type: "select", currentValue: "low", options: [{ value: "low", name: "Low" }] } as unknown as ConfigOption;
+  const base = { anchor, model: modelOption("anthropic/sonnet"), thoughtLevel: level, freeOnly: false, onFreeOnly: () => {}, onPick: () => {}, onClose: () => {} };
+  await act(() => root.render(createElement(ModelPicker, { ...base, placement: "below", effortNote: "Used for every run." })));
+  expect(picker()!.style.top).toBe("68px");
+  expect(picker()!.style.bottom).toBe("");
+  expect(picker()!.style.maxHeight).toBe(`${window.innerHeight - 64 - 12}px`);
+  expect(picker()!.textContent).toContain("Used for every run.");
+  await act(() => root.render(createElement(ModelPicker, base)));
+  expect(picker()!.style.bottom).toBe(`${window.innerHeight - 40 + 4}px`);
+  expect(picker()!.style.top).toBe("");
+  expect(picker()!.textContent).toContain("remembered for new sessions");
+  await act(() => root.render(null));
+  anchor.remove();
+});

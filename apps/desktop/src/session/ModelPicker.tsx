@@ -16,6 +16,10 @@ interface Props {
   onPick: (configId: string, value: string) => void;
   /** Open the Providers dialog; without it the provider column has no such row. */
   onProviders?: (() => void) | undefined;
+  /** The side of the anchor it opens on; its height is limited to the room there. */
+  placement?: "above" | "below";
+  /** When a picked effort applies, said under the levels. */
+  effortNote?: string;
   onClose: () => void;
 }
 
@@ -26,7 +30,7 @@ const MARGIN = 8;
  * Provider, model and reasoning effort in one popover. A provider only narrows the list: the session changes when a
  * model is picked. The popover stays open after a pick, because the effort levels below follow the model.
  */
-export function ModelPicker({ anchor, model, thoughtLevel, freeOnly, onFreeOnly, onPick, onProviders, onClose }: Props) {
+export function ModelPicker({ anchor, model, thoughtLevel, freeOnly, onFreeOnly, onPick, onProviders, placement = "above", effortNote = "Applies from the next turn and is remembered for new sessions.", onClose }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const { closeRef, leave, focusProps } = usePopoverFocus(ref, anchor, onClose);
   useEscape(onClose);
@@ -59,22 +63,23 @@ export function ModelPicker({ anchor, model, thoughtLevel, freeOnly, onFreeOnly,
 
   const levels = useMemo(() => modelChoices(thoughtLevel), [thoughtLevel]);
 
-  const [pos, setPos] = useState<{ left: number; bottom: number; maxHeight: number } | null>(null);
+  const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; maxHeight: number } | null>(null);
   useLayoutEffect(() => {
     if (!anchor) return;
     const place = () => {
       const r = anchor.getBoundingClientRect();
       setPos({
         left: Math.max(MARGIN, Math.min(r.left, window.innerWidth - WIDTH - MARGIN)),
-        bottom: window.innerHeight - r.top + 4,
-        maxHeight: Math.max(0, r.top - 4 - MARGIN),
+        ...(placement === "above"
+          ? { bottom: window.innerHeight - r.top + 4, maxHeight: Math.max(0, r.top - 4 - MARGIN) }
+          : { top: r.bottom + 4, maxHeight: Math.max(0, window.innerHeight - r.bottom - 4 - MARGIN) }),
       });
     };
     place();
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
     // The chip's text follows the pick, and a longer one can move the chip to another line.
-  }, [anchor, model.currentValue, thoughtLevel?.currentValue]);
+  }, [anchor, placement, model.currentValue, thoughtLevel?.currentValue]);
 
   const placed = pos !== null;
   useLayoutEffect(() => {
@@ -194,7 +199,7 @@ export function ModelPicker({ anchor, model, thoughtLevel, freeOnly, onFreeOnly,
           </div>
         ) : null}
         <p className="model-picker-note">
-          {thoughtLevel && levels.length > 0 ? "Applies from the next turn and is remembered for new sessions." : "No effort levels for this model."}
+          {thoughtLevel && levels.length > 0 ? effortNote : "No effort levels for this model."}
         </p>
       </div>
     </div>
