@@ -22,11 +22,10 @@ The agent proposes the schedule and you confirm it on a card. In Keryx Desktop y
 ```bash
 keryx schedule add --name pr-check --every "every 4 hours" \
   --prompt "Check the open pull requests and summarise what needs my attention." \
-  --provider anthropic --model <model> \
-  --tool gh.pr.list --tool gh.pr.checks --repo owner/name
+  --provider anthropic --model <model>
 ```
 
-keryx shows a **confirmation card** with the next run times in local time, the prompt, the model, the network access and every tool the run may use. Nothing is saved or installed until you confirm.
+keryx shows a **confirmation card** with the next run times in local time, the prompt, the model, where the task runs, the GitHub account it uses and what it may send. Nothing is saved or installed until you confirm.
 
 ### Times
 
@@ -48,7 +47,22 @@ The run starts again on that model, and the report, and the Schedules screen in 
 
 ### What an unattended run may do
 
-Nobody is there to answer a question, so choose the mode with that in mind:
+By default each run is a new session of the project, in auto mode. It has what your own sessions there have: the settings, rules, skills, hooks, MCP servers, folios, subagents, the network and the GitHub account selected for the project. It can change the project's files and run commands as you. Nobody is there to answer a question, so whatever auto mode would still ask about is denied. The session is stored: the report names it, and you can open it and go on.
+
+It sends nothing to GitHub unless you allow it for this schedule:
+
+| `--allow` | What the task may do alone |
+|---|---|
+| `push-branches` | Push to branches other than the default one, open and edit pull requests |
+| `post-comments` | Post comments, and reviews as comments |
+
+No permission merges, pushes to the default branch, approves, releases or publishes. keryx enforces this by reading the commands: a script that pushes, or an MCP server with its own token, is not seen.
+
+When a run ends without doing its task, for example because the account cannot see the repository, it is recorded as `blocked`, not `ok`.
+
+#### A task that only reads
+
+`--sandbox` keeps the task away from the project's files and from everything you do not grant. Use it for a task that reads what strangers write. The options below belong to it, and any of them chooses it:
 
 | `--mode` | The run |
 |---|---|
@@ -56,9 +70,10 @@ Nobody is there to answer a question, so choose the mode with that in mind:
 | `trust` | Also runs ordinary commands, inside a sandbox |
 | `auto` | Runs any command inside the sandbox, except those that touch credentials or hit another fixed limit |
 
-- `trust` and `auto` need the OS sandbox and refuse to start without it.
+- `trust` and `auto` in the sandbox need the OS sandbox and refuse to start without it.
 - `--tool` names read-only GitHub tools, such as `gh.pr.list`. keryx runs them outside the sandbox with your account, and only for the repositories in `--repo`.
 - `--network` is `off`, `full` or, on Linux, `allowlist` with one `--domain` per site. It covers the agent's shell commands, not the model call.
+- Schedules created before project sessions existed stay in the sandbox. Move one with `keryx schedule edit <name> --session`, and back with `--sandbox`.
 - Cost is reported after each run. It never stops one.
 
 ### Read the results and manage it
@@ -191,5 +206,5 @@ The fields and refusal reasons are in the [CLI reference](../cli-reference.md#tr
 
 - A machine that is off misses runs. systemd and launchd catch up one run afterwards, cron does not.
 - On Linux, user timers stop when you log out unless lingering is on. The card shows it.
-- The sandbox works on Linux with `bubblewrap` and on macOS. Other systems cannot run `trust` or `auto`.
+- The sandbox works on Linux with `bubblewrap` and on macOS. Other systems cannot run `trust` or `auto` there.
 - More detail: [scheduled tasks need the machine on](../limitations.md#scheduled-agent-tasks-need-the-machine-on).

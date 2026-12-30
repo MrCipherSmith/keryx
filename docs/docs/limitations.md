@@ -147,8 +147,10 @@ for what has been verified on a real host.
 - **The signing key and an interactive agent:** each confirmed schedule is signed
   with an HMAC keyed by a per-machine secret. The secret lives outside the project,
   in keryx's user-global directory (`schedule-hmac.key`, 0600). A committed or forged
-  store therefore never runs, and a scheduled run cannot see the key because its sandbox
-  hides `$HOME`. But an interactive agent running as the same user, in `trust` mode
+  store therefore never runs, and a run in the sandbox cannot see the key because the sandbox
+  hides `$HOME`. A run in a [project session](cli-reference.md#schedule) has no sandbox: it is
+  held back by the same text checks as an interactive agent, plus the ones on what it sends to GitHub.
+  An interactive agent running as the same user, in `trust` mode
   with an unrestricted shell, could in principle read the key by spelling its path in a
   way the text floor does not recognise. The floor turns every command or patch that
   names the key, the schedule store or the systemd/launchd unit directories into a

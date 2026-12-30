@@ -22,6 +22,7 @@ import { parseCadence } from "../commands/schedule-cadence";
 import { scheduleEffortLevels } from "../commands/schedule-checks";
 import { storedScheduleRequest } from "../commands/schedule";
 import { promptStart, tokenizeArgs, SCHEDULE_SLASH_USAGE } from "../tui/schedule-command";
+import { SESSION_PERMISSIONS } from "../trigger/session-config";
 import type { AcpModelChoice } from "./models";
 import type { ShellCommandHost } from "./shell-command-runners";
 import type { ShellView, ShellViewField } from "./shell-views";
@@ -49,9 +50,19 @@ const TIME_NOTE = "HH:MM, 00:00-23:59";
 
 /** The permission modes a schedule may use, each with the one-line hint the form shows beside it. */
 export const SCHEDULE_MODE_OPTIONS = [
-  { value: "ask", label: "ask - read-only: commands that need approval are denied (nobody answers an unattended run)" },
-  { value: "trust", label: "trust - runs non-destructive commands in the sandbox; destructive ones are denied" },
-  { value: "auto", label: "auto - runs every command in the sandbox except credential-touching ones" },
+  { value: "ask", label: "sandbox, ask - read-only: commands that need approval are denied (nobody answers an unattended run)" },
+  { value: "trust", label: "sandbox, trust - runs non-destructive commands; destructive ones are denied" },
+  { value: "auto", label: "sandbox, auto - runs every command except credential-touching ones" },
+] as const;
+
+/** An ordinary task may also run in a session of the project; work on code always has its own sandbox. */
+const SESSION_OPTION = { value: "session", label: "project session - auto mode with the project's settings, tools, folios and GitHub account" } as const;
+
+const SESSION_ALLOW_OPTIONS = [
+  { value: "", label: "nothing" },
+  { value: "push-branches", label: "pushes to branches (not the default one) and pull requests" },
+  { value: "post-comments", label: "comments, and reviews as comments" },
+  { value: "push-branches,post-comments", label: "both" },
 ] as const;
 
 /** The session model's "<in>,<out>" USD per million tokens when keryx knows the price (stored or curated profile). */
@@ -236,7 +247,14 @@ export async function scheduleFormView(host: ShellCommandHost, edit?: string): P
     { id: "provider", label: "Provider", kind: "choice", required: true, options: allowed.map((entry) => entry.provider), value: chosen.provider },
     ...modelFields,
     ...efforts,
-    ...(freeForm ? [{ id: "mode", label: "Permission mode", kind: "choice", required: true, options: [...SCHEDULE_MODE_OPTIONS], value: stored?.permissionMode ?? "trust" } as const] : []),
+    ...(!freeForm
+      ? []
+      : stored?.work !== undefined
+        ? [{ id: "mode", label: "Permission mode", kind: "choice", required: true, options: SCHEDULE_MODE_OPTIONS.filter((option) => option.value !== "ask"), value: stored.permissionMode ?? "trust" } as const]
+        : [
+            { id: "mode", label: "Where it runs", kind: "choice", required: true, options: [SESSION_OPTION, ...SCHEDULE_MODE_OPTIONS], value: stored === undefined || stored.session !== undefined ? "session" : (stored.permissionMode ?? "ask") } as const,
+            { id: "allow", label: "May send to GitHub without asking", kind: "choice", options: [...SESSION_ALLOW_OPTIONS], value: SESSION_PERMISSIONS.filter((permission) => stored?.session?.allow?.includes(permission)).join(","), showWhen: { field: "mode", equals: ["session"] } } as const,
+          ]),
     ...(stored === undefined ? rateFields : []),
     { id: "ceiling", label: "Ceiling per run, USD (optional, informational)", kind: "number", min: 0.01, step: 0.01, ...(stored?.ceilingUsd !== undefined ? { value: numberOf(stored.ceilingUsd) } : {}), placeholder: "a run over it is reported, never stopped", error: "Enter an amount above 0" },
     ...(freeForm
@@ -253,7 +271,7 @@ export async function scheduleFormView(host: ShellCommandHost, edit?: string): P
     form: {
       fields,
       submitLabel: edit !== undefined ? "Review changes" : "Create",
-      submit: `/schedule ${target} --repeat {repeat} --minutes {minutes} --hours {hours} --at {at} --when "{when}" --cron "{cron}" --provider {provider} ${modelFlags}${effortFlags}${freeForm ? " --mode {mode}" : ""}${stored === undefined ? " --rate-in {rateIn} --rate-out {rateOut}" : ""} --ceiling {ceiling}${freeForm ? " -- {prompt}" : ""}`,
+      submit: `/schedule ${target} --repeat {repeat} --minutes {minutes} --hours {hours} --at {at} --when "{when}" --cron "{cron}" --provider {provider} ${modelFlags}${effortFlags}${freeForm ? (stored?.work !== undefined ? " --mode {mode}" : " --run-in {mode} --allow {allow}") : ""}${stored === undefined ? " --rate-in {rateIn} --rate-out {rateOut}" : ""} --ceiling {ceiling}${freeForm ? " -- {prompt}" : ""}`,
     },
   };
 }
@@ -262,7 +280,7 @@ export async function scheduleFormView(host: ShellCommandHost, edit?: string): P
 // The form's flags -> the shell's flags
 // ---------------------------------------------------------------------------
 
-const FORM_FLAGS = new Set(["--repeat", "--minutes", "--hours", "--at", "--when", "--cron", "--rate-in", "--rate-out"]);
+const FORM_FLAGS = new Set(["--repeat", "--minutes", "--hours", "--at", "--when", "--cron", "--rate-in", "--rate-out", "--run-in", "--allow"]);
 
 const quoted = (token: string): string => (/[\s"']/.test(token) || token === "" ? `"${token.replace(/"/g, "")}"` : token);
 
@@ -321,6 +339,11 @@ export function toShellScheduleLine(raw: string): { readonly line: string } | { 
       if (tokens[0] === "edit") kept.push(token === "--ceiling" ? "--no-ceiling" : "--no-effort");
     } else kept.push(token);
   }
+  const runIn = flags.get("--run-in");
+  const allow = flags.get("--allow");
+  if (runIn === "session") kept.push("--session", ...(allow ? ["--allow", allow] : tokens[0] === "edit" ? ["--no-allow"] : []));
+  else if (runIn) kept.push("--sandbox", "--mode", runIn);
+  else if (allow) kept.push("--allow", allow);
   if (flags.has("--repeat")) {
     const cadence = cadenceFor(flags.get("--repeat") ?? "", flags);
     if ("error" in cadence) return cadence;

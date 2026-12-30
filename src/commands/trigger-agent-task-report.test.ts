@@ -151,7 +151,9 @@ describe("AC10: the run report is asked for and recorded", () => {
   test("did_work, summary, blocked, block_reason and notify are stored in the trigger record, the summary sanitised", async () => {
     await run(report({ did_work: true, summary: "Merged\u0007 two PRs, see evil.example/x", blocked: true, block_reason: "CI is red", notify: "Build is broken" }));
     const record = await lastRecord();
-    expect(record.outcome).toBe("ok");
+    // The model answered, but the task was not done: not a success, and not a failure of the run either.
+    expect(record.outcome).toBe("blocked");
+    expect(record.detail).toContain("the agent could not do the task: CI is red");
     expect(record.agentTask?.runReport).toMatchObject({
       report: "present",
       didWork: true,

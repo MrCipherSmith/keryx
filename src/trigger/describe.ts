@@ -66,8 +66,8 @@ export function describeAction(action: TriggerAction): string {
     // Flow 295: a scheduled agent task (the confirmed, signed local schedule).
     const d = action.dispatch;
     return (
-      `${action.digest !== undefined ? "digest" : "agent-task"}(${d.provider}/${d.model}${d.fallback !== undefined ? ` (fallback ${d.fallback.provider}/${d.fallback.model})` : ""}, mode ${d.permissionMode}, ${describeCeiling(d.ceilingUsd, true)}, max ${d.maxSeconds}s, ` +
-      `granted: ${action.grants.tools.length > 0 ? action.grants.tools.join(",") : "none"}` +
+      `${action.digest !== undefined ? "digest" : action.session !== undefined ? "agent-task in a project session" : "agent-task"}(${d.provider}/${d.model}${d.fallback !== undefined ? ` (fallback ${d.fallback.provider}/${d.fallback.model})` : ""}, mode ${d.permissionMode}, ${describeCeiling(d.ceilingUsd, true)}, max ${d.maxSeconds}s, ` +
+      (action.session !== undefined ? `may send to GitHub: ${action.session.allow.join(",") || "nothing"}` : `granted: ${action.grants.tools.length > 0 ? action.grants.tools.join(",") : "none"}`) +
       (action.grants.network === "full" ? `, NETWORK ON — ${NETWORK_ON_WARNING}` : ", network off") +
       ")"
     );

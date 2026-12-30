@@ -1,16 +1,29 @@
 import { expect, test } from "bun:test";
 import type { DesktopSchedule, DesktopScheduleProject, DesktopTaskRequest } from "../platform/schedules";
-import { TEMPLATES, formErrors, formOf, modelNote, newForm, overlapNote, requestOf, withSource, withTemplate, withWork, type TaskForm } from "./taskForm";
+import { TEMPLATES, formErrors, formOf, modelNote, newForm, overlapNote, requestOf, withSession, withSource, withTemplate, withWork, type TaskForm } from "./taskForm";
 
 const project: DesktopScheduleProject = { path: "/work/orchard", repos: ["octocat/orchard", "fork/orchard"], schedules: [] };
 const filled: TaskForm = { ...newForm(project, { provider: "deepseek", model: "chat" }), name: "daily", prompt: "Look.\n\n- \"quoted\"\tand don't trim\n" };
+const sandboxed: TaskForm = { ...filled, ...withSession(filled, false) };
 const stored = (request: DesktopTaskRequest): DesktopSchedule => ({ name: request.name, kind: "task", cron: request.cadence, enabled: true, installed: true, running: false, request, runs: [] });
 
-test("a new task asks for nothing beyond reading the project, and its prompt is sent as typed", () => {
+test("a new task runs in a project session that sends nothing, and its prompt is sent as typed", () => {
   expect(formErrors(filled)).toEqual({});
-  expect(requestOf(filled)).toEqual({
-    name: "daily", cadence: "0 9 * * 1-5", prompt: filled.prompt, provider: "deepseek", model: "chat", maxSeconds: 600, permissionMode: "ask", network: "off",
-  });
+  const own = { name: "daily", cadence: "0 9 * * 1-5", prompt: filled.prompt, provider: "deepseek", model: "chat" };
+  expect(requestOf(filled)).toEqual({ ...own, maxSeconds: 1800, session: { allow: [] } });
+  // The sandbox starts with nothing beyond reading the project.
+  expect(requestOf({ ...filled, ...withSession(filled, false) })).toEqual({ ...own, maxSeconds: 600, permissionMode: "ask", network: "off" });
+});
+
+test("a session keeps what it may send through opening and saving, and loses it with the move to the sandbox", () => {
+  const request: DesktopTaskRequest = { ...requestOf(filled), session: { allow: ["post-comments"] }, gate: { script: { text: "echo", interpreter: "sh" }, onlyNew: true } };
+  const form = formOf(project, stored(request));
+  expect(requestOf(form, request)).toEqual(request);
+  const moved = { ...form, ...withSession(form, false) };
+  expect(requestOf(moved, request).session).toBeUndefined();
+  expect(requestOf({ ...moved, ...withSession(moved, true) }, request).session).toEqual({ allow: [] });
+  // Access chosen for the sandbox is not asked for in a session.
+  expect(requestOf({ ...form, tools: ["gh.pr.list"], network: "full" }, request)).toEqual(request);
 });
 
 test("opening a stored task and saving it unchanged asks for the same task", () => {
@@ -25,7 +38,7 @@ test("opening a stored task and saving it unchanged asks for the same task", () 
 });
 
 test("another model drops the old model's price, and access that was turned off is not carried over", () => {
-  const request: DesktopTaskRequest = { ...requestOf(filled), rates: { inputUsdPerMTok: 1, outputUsdPerMTok: 2 }, tools: ["gh.pr.list"], repos: ["octocat/orchard"], gate: { script: { text: "echo" } } };
+  const request: DesktopTaskRequest = { ...requestOf(sandboxed), rates: { inputUsdPerMTok: 1, outputUsdPerMTok: 2 }, tools: ["gh.pr.list"], repos: ["octocat/orchard"], gate: { script: { text: "echo" } } };
   const next = requestOf({ ...formOf(project, stored(request)), model: "other", tools: [], check: false }, request);
   expect(Object.keys(next).filter((field) => ["rates", "tools", "repos", "gate"].includes(field))).toEqual([]);
 });
@@ -40,7 +53,7 @@ test("one run and a second model survive opening and saving", () => {
 });
 
 test("every field that needs work is named", () => {
-  const errors = formErrors({ ...newForm(undefined, null), name: "two words", maxMinutes: "0", network: "allowlist", tools: ["gh.pr.list"], repos: "orchard", check: true });
+  const errors = formErrors({ ...newForm(undefined, null), session: false, name: "two words", maxMinutes: "0", network: "allowlist", tools: ["gh.pr.list"], repos: "orchard", check: true });
   expect(Object.keys(errors).sort()).toEqual(["check", "domains", "maxMinutes", "model", "name", "project", "prompt", "repos"]);
   expect(formErrors(filled, ["daily"]).name).toContain("already");
   expect(formErrors({ ...filled, prompt: "x".repeat(20_001) }).prompt).toContain("20,000");
@@ -48,7 +61,7 @@ test("every field that needs work is named", () => {
 
 test("a task that works on code survives opening and saving, and needs no notes", () => {
   const base: DesktopTaskRequest = {
-    ...requestOf(filled), prompt: "", permissionMode: "trust", tools: ["gh.pr.view"], repos: ["octocat/orchard"],
+    ...requestOf(sandboxed), prompt: "", permissionMode: "trust", tools: ["gh.pr.view"], repos: ["octocat/orchard"],
     work: { sources: ["prs", "issues"], issueLabel: "agent", maxItems: 4, allow: ["push-fixes"] },
   };
   const form = formOf(project, stored(base));
@@ -60,7 +73,7 @@ test("a task that works on code survives opening and saving, and needs no notes"
 });
 
 test("work on code starts with nothing allowed, and giving up a kind of work gives up its permission", () => {
-  const form = withWork({ ...filled, network: "full", tools: ["gh.pr.list"], check: true }, true, project);
+  const form = withWork({ ...sandboxed, network: "full", tools: ["gh.pr.list"], check: true }, true, project);
   expect(form).toMatchObject({ workAllow: [], commands: "trust", maxMinutes: "30" });
   const both = { ...form, ...withSource(form, "reviews", true) };
   const request = requestOf(both);

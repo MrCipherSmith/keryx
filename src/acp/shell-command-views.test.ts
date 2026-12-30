@@ -252,16 +252,18 @@ describe("/schedule form", () => {
     expect(fieldOf(form, "rateOut")?.value).toBeUndefined();
   });
 
-  test("Permission mode is a required choice: ask / trust / auto, default trust, one hint per option", async () => {
+  test("where it runs is a required choice: a project session by default, or the sandbox in one of three modes", async () => {
     const form = viewOf(await run(modelHost("claude-x"), "schedule")).form;
     const mode = fieldOf(form, "mode");
-    expect(mode).toMatchObject({ label: "Permission mode", kind: "choice", required: true, value: "trust" });
-    expect(valuesOf(mode?.options)).toEqual(["ask", "trust", "auto"]);
-    const options = mode?.options as Array<{ value: string; label: string }>;
+    expect(mode).toMatchObject({ label: "Where it runs", kind: "choice", required: true, value: "session" });
+    expect(valuesOf(mode?.options)).toEqual(["session", "ask", "trust", "auto"]);
+    const options = (mode?.options as Array<{ value: string; label: string }>).slice(1);
     expect(options[0]!.label).toContain("denied");
     expect(options[1]!.label).toContain("non-destructive");
     expect(options[2]!.label).toContain("credential");
-    expect(form?.submit).toContain("--mode {mode}");
+    // What it may send belongs to a session, and starts as nothing.
+    expect(fieldOf(form, "allow")).toMatchObject({ value: "", showWhen: { field: "mode", equals: ["session"] } });
+    expect(form?.submit).toContain("--run-in {mode} --allow {allow}");
   });
 
   test("rates are prefilled from keryx's known pricing for the session model", async () => {
@@ -535,7 +537,7 @@ describe("/schedule", () => {
     const host = scheduleHost(root, unitDir);
     const form = viewOf(await run(host, "schedule"));
     expect(form.form?.submit).toContain("/schedule --name {name}");
-    expect(form.form?.fields.map((field) => field.id)).toEqual(["name", "repeat", "minutes", "hours", "at", "when", "cron", "provider", "model:anthropic", "effort:anthropic:0", "mode", "rateIn", "rateOut", "ceiling", "prompt"]);
+    expect(form.form?.fields.map((field) => field.id)).toEqual(["name", "repeat", "minutes", "hours", "at", "when", "cron", "provider", "model:anthropic", "effort:anthropic:0", "mode", "allow", "rateIn", "rateOut", "ceiling", "prompt"]);
 
     expect(form.form?.submitLabel).toBe("Create");
 
@@ -655,6 +657,12 @@ describe("/schedule", () => {
   test("an emptied optional field clears the stored one on an edit, and is only left out on a creation", () => {
     expect(toShellScheduleLine("edit a --repeat hours --hours 4 --effort  --ceiling  -- x")).toEqual({ line: 'edit a --no-effort --no-ceiling --every "every 4 hours" -- x' });
     expect(toShellScheduleLine("--name a --repeat hours --hours 4 --effort  --ceiling  -- x")).toEqual({ line: '--name a --every "every 4 hours" -- x' });
+    // The client drops the flag of a hidden field, and keeps the flag of an empty one.
+    const ran = (rest: string) => toShellScheduleLine(`${rest} -- x`);
+    expect(ran("--name a --repeat hours --hours 4 --run-in session --allow")).toEqual({ line: '--name a --session --every "every 4 hours" -- x' });
+    expect(ran("edit a --repeat hours --hours 4 --run-in session --allow")).toEqual({ line: 'edit a --session --no-allow --every "every 4 hours" -- x' });
+    expect(ran("edit a --repeat hours --hours 4 --run-in session --allow push-branches,post-comments")).toEqual({ line: 'edit a --session --allow push-branches,post-comments --every "every 4 hours" -- x' });
+    expect(ran("edit a --repeat hours --hours 4 --run-in ask")).toEqual({ line: 'edit a --sandbox --mode ask --every "every 4 hours" -- x' });
   });
 
   test("giving only one of the two rates is refused; both empty is fine", () => {

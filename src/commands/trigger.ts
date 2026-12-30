@@ -67,6 +67,7 @@ import { onceIsDue, oncePassedReason } from "../trigger/once";
 import type { ScheduleProblem } from "../trigger/schedule-failures";
 import { finishOneTimeSchedule } from "../trigger/schedules";
 import { runReviewDispatch, type ReviewScheduleDeps } from "./trigger-review";
+import { projectGithubEnvironment } from "../review/project-github-env";
 import { runWorkDispatch, type WorkDeps } from "./trigger-work";
 import {
   describeEntry,
@@ -602,7 +603,8 @@ async function runAgentTask(
   let result;
   try {
     result = isDigest
-      ? await runDigestDispatch(projectRoot, entry, action, { ...(overrides.agentTask ?? {}), ...(overrides.digest ?? {}) })
+      // As every other run: the account selected for this project, not the one `gh` has active.
+      ? await runDigestDispatch(projectRoot, entry, action, { ...(await digestAccount(projectRoot)), ...(overrides.agentTask ?? {}), ...(overrides.digest ?? {}) })
       : isReview
         ? await runReviewDispatch(projectRoot, entry, action, overrides.review ?? {})
         : action.work !== undefined
@@ -651,6 +653,11 @@ function problemOf(result: AgentTaskResult, once: boolean): ScheduleProblem | un
   if (refusal !== undefined) return { kind: refusal, text: detail };
   if (outcome === "gate-failed" || outcome === "gate-unreachable") return { kind: outcome, text: result.agentTask.gate?.reason ?? detail };
   return outcome === "failed" ? { kind: "failed", text: detail } : undefined;
+}
+
+async function digestAccount(projectRoot: string): Promise<{ ghToken?: string }> {
+  const env = await projectGithubEnvironment(projectRoot);
+  return env !== process.env && env["GH_TOKEN"] !== undefined ? { ghToken: env["GH_TOKEN"] } : {};
 }
 
 /** The one run of a one-time schedule is over: its timer goes, its entry and report stay. */

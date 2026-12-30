@@ -69,6 +69,7 @@ export function outcomeRole(outcome: TriggerRunOutcomeKind): TextRole {
   if (outcome === "gate-unreachable" || outcome === "gate-failed") return "attention";
   // The run left its attempt open: someone has to end it once the flow is reopened.
   if (outcome === "flow-closed") return "attention";
+  if (outcome === "blocked") return "attention";
   return "muted";
 }
 

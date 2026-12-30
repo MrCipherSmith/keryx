@@ -54,6 +54,8 @@ import { defaultSummarize, type DigestSummarizer } from "./digest-summary";
 export interface DigestDeps extends AgentTaskDeps {
   /** Replaces `gh`. A test passes a fake that answers from fixtures. */
   readonly runGh?: GhRunner;
+  /** Token of the GitHub account selected for the project. Without a selection `gh` uses its own account. */
+  readonly ghToken?: string;
   /** Replaces the clock-, memory- and watch-based parts of the limits. */
   readonly limits?: DigestLimitDeps;
   /** Replaces the model summary. */
@@ -203,7 +205,7 @@ async function runLocked(
   // The snapshot of this run is written only after its message is safely queued (below), so a change is
   // never marked as already reported before there is a message that carries it.
   let pendingSnapshot: ReturnType<typeof nextSnapshot> | undefined;
-  const ghEnv = ghEnvForProject(projectRoot, env);
+  const ghEnv: Record<string, string | undefined> = { ...ghEnvForProject(projectRoot, env), ...(deps.ghToken !== undefined ? { GH_TOKEN: deps.ghToken } : {}) };
   const startedAt = now();
 
   try {

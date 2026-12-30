@@ -3171,7 +3171,7 @@ Every `run` that resolves to a real, declared entry (`disabled` or `ready`)
 appends one line to `.metaproject/data/trigger/runs.jsonl` — when it fired,
 what fired it (`on`, verbatim), what it did (`action`, verbatim), the outcome
 (`ok`, `no-op`, `lock-refused`, `budget-refused`, `dispatch-refused`,
-`failed`, `flow-closed` for a dispatched run whose flow was closed meanwhile, or for a gated schedule `skipped-no-work`, `gate-unreachable` or `gate-failed`), a human-readable detail, and its cost — `{ recorded: false, reason }`
+`failed`, `blocked` when the agent reported that it could not do the task, `flow-closed` for a dispatched run whose flow was closed meanwhile, or for a gated schedule `skipped-no-work`, `gate-unreachable` or `gate-failed`), a human-readable detail, and its cost — `{ recorded: false, reason }`
 for every action that calls no model, `{ recorded: true, usd, tokens }` for a
 dispatched `flow-next`. A dispatch also records `dispatch: { runId, flow,
 task, attempt, branch, closing, refusal?, denials? }`. A scheduled `agent-task`
@@ -3317,8 +3317,8 @@ keryx still runs no daemon of its own. The OS scheduler calls `keryx trigger run
 ```
 keryx schedule add --name <name> --every "<cadence>" (--prompt "<task>" | --prompt-file <file>) \
     --provider <p> --model <m> [--effort <level>] [--fallback-model <m> [--fallback-provider <p>]] \
-    [--mode ask|trust|auto] [--rates <in>,<out>] [--ceiling <usd>] \
-    [--max-seconds 600] [--network off|full|allowlist] \
+    [--allow push-branches,post-comments] [--rates <in>,<out>] [--ceiling <usd>] [--max-seconds 1800] \
+    [--sandbox] [--mode ask|trust|auto] [--network off|full|allowlist] \
     [--domain example.com]... [--port <n>]... [--tool <id>]... [--repo owner/name]... [--backend systemd|launchd|cron] \
     [--gate <program> [--gate-arg <arg>]... [--gate-timeout <seconds>] [--gate-fallback-minutes N] [--gate-fail-on <regex>]...] \
     [--gate-script <file> [--gate-interpreter sh|bash|python3|node]] [--gate-only-new] [--yes]
@@ -3331,7 +3331,7 @@ keryx schedule add --review-pr <pull request URL> --name <name> --every "<cadenc
 keryx schedule add --work prs,issues,reviews --name <name> --every "<cadence>" \
     --provider <p> --model <m> [--allow push-fixes,publish-reviews] [--repo owner/name] \
     [--issue-label <label>] [--max-items 3] [--mode trust|auto] [--prompt "<notes>"] [--max-seconds 1800] [--yes]
-keryx schedule edit <name> [any flag of "add" except --name] \
+keryx schedule edit <name> [any flag of "add" except --name] [--session|--sandbox] \
     [--no-allow] [--no-issue-label] [--no-gate] [--no-tools] [--no-effort] [--no-rates] [--no-ceiling] [--yes]
 keryx schedule list
 keryx schedule show <name>
@@ -3378,8 +3378,10 @@ a `--work` schedule uses it for fixes, not for reviews.
   `--no-effort`, `--no-fallback`, `--no-rates` and `--no-ceiling` take a setting away.
 - Another `--provider` or `--model` drops the stored rates and effort, because they belong to the old
   model. A fallback model that is now the schedule's own model goes too; any other one stays.
-- For a `--work` schedule, `--allow` replaces the whole list of what it may send without asking, and
-  `--no-allow` empties it. The card shows that list before and after. A permission leaves together with
+- `--session` moves an ordinary task to a project session and `--sandbox` moves it to the sandbox. What
+  the task was allowed in the old place does not go with it.
+- `--allow` replaces the whole list of what it may send without asking, and
+  `--no-allow` empties it. The card shows that list before and after. On a `--work` schedule a permission leaves together with
   its source: `--work issues` also drops `push-fixes` and `publish-reviews`.
 - A one-time schedule keeps its time. Once that time has passed, an edit must give a new one (`--every`);
   its timer is then installed again. A time that passes while the card waits for your answer changes
@@ -3547,7 +3549,38 @@ starts with `-`. A gate belongs to a free-form task, not to `--digest` or `--rev
   itself (its own configuration, the network, a file it opens by a path it builds, a path inside
   shell code handed to `sh -c`). Name a gate you would run yourself with your credentials.
 
-**Permission mode.** `--mode ask|trust|auto` (default `ask`) is the mode the unattended
+**Where a task runs.** An ordinary task runs in a **project session** unless you ask for the sandbox.
+
+- **What it is.** `keryx shell --print` in the project, in auto mode, started by the timer. It is a stored
+  session with the project's settings, rules, skills, hooks, MCP servers, folios, subagents and network. It
+  works in your checkout and can change it. The report and the run record name the session;
+  `keryx shell --resume <id>` opens it.
+- **GitHub account.** The one selected for the project, else the one `gh` has active; the card names it. If the
+  selected account cannot be read, the run fails and says so. Before the turn keryx asks GitHub whether the
+  account can see the project's repository, and tells the agent the answer.
+- **`PATH`.** A timer has a bare `PATH`, so the card shows yours and stores it with the schedule. Folders inside
+  the project are left out.
+- **Nobody answers.** What auto mode would still ask about is denied and recorded: credentials, operator cards,
+  destructive MCP tools, starting another agent, commands and writes after text from the web or an MCP server.
+  A change that only writes folios is allowed after such text too.
+- **What it may send.** Nothing by default. `--allow push-branches` lets it push to branches other than the
+  default one and open or edit pull requests; `--allow post-comments` lets it post comments, and reviews as
+  comments. A push must name the remote and the branch. Nothing allows a merge, a push to the default branch, an
+  approval, a release, a published package or a shared folio. This holds for the session's subagents too.
+- **Honest limit.** keryx enforces that by reading the commands. A script, a program with its own token or an MCP
+  server that is not named after GitHub is not seen.
+- **Limits.** `--max-seconds` is 1800 by default. At the limit the session and what it started are stopped. The
+  fallback model takes over only when the first one made no tool call. A run that started subagents reports its
+  cost as unknown.
+
+`--sandbox` runs the task as described next, with no write access to the project. `--mode`, `--network`,
+`--domain`, `--port`, `--tool` and `--repo` belong to the sandbox and choose it. Schedules created before
+project sessions existed stay in the sandbox.
+
+A run whose agent reports that it could not do the task is recorded as `blocked`, in a session and in the sandbox.
+It is not a failure of the schedule, so it sends no failure notice; the item it was working on is offered again.
+
+**Permission mode in the sandbox.** `--mode ask|trust|auto` (default `ask`) is the mode the unattended
 run uses, and you choose it. Nobody is there to answer a prompt, so `ask` means every
 command that would need approval is **denied** (read-only calls and granted tools still
 run). `trust` runs commands in the sandbox, except [those it would ask about](guides/permission-modes.md#which-commands-trust-asks-about),
@@ -3555,8 +3588,9 @@ which are denied. `auto` runs every command in
 the sandbox except those that touch credentials or hit another hard floor (a publish
 lease, untrusted content, the unattended text floor). `trust` and `auto` refuse to start
 without the hardened sandbox. The mode is on the card, in `list`/`show`, in `/schedules`,
-and in every run's report. The desktop `/schedule` form asks for it as a required choice
-(default `trust`).
+and in every run's report. The desktop `/schedule` form asks where the task runs: a project session
+(default) or the sandbox in one of these modes. A granted GitHub tool runs with the account selected for the
+project, and a run whose account cannot read a granted repository fails instead of reporting an empty list.
 
 **Cost is reported, never a gate.** *(Owner decision 2026-11-18.)* No spend reservation,
 ceiling, budget or usage rule refuses a schedule's draft or its tick, or stops a running
@@ -3628,8 +3662,9 @@ hide desktop notifications (the notification settings on macOS, no desktop sessi
 - the provider and model, the fallback model when there is one, and the permission mode with what
   it means unattended;
 - the cost line (reported, never a limit; the optional ceiling and rates) and the max seconds;
-- the network mode;
-- every granted tool, with the absolute binary it runs, the repositories it may
+- where the task runs, the GitHub account, and what it may send without asking;
+- in the sandbox, the network mode;
+- in the sandbox, every granted tool, with the absolute binary it runs, the repositories it may
   touch, and the account it acts as;
 - the gate, when there is one: its exact argv, what is pinned, and its limits and fallback;
 - the backend and file paths, and the exact command the scheduler will execute;

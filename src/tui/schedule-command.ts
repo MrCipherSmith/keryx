@@ -32,8 +32,10 @@ import {
 export const scheduleEditQuestion = (name: string): string => `Change schedule ${name}?`;
 
 export const SCHEDULE_SLASH_USAGE = [
-  "usage: /schedule --name <name> --every \"<cadence>\" [--mode ask|trust|auto] [--rates <in>,<out>] [--ceiling <usd>] [--tool <id>]... [--repo owner/name]...",
-  "       [--network off|full] [--max-seconds N] [--provider P --model M] [--effort <level>] [--fallback-model M [--fallback-provider P]] -- <what the agent should do, kept exactly as written>",
+  "usage: /schedule --name <name> --every \"<cadence>\" [--allow push-branches,post-comments] [--rates <in>,<out>] [--ceiling <usd>]",
+  "       [--max-seconds N] [--provider P --model M] [--effort <level>] [--fallback-model M [--fallback-provider P]] -- <what the agent should do, kept exactly as written>",
+  "it runs in a new session of this project, in auto mode, with the project's settings, tools, folios and GitHub account; without --allow it sends nothing to GitHub",
+  "read-only instead: --sandbox [--mode ask|trust|auto] [--network off|full] [--tool <id>]... [--repo owner/name]...",
   "change one: /schedule edit <name> [the same flags] [-- <new task>]  (the card shows only what changes; the run history stays)",
   'cadence: cron, "every N hours", "every N minutes", "every 10 minutes from 09:00 to 21:00 on weekdays", "daily at HH:MM", "every monday and friday at HH:MM"; one run: "tomorrow at HH:MM", "in 2 hours", "YYYY-MM-DD HH:MM"; tools: gh.pr.list, gh.pr.view, gh.pr.checks, gh.issue.list, gh.issue.view, gh.run.list, gh.pr.review-requested, gh.run.failed',
   "digest: /schedule --digest --name <name> --every \"daily at 08:00\" [--rates <in>,<out>] [--ceiling <usd>] [--repo owner/name]... [--topic <name>]  (read-only GitHub + board digest, run by `keryx serve`)",

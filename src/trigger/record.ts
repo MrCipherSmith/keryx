@@ -101,6 +101,8 @@ export const TRIGGER_RUN_OUTCOME_KINDS = [
   "gate-failed",
   // Flow 565: the operator closed the flow while a dispatched run was working on it. The run wrote nothing to the flow.
   "flow-closed",
+  // A task whose agent answered and reported that it could not do the job without the operator.
+  "blocked",
 ] as const;
 export type TriggerRunOutcomeKind = (typeof TRIGGER_RUN_OUTCOME_KINDS)[number];
 
@@ -205,6 +207,8 @@ export interface TriggerAgentTaskRecord {
   readonly fallback?: FallbackRunRecord;
   /** Set when the run had a problem: whether the operator was told. */
   readonly failureNotice?: FailureNoticeRecord;
+  /** The project session the run worked in, when it was one (`keryx shell --resume <id>`). */
+  readonly sessionId?: string;
 }
 
 /** The fallback model a run switched to, and why. The reason is redacted. */

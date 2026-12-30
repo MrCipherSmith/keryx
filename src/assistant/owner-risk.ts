@@ -291,7 +291,7 @@ function uploadsToStorage(name: string, words: readonly string[]): boolean {
   return last > 0 && !words.some((word, i) => i > last && !word.startsWith("-") && (i === last + 1 || !words[i - 1]!.startsWith("-") || words[i - 1]!.includes("=") || STORAGE_FLAGS.test(words[i - 1]!)));
 }
 
-function publishRisk(words: readonly string[]): Risk | undefined {
+export function publishRisk(words: readonly string[]): Risk | undefined {
   const name = base(words[0]);
   const operands = operandsOf(words);
   const publishes: Risk = { kind: "publish", reason: "publishes, releases or deploys something" };

@@ -213,6 +213,54 @@ describe("keryx schedule add", () => {
   });
 });
 
+describe("a task in a project session", () => {
+  const PLAIN = ["add", "--name", "nightly", "--every", "every 4 hours", "--prompt", "Update the folio.", "--provider", "fake", "--model", "m"];
+  const action = () => {
+    const found = loadTriggersConfig(root).triggers.find((t) => t.name === "nightly")!.action;
+    return found.kind === "agent-task" ? found : undefined;
+  };
+  const said = async (args: string[]): Promise<string> => {
+    out = [];
+    await scheduleCommand(args, deps({ confirm: async () => true }));
+    return out.join("\n");
+  };
+
+  test("is what a new task is; the card says what it can do, as whom, and that it sends nothing", async () => {
+    const card = await said(PLAIN);
+    for (const text of ["runs in: a new session of this project, in auto mode", "no sandbox", "GitHub account: gh: MrCipherSmith", "sends to GitHub without asking you: nothing", "never, whatever is allowed: merge", "max 1800s per run", "with your PATH: "]) expect(card).toContain(text);
+    expect(card).not.toContain("granted tools");
+    expect(action()).toMatchObject({ session: { allow: [] }, dispatch: { permissionMode: "auto", maxSeconds: 1800 }, grants: { network: "full", tools: [] } });
+    expect(await said(["show", "nightly"])).toContain("sends to GitHub without asking you: nothing");
+  });
+
+  test("a permission is asked for by name, shown before and after, and taken away again", async () => {
+    await said(PLAIN);
+    const widened = await said(["edit", "nightly", "--allow", "push-branches"]);
+    expect(widened).toContain("changed (what it sends without asking)");
+    expect(widened).toContain("WITHOUT asking you, in your name: PUSH to branches other than the default one");
+    expect(action()?.session?.allow).toEqual(["push-branches"]);
+    // Another change keeps it.
+    await said(["edit", "nightly", "--every", "hourly"]);
+    expect(action()?.session?.allow).toEqual(["push-branches"]);
+    await said(["edit", "nightly", "--no-allow"]);
+    expect(action()?.session?.allow).toEqual([]);
+    expect(await said(["edit", "nightly", "--allow", "merge"])).toContain("nothing else can be allowed");
+  });
+
+  test("the sandbox is chosen by name or by one of its settings, and moving between the two is said", async () => {
+    await said([...PLAIN, "--mode", "ask"]);
+    expect(action()?.session).toBeUndefined();
+    expect(await said(["edit", "nightly", "--allow", "push-branches"])).toContain("Add --session");
+    expect(await said(["edit", "nightly", "--session"])).toContain("where it runs");
+    expect(action()?.session).toEqual({ allow: [] });
+    expect(await said(["edit", "nightly", "--network", "off"])).toContain("Add --sandbox");
+    await said(["edit", "nightly", "--sandbox", "--tool", "gh.pr.list", "--repo", "me/app"]);
+    expect(action()).toMatchObject({ dispatch: { permissionMode: "ask" }, grants: { network: "off", tools: ["gh.pr.list"] } });
+    expect(action()?.session).toBeUndefined();
+    expect(await said([...PLAIN.slice(0, 2), "other", ...PLAIN.slice(3), "--session", "--tool", "gh.pr.list"])).toContain("belong to the sandbox");
+  });
+});
+
 describe("permission mode and optional cost (owner decision 2026-11-18)", () => {
   const withoutFlag = (args: readonly string[], name: string): string[] => {
     const i = args.indexOf(name);

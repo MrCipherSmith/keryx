@@ -80,7 +80,8 @@ export function decideFailureNotice(
   const current = previous?.owner === owner ? previous : undefined;
   const { problem } = run;
   if (problem === undefined) {
-    if (run.outcome === "ok") return { episode: undefined, tell: false };
+    // A blocked run is told by its own report; its model, key and time limit all worked.
+    if (run.outcome === "ok" || run.outcome === "blocked") return { episode: undefined, tell: false };
     if (run.outcome === "skipped-no-work" && current !== undefined) {
       const told = current.told.filter((k) => PROVEN_BY_MODEL.has(k));
       const kind = PROVEN_BY_MODEL.has(current.kind) ? current.kind : told.at(-1);

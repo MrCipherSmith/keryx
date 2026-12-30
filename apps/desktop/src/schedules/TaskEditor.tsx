@@ -15,7 +15,7 @@ import type { ChatTask } from "./discuss";
 import { RunRows, type TaskRun } from "./RunRows";
 import type { ScheduleRequester } from "./SchedulesView";
 import {
-  CHECK_MAX, GITHUB_ACCESS, INTERPRETERS, PROMPT_MAX, TEMPLATES, WORK_KINDS, formErrors, formOf, modelNote, newForm, overlapNote, requestOf, withSource, withTemplate, withWork, type FieldErrors, type TaskForm,
+  CHECK_MAX, GITHUB_ACCESS, INTERPRETERS, PROMPT_MAX, SESSION_PERMISSIONS, TEMPLATES, WORK_KINDS, formErrors, formOf, modelNote, newForm, overlapNote, requestOf, withSession, withSource, withTemplate, withWork, type FieldErrors, type TaskForm,
 } from "./taskForm";
 import { TimingFields } from "./TimingFields";
 import { timingPhrase } from "./timing";
@@ -404,8 +404,39 @@ function ModelField({ label, value, empty, effort, withEffort, hint, models, err
 
 function AccessFields({ form, errors, set }: { form: TaskForm; errors: FieldErrors; set: (change: Partial<TaskForm>) => void }) {
   const commands = COMMANDS.find((entry) => entry.value === form.commands)!;
+  const place = form.work ? null : (
+    <SettingsField label="Where it runs" hint={form.session
+      ? "A new session of the project, in auto mode, with its settings, skills, connected tools, folios and GitHub account. It can change the project. You can open the session later."
+      : "Only looks: it cannot change the project or its folios, and has only the access you give it here."}>
+      {(control) => (
+        <select {...control} value={form.session ? "session" : "sandbox"} onChange={(e) => set(withSession(form, e.target.value === "session"))}>
+          <option value="session">In a project session</option>
+          <option value="sandbox">In a read-only sandbox</option>
+        </select>
+      )}
+    </SettingsField>
+  );
+  if (place && form.session) {
+    return (
+      <>
+        {place}
+        <fieldset className="field schedules-allow">
+          <legend className="field-label">May do without asking me</legend>
+          {SESSION_PERMISSIONS.map(({ id, label }) => (
+            <label key={id} className="field-check">
+              <input type="checkbox" checked={form.sessionAllow.includes(id)}
+                onChange={(e) => set({ sessionAllow: SESSION_PERMISSIONS.map((entry) => entry.id).filter((other) => (other === id ? e.target.checked : form.sessionAllow.includes(other))) })} />
+              {label}
+            </label>
+          ))}
+          <span className="field-hint">Without these it sends nothing to GitHub. It never merges, pushes to the default branch, approves or releases. Keryx checks this by reading the commands, so a script or a connected tool that sends by itself is not seen.</span>
+        </fieldset>
+      </>
+    );
+  }
   return (
     <>
+      {place}
       <SettingsField label="Commands" hint={commands.help}>
         {(control) => (
           <select {...control} value={form.commands} onChange={(e) => set({ commands: e.target.value as TaskForm["commands"] })}>

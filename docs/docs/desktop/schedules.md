@@ -22,7 +22,7 @@ Click the text of a run to read its report. **Continue in chat** opens a new ses
 2. Write **What to do** as you would in a chat. Nobody answers questions during the run, so say what to do when something is unclear.
 3. Choose the days and the time. **Several times** repeats the task inside a time window, for example every 10 minutes from 09:00 to 21:00. **Once** runs the task a single time on a date; its report stays in the list, and a new date runs it again. **Cron** takes any cron expression.
 4. Choose the provider, the model and, where the model has levels, its reasoning effort. The price is shown when keryx knows it. **If it does not answer** names a second model, which then does the task from the start.
-5. Give it the access it needs, and nothing more. A new task reads the project and has no network.
+5. Choose where it runs. A new task runs in a session of the project and sends nothing to GitHub until you allow it. See [What a task may do](#what-a-task-may-do).
 6. Choose **Test run**. Keryx shows everything that will be stored. After your yes the task is saved **paused** and runs once.
 7. Read the report. **Turn on** starts the timer.
 
@@ -79,6 +79,29 @@ For a pull request of yours, the same window shows what would be pushed to its b
 A task never merges, never pushes to the default branch, and never opens a pull request without you. Comments and issues are written by other people and the agent reads them, so read a change before you send it. More in [Let a schedule work on code](../guides/automate-work.md#let-a-schedule-work-on-code).
 
 ## What a task may do
+
+**Where it runs** decides most of it:
+
+- **In a project session**, the choice for a new task. Each run is a new session of the project in auto mode. It has what your own sessions there have: the settings, rules, skills, hooks, connected tools, folios, subagents, the network and the GitHub account selected for the project. It can change the project's files. Nobody is there to answer, so an action that would ask you even in auto mode is refused. You can open the session later and go on from there.
+- **In a read-only sandbox**. The task only looks. It cannot change the project or a folio, and has only the access you give it in the form. Tasks made before Keryx had project sessions stay here until you change this field.
+
+A task in a project session sends nothing to GitHub by itself. Under **May do without asking me** you can allow two things, for this task only:
+
+| Permission | What the task may then do alone |
+|---|---|
+| **Push to branches and open pull requests** | Push to any branch but the default one, open pull requests and edit them |
+| **Post comments, and reviews as comments, in my name** | Comment on pull requests and issues |
+
+No permission lets a task merge, push to the default branch, approve, release or publish a package.
+
+!!! warning "This is a check of the commands, not a wall"
+    Keryx reads the commands the agent runs. A script that pushes, or a connected tool with its own token, is not seen. A task in a project session acts as you on this computer: use the sandbox for a task that reads text from strangers and does not need more.
+
+Before the run Keryx checks that the project's GitHub account can see the repository. When it cannot, the agent is told so, and an empty list is not reported as "nothing there". A run that ended but could not do its task is marked **needs you**, not as done.
+
+To keep a page up to date, name the folio in the task: "Update the folio `review-stats` with this week's numbers".
+
+For a task in the sandbox:
 
 | Field | What it decides |
 |---|---|

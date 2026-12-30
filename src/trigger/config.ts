@@ -54,6 +54,7 @@ import type { BinaryPin, FilePin } from "./granted-binary";
 import { gateArgumentPaths } from "./gate";
 import { type DigestConfig, digestConfigProblems, normalizeDigestConfig } from "./digest-config";
 import { type ReviewConfig, normalizeReviewConfig, reviewConfigProblems } from "./review-config";
+import { normalizeSessionConfig, sessionConfigProblems, type SessionConfig } from "./session-config";
 import { normalizeWorkConfig, workConfigProblems, type WorkConfig } from "./work-config";
 import { grantedToolProblems } from "./granted-tools";
 import { onceCron } from "./once";
@@ -152,6 +153,11 @@ export interface AgentTaskAction {
    * (`./work-config.ts`). Covered by `confirmedHash`.
    */
   readonly work?: WorkConfig;
+  /**
+   * Present on a task that runs in a session of the project, in auto mode, instead of the read-only sandbox
+   * (`./session-config.ts`). Covered by `confirmedHash`.
+   */
+  readonly session?: SessionConfig;
   /**
    * Flow 562: an optional command run before the model turn to find work. Covered by
    * `confirmedHash` like every other field, so editing it after confirmation refuses the
@@ -599,6 +605,7 @@ function agentTaskProblems(raw: Record<string, unknown>): string[] {
   problems.push(...digestConfigProblems(raw.digest, grants !== null && typeof grants === "object" && !Array.isArray(grants) ? (grants as Record<string, unknown>) : undefined));
   problems.push(...reviewConfigProblems(raw.review, raw as { digest?: unknown }));
   problems.push(...workConfigProblems(raw.work, raw));
+  problems.push(...sessionConfigProblems(raw.session, raw));
   if (raw.gate !== undefined) {
     if (raw.digest !== undefined || raw.review !== undefined) {
       problems.push("action.gate: a gate belongs to a free-form agent task — not to a digest or a review");
@@ -937,6 +944,7 @@ function normalizeAgentTask(action: AgentTaskAction): AgentTaskAction {
     ...(action.digest !== undefined ? { digest: normalizeDigestConfig(action.digest) as DigestConfig } : {}),
     ...(action.review !== undefined ? { review: normalizeReviewConfig(action.review) as ReviewConfig } : {}),
     ...(action.work !== undefined ? { work: normalizeWorkConfig(action.work) } : {}),
+    ...(action.session !== undefined ? { session: normalizeSessionConfig(action.session) } : {}),
     ...(action.gate !== undefined ? { gate: normalizeGate(action.gate) } : {}),
   };
 }

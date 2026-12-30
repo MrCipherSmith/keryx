@@ -25,8 +25,18 @@ export const WORK_KINDS: readonly { source: WorkSource; label: string; permissio
   { source: "issues", label: "Fix open issues assigned to me" },
   { source: "reviews", label: "Review pull requests that ask for my review", permission: { id: "publish-reviews", label: "Publish reviews as comments in my name" } },
 ];
-const WORK_MINUTES = "30";
-const REPORT_MINUTES = "10";
+
+export type SessionPermission = NonNullable<NonNullable<DesktopTaskRequest["session"]>["allow"]>[number];
+
+/** What a task in a project session may send to GitHub by itself; nothing unless the user says so for this task. */
+export const SESSION_PERMISSIONS: readonly { id: SessionPermission; label: string }[] = [
+  { id: "push-branches", label: "Push to branches and open pull requests" },
+  { id: "post-comments", label: "Post comments, and reviews as comments, in my name" },
+];
+
+/** A session and work on code take longer than a report from the sandbox. */
+const LONG_MINUTES = "30";
+const SANDBOX_MINUTES = "10";
 
 export interface TaskForm {
   project: string;
@@ -39,6 +49,9 @@ export interface TaskForm {
   workMax: string;
   /** What it may send to GitHub without asking. */
   workAllow: readonly WorkPermission[];
+  /** Runs in a new session of the project, in auto mode, instead of the read-only sandbox. */
+  session: boolean;
+  sessionAllow: readonly SessionPermission[];
   timing: Timing;
   provider: string;
   model: string;
@@ -92,8 +105,8 @@ export const TEMPLATES: readonly TaskTemplate[] = [
 export function newForm(project: DesktopScheduleProject | undefined, model: { provider: string; model: string } | null): TaskForm {
   return {
     project: project?.path ?? "", name: "", prompt: "",
-    work: false, workSources: [], workLabel: "", workMax: "3", workAllow: [], timing: { ...DEFAULT_TIMING, mode: "days" },
-    provider: model?.provider ?? "", model: model?.model ?? "", effort: undefined, fallback: undefined, maxMinutes: "10", commands: "ask", network: "off", domains: "",
+    work: false, workSources: [], workLabel: "", workMax: "3", workAllow: [], session: true, sessionAllow: [], timing: { ...DEFAULT_TIMING, mode: "days" },
+    provider: model?.provider ?? "", model: model?.model ?? "", effort: undefined, fallback: undefined, maxMinutes: LONG_MINUTES, commands: "ask", network: "off", domains: "",
     tools: [], repos: (project?.repos ?? []).slice(0, 1).join(", "),
     check: false, checkScript: "", checkInterpreter: "sh", checkOnlyNew: true,
   };
@@ -110,6 +123,8 @@ export function formOf(project: DesktopScheduleProject, { request }: Pick<Deskto
     workLabel: request.work?.issueLabel ?? "",
     workMax: String(request.work?.maxItems ?? 3),
     workAllow: request.work?.allow ?? [],
+    session: request.session !== undefined,
+    sessionAllow: request.session?.allow ?? [],
     timing: timingOf(request.cadence),
     effort: request.effort,
     fallback: request.fallback,
@@ -134,8 +149,15 @@ export function withWork(form: TaskForm, work: boolean, project?: DesktopSchedul
   if (work === form.work) return form;
   const own = (project?.repos ?? []).slice(0, 1).join(", ");
   return work
-    ? { ...form, work, commands: form.commands === "ask" ? "trust" : form.commands, maxMinutes: form.maxMinutes === REPORT_MINUTES ? WORK_MINUTES : form.maxMinutes, tools: [], repos: own || form.repos }
-    : { ...form, work, commands: "ask", maxMinutes: form.maxMinutes === WORK_MINUTES ? REPORT_MINUTES : form.maxMinutes, tools: [] };
+    ? { ...form, work, commands: form.commands === "ask" ? "trust" : form.commands, maxMinutes: form.maxMinutes === SANDBOX_MINUTES ? LONG_MINUTES : form.maxMinutes, tools: [], repos: own || form.repos }
+    : { ...form, work, commands: "ask", maxMinutes: form.maxMinutes === LONG_MINUTES && !form.session ? SANDBOX_MINUTES : form.maxMinutes, tools: [] };
+}
+
+/** Moves a task between a project session and the read-only sandbox. What it may send goes with the session. */
+export function withSession(form: TaskForm, session: boolean): Partial<TaskForm> {
+  if (session === form.session) return {};
+  const [from, to] = session ? [SANDBOX_MINUTES, LONG_MINUTES] : [LONG_MINUTES, SANDBOX_MINUTES];
+  return { session, sessionAllow: [], maxMinutes: form.maxMinutes === from ? to : form.maxMinutes };
 }
 
 /** Turns one kind of work on or off. What it may send by itself goes with it, so turning it on again starts with nothing allowed. */
@@ -176,8 +198,8 @@ export function formErrors(form: TaskForm, taken: readonly string[] = []): Field
     if (!(Number.isInteger(items) && items >= 1 && items <= 10)) errors.workMax = "Enter a number from 1 to 10.";
     return errors;
   }
-  if (form.network === "allowlist" && listOf(form.domains).length === 0) errors.domains = "Name at least one site.";
-  if (form.tools.length > 0) {
+  if (!form.session && form.network === "allowlist" && listOf(form.domains).length === 0) errors.domains = "Name at least one site.";
+  if (!form.session && form.tools.length > 0) {
     const repos = listOf(form.repos);
     if (repos.length === 0) errors.repos = "Name the repository the task may read, as owner/name.";
     else if (repos.some((repo) => !/^[^/\s]+\/[^/\s]+$/.test(repo))) errors.repos = "Write each repository as owner/name.";
@@ -189,7 +211,7 @@ export function formErrors(form: TaskForm, taken: readonly string[] = []): Field
 /** `base` is the request being edited: what the form does not show (rates, ports, a check's limits) is carried over. */
 export function requestOf(form: TaskForm, base?: DesktopTaskRequest): DesktopTaskRequest {
   const when = timingToCadence(form.timing);
-  const { rates, effort: _effort, fallback: _fallback, domains: _domains, ports, tools: _tools, repos: _repos, gate, work: _work, ...rest } = base ?? ({} as Partial<DesktopTaskRequest>);
+  const { rates, effort: _effort, fallback: _fallback, domains: _domains, ports, tools: _tools, repos: _repos, gate, work: _work, session: _session, permissionMode: _mode, network: _network, ...rest } = base ?? ({} as Partial<DesktopTaskRequest>);
   const sameModel = base?.provider === form.provider && base.model === form.model;
   return {
     ...rest,
@@ -203,11 +225,13 @@ export function requestOf(form: TaskForm, base?: DesktopTaskRequest): DesktopTas
     // Another model has another price; keryx fills in the one it knows.
     ...(sameModel && rates ? { rates } : {}),
     maxSeconds: Math.round(Number(form.maxMinutes) * 60),
-    permissionMode: form.commands,
     ...(form.work ? workOf(form) : {
-      network: form.network,
-      ...(form.network === "allowlist" ? { domains: listOf(form.domains), ...(ports ? { ports } : {}) } : {}),
-      ...(form.tools.length > 0 ? { tools: form.tools, repos: listOf(form.repos) } : {}),
+      ...(form.session ? { session: { allow: form.sessionAllow } } : {
+        permissionMode: form.commands,
+        network: form.network,
+        ...(form.network === "allowlist" ? { domains: listOf(form.domains), ...(ports ? { ports } : {}) } : {}),
+        ...(form.tools.length > 0 ? { tools: form.tools, repos: listOf(form.repos) } : {}),
+      }),
       ...(gate?.command
         ? { gate }
         : form.check
@@ -221,6 +245,7 @@ function workOf(form: TaskForm): Partial<DesktopTaskRequest> {
   const repos = listOf(form.repos);
   const label = form.workLabel.trim();
   return {
+    permissionMode: form.commands,
     network: "off",
     // keryx adds the tools the work needs and, without a name here, the project's own repository.
     ...(form.tools.length > 0 ? { tools: form.tools } : {}),

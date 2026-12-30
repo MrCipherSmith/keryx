@@ -111,6 +111,9 @@ import type {
 export { verifyGrantedBinaries } from "../trigger/schedule-verify";
 import { ensureTriggerDataIgnored, triggerReportsDir } from "../trigger/store";
 import { isUnattendedExcludedTool, unattendedRefusal } from "../trigger/unattended";
+import { projectGithubEnvironment } from "../review/project-github-env";
+import { scheduledSessionPrompt } from "./scheduled-session";
+import { accessDenied, projectGithubAccess, runSessionTurn, scheduledSession, type SessionDeps } from "./trigger-session";
 import { resolveProviderModelParamsByName } from "./providers";
 import { loadShellConfig } from "../lib/shell-config";
 import { loadActiveRemoteConfig } from "../remote/channel-record";
@@ -161,6 +164,8 @@ export interface AgentTaskDeps extends UnattendedRoutingDeps {
    * all of which are deliberately defensive and never throw in practice.
    */
   readonly extraTools?: readonly InteractiveTool[];
+  /** Seams of a task that runs in a project session (`action.session`). */
+  readonly session?: SessionDeps;
   /**
    * Flow 562 (AC10): a run report's one notification. Delivery is queue-only: the run never sends,
    * it queues the message in the schedule's delivery queue and the `keryx serve` ticker sends it
@@ -482,6 +487,28 @@ async function runLocked(
   // Flow 562: the gate's program and argument files must be exactly what was confirmed.
   const gateCheck = action.gate === undefined ? undefined : await verifyGate(action.gate, projectRoot, (deps.grantedEnv ?? process.env)["PATH"]);
   if (gateCheck !== undefined && !gateCheck.ok) return refusal(runId, "grants-changed", `refusing to run: ${gateCheck.reason}`, action);
+  // --- 2b. the GitHub account of the project ----------------------------------
+  // The one selected for it, whichever `gh` has active: the wrong one sees an empty list where the right one sees work.
+  const notStarted = (why: string, kind?: ScheduleProblemKind): AgentTaskResult => ({
+    outcome: "failed",
+    detail: `schedule "${entry.name}" not started: ${why}`,
+    cost: { recorded: false, reason: "no model was called" },
+    agentTask: { runId, permissionMode: action.dispatch.permissionMode, network: action.grants.network },
+    ...(kind !== undefined ? { problem: { kind, text: why } } : {}),
+    exitCode: 1,
+  });
+  let env: Record<string, string | undefined> = deps.grantedEnv ?? process.env;
+  const usesGithub = action.session !== undefined || action.gate !== undefined || action.grants.bins["gh"] !== undefined;
+  if (deps.grantedEnv === undefined && usesGithub) {
+    // A timer's PATH is bare; the confirmed `gh` says where it is.
+    const ghDir = action.grants.bins["gh"] === undefined ? undefined : path.dirname(action.grants.bins["gh"]);
+    const withGh = ghDir === undefined ? process.env : { ...process.env, PATH: [process.env["PATH"], ghDir].filter(Boolean).join(path.delimiter) };
+    try {
+      env = await projectGithubEnvironment(projectRoot, withGh);
+    } catch (error) {
+      return notStarted(`the GitHub account selected for this project cannot be used: ${error instanceof Error ? error.message : String(error)}`, "credential");
+    }
+  }
   // --- 3. containment -------------------------------------------------------
   // Every run's scratch lives under one 0700 parent, and that parent is hidden inside
   // the sandbox (only this run's own directories are bound back), so one run cannot
@@ -519,6 +546,10 @@ async function runLocked(
   const networkDecisions: NetworkDecisionEntry[] = [];
   try {
     const invocation = keryxInvocation();
+    if (binaries.realpaths["gh"] !== undefined) {
+      const unseen = await unseenRepository(binaries.realpaths["gh"], action.grants.repos, grantedCwd, env);
+      if (unseen !== undefined) return notStarted(unseen, "credential");
+    }
     let networkInput: boolean | UnattendedNetworkAllowlist = action.grants.network === "full";
     if (action.grants.network === "allowlist") {
       // Flow 301 (AC2): the proxy is created and listening OUTSIDE the sandbox, on a
@@ -568,7 +599,8 @@ async function runLocked(
         );
       }
     }
-    const sandbox = (deps.planSandbox ?? planUnattendedSandbox)({
+    // A project session has no sandbox: it is the operator's own session with nobody at the keyboard.
+    const sandbox: UnattendedSandboxPlan = action.session !== undefined ? { ok: false, reason: "a project session" } : (deps.planSandbox ?? planUnattendedSandbox)({
       worktree: workdir,
       scratchHome,
       network: networkInput,
@@ -577,7 +609,7 @@ async function runLocked(
       env: process.env,
       home: homedir(),
     });
-    if (!sandbox.ok && dispatch.permissionMode !== "ask") {
+    if (!sandbox.ok && dispatch.permissionMode !== "ask" && action.session === undefined) {
       return refusal(
         runId,
         "sandbox-unavailable",
@@ -586,7 +618,9 @@ async function runLocked(
         action,
       );
     }
-    const sandboxNote = sandbox.ok
+    const sandboxNote = action.session !== undefined
+      ? "none — a session of the project, in auto mode"
+      : sandbox.ok
       ? `hardened ${sandbox.label} sandbox, network ${
           action.grants.network === "full"
             ? `ON — ${NETWORK_ON_WARNING}`
@@ -597,7 +631,6 @@ async function runLocked(
       : `none (${sandbox.reason}) — "ask" mode, every shell_exec refused`;
 
     // --- 4. the model: provider and routing, for the schedule's own model or its fallback ---
-    const env = deps.grantedEnv ?? process.env;
     // Resolve the exact roster before routing so capability and context gates inspect the request that will run.
     const extraSecrets = await ghAuthToken(binaries.realpaths["gh"], grantedCwd, env);
     const grantedCalls: GrantedCallRecord[] = [];
@@ -607,7 +640,8 @@ async function runLocked(
       .map((spec) => grantedTool(spec, action, grantedCwd, env, grantedCalls, binaries.realpaths, extraSecrets, binaries.stats));
     const shell = sandboxedRunner(workdir, sandbox);
     let shellRuns = 0;
-    const tools = [
+    // A project session brings its own tools; keryx only checks here that its model can be used.
+    const tools = action.session !== undefined ? [] : [
       ...builtinReadOnlyTools(projectRoot),
       shellExecTool(workdir, (...call: Parameters<CommandRunner>) => {
         shellRuns += 1;
@@ -645,18 +679,18 @@ async function runLocked(
       gateFinished = gated.finished;
       gateBlock = gated.block;
     }
-    const taskPrompt = buildAgentTaskPrompt(entry, action, gateBlock);
     const denials: UnattendedDenial[] = [];
-    let turn = await runModelTurn(projectRoot, model, tools, taskPrompt, runId, denials, deps);
+    const takeTurn = await turnRunner(projectRoot, entry, action, gateBlock, scratch, tools, runId, denials, deps);
+    let turn = await takeTurn(model);
     let cost = turn.cost;
     // A shell command that had the network may have changed something out there, so it is never run twice.
-    const repeatable = action.grants.network === "off" || shellRuns === 0;
+    const repeatable = action.session !== undefined ? turn.toolCalls === 0 : action.grants.network === "off" || shellRuns === 0;
     if (turn.failure?.unanswered === true && fallback === undefined && second !== undefined && repeatable) {
       const reason = redact(turn.failure.why);
       const other = await prepareModel(projectRoot, entry, action, second, runId, tools, deps);
       if (other.ok) {
         fallback = { provider: second.provider, model: second.model, reason };
-        turn = await runModelTurn(projectRoot, other, tools, taskPrompt, runId, denials, deps);
+        turn = await takeTurn(other);
         cost = addCosts(cost, turn.cost);
       } else {
         turn = { ...turn, failure: { ...turn.failure, why: `${turn.failure.why}; the fallback model ${second.provider}/${second.model} could not start: ${redact(other.result.detail)}` } };
@@ -675,11 +709,13 @@ async function runLocked(
         : fallback !== undefined
           ? { kind: "fallback-used", text: `${own} could not do the run (${fallback.reason}), so ${fallback.provider}/${fallback.model} did it.` }
           : undefined;
-    const outcome: TriggerRunOutcomeKind = why === undefined ? "ok" : "failed";
     // Only a turn that ended normally, with a message, finishes its items; any other leaves them to be offered again.
     const finalMessage = lastAssistantText(turn.history);
-    const seenNote = outcome === "ok" && finalMessage.trim().length > 0 && gateFinished !== undefined ? await finishGateItems(projectRoot, entry.name, gateFinished) : "";
     const found = findRunReport(finalMessage);
+    // The agent answered, but says itself that the job is not done: that is not a success.
+    const blocked = why === undefined && found?.report.blocked === true;
+    const outcome: TriggerRunOutcomeKind = why !== undefined ? "failed" : blocked ? "blocked" : "ok";
+    const seenNote = outcome === "ok" && finalMessage.trim().length > 0 && gateFinished !== undefined ? await finishGateItems(projectRoot, entry.name, gateFinished) : "";
     const runReport = await settleRunReport(projectRoot, entry, found?.report, (text) => scrubGrantedOutput(text, env, extraSecrets), deps.notify, runId, now);
 
     // --- 6. the report, written by the dispatcher (AC2) ----------------------
@@ -692,7 +728,7 @@ async function runLocked(
       const file = path.join(dir, `${runId}.md`);
       await writeFile(
         file,
-        renderReport({ entry, action, runId, at: now().toISOString(), outcome, why, cost, grantedCalls, denials, sandboxNote, prose: found?.prose ?? finalMessage, networkDecisions, gate: gateRecord, runReport, fallback }),
+        renderReport({ entry, action, runId, at: now().toISOString(), outcome, why, cost, grantedCalls, denials, sandboxNote, prose: found?.prose ?? finalMessage, networkDecisions, gate: gateRecord, runReport, fallback, sessionId: turn.sessionId }),
         "utf8",
       );
       await pruneReports(dir, action.report.keep);
@@ -705,7 +741,7 @@ async function runLocked(
     return {
       outcome,
       detail:
-        `${outcome === "ok" ? "report written" : `run ${outcome}: ${why}`}${reportPath !== undefined ? ` → ${reportPath}` : ""}${reportNote}${seenNote} ` +
+        `${outcome === "ok" ? "report written" : blocked ? `the agent could not do the task: ${runReport.blockReason ?? runReport.summary ?? "it gave no reason"}` : `run ${outcome}: ${why}`}${reportPath !== undefined ? ` → ${reportPath}` : ""}${reportNote}${seenNote} ` +
         `${fallback !== undefined ? `[model: ${own} could not do it (${fallback.reason}); fallback ${fallback.provider}/${fallback.model} used] ` : ""}` +
         `[sandbox: ${sandboxNote}; ${grantedCalls.length} granted call(s); ${denials.length} denial(s)` +
         `${action.grants.network === "allowlist" ? `; ${networkRefusals} network refusal(s)` : ""}; ` +
@@ -722,14 +758,53 @@ async function runLocked(
         ...(gateRecord !== undefined ? { gate: gateRecord } : {}),
         runReport,
         ...(fallback !== undefined ? { fallback } : {}),
+        ...(turn.sessionId !== undefined ? { sessionId: turn.sessionId } : {}),
       },
       ...(problem !== undefined ? { problem } : {}),
-      exitCode: outcome === "ok" ? 0 : 1,
+      exitCode: outcome === "failed" ? 1 : 0,
     };
   } finally {
     await closeProxy();
     await cleanup();
   }
+}
+
+/** Why a granted repository cannot be read, or undefined. Only GitHub's own refusal counts: an outage is told by the tool that meets it. */
+async function unseenRepository(bin: string, repos: readonly string[], cwd: string, env: Record<string, string | undefined>): Promise<string | undefined> {
+  const reasons = await Promise.all(repos.map(async (repo) => {
+    const asked = await runGrantedCommand(bin, ["api", `repos/${repo}`, "--jq", ".full_name"], cwd, env, undefined);
+    const denied = asked.ok ? undefined : accessDenied(asked.output);
+    return denied === undefined ? undefined : `${repo}: ${denied}`;
+  }));
+  const unseen = reasons.filter((reason) => reason !== undefined);
+  return unseen.length === 0 ? undefined : `this project's GitHub account cannot read what the task needs (${unseen.join("; ")}). Choose another account in Settings → Integrations, or change the task's repositories`;
+}
+
+/** How this run's turn is taken: in the sandbox, by keryx itself, or as a session of the project. */
+async function turnRunner(
+  projectRoot: string,
+  entry: TriggerEntry,
+  action: AgentTaskAction,
+  gateBlock: string,
+  scratch: string,
+  tools: readonly InteractiveTool[],
+  runId: string,
+  denials: UnattendedDenial[],
+  deps: AgentTaskDeps,
+): Promise<(model: PreparedModel) => Promise<ModelTurn>> {
+  if (action.session === undefined) {
+    const taskPrompt = buildAgentTaskPrompt(entry, action, gateBlock);
+    return (model) => runModelTurn(projectRoot, model, tools, taskPrompt, runId, denials, deps);
+  }
+  const session = await scheduledSession(projectRoot, entry.name, action.session, action.dispatch);
+  const access = await (deps.session?.githubAccess ?? projectGithubAccess)(projectRoot);
+  const prompt = scheduledSessionPrompt(entry.name, action.prompt, session, access, gateBlock);
+  return async (model) => {
+    // A fallback model does not take over the effort level: levels belong to a model.
+    const { effort: _effort, ...plain } = session;
+    const { text, ...turn } = await runSessionTurn(projectRoot, model.dispatch, model.dispatch.effort === undefined ? plain : session, prompt, scratch, denials, deps.session);
+    return { ...turn, history: text.length > 0 ? [{ role: "assistant", content: text }] : [] };
+  };
 }
 
 /** Failures of a model that a fallback model can make up for: it, or the key for it, is not there. */
@@ -834,7 +909,7 @@ async function prepareModel(
     dispatch,
     `unattended:${runId}:agent-task`,
     providerFor,
-    buildAgentTaskPrompt(entry, action),
+    action.session !== undefined ? action.prompt : buildAgentTaskPrompt(entry, action),
     tools.map((tool) => tool.definition),
     undefined,
     {
@@ -864,6 +939,9 @@ async function prepareModel(
 interface ModelTurn {
   readonly history: readonly NormalizedMessage[];
   readonly cost: TriggerRunCost;
+  /** Set by a project session only. */
+  readonly sessionId?: string;
+  readonly toolCalls?: number;
   /** Why the turn did not finish. `unanswered`: the model itself failed to answer, so another one may do the run. */
   readonly failure?: { readonly why: string; readonly kind: ScheduleProblemKind; readonly unanswered: boolean };
 }
@@ -1318,6 +1396,7 @@ function renderReport(input: {
   gate: GateRunRecord | undefined;
   runReport: RunReportRecord;
   fallback: FallbackRunRecord | undefined;
+  sessionId: string | undefined;
 }): string {
   const cost = input.cost.recorded
     ? `${costSentence(input.cost, input.action.dispatch.ceilingUsd)} (${input.cost.tokens?.input ?? 0} in / ${input.cost.tokens?.output ?? 0} out tokens)`
@@ -1333,7 +1412,9 @@ function renderReport(input: {
       ? `- runner: ${input.action.dispatch.provider}/${input.action.dispatch.model}, mode ${input.action.dispatch.permissionMode}`
       : `- runner: ${input.fallback.provider}/${input.fallback.model} (the fallback model), mode ${input.action.dispatch.permissionMode}`,
     ...(input.fallback !== undefined ? [`- own model: ${input.action.dispatch.provider}/${input.action.dispatch.model} could not do the run: ${input.fallback.reason}`] : []),
-    `- permission mode: ${input.action.dispatch.permissionMode} — ${scheduleModeNote(input.action.dispatch.permissionMode)}`,
+    ...(input.action.session !== undefined
+      ? [`- session: ${input.sessionId !== undefined ? `${input.sessionId} (open it with \`keryx shell --resume ${input.sessionId}\`)` : "none was started"}`]
+      : [`- permission mode: ${input.action.dispatch.permissionMode} — ${scheduleModeNote(input.action.dispatch.permissionMode)}`]),
     `- sandbox: ${input.sandboxNote}`,
     ...(input.gate !== undefined
       ? [
