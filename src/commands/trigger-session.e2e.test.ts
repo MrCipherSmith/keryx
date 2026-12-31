@@ -141,7 +141,10 @@ test("the task runs in a stored session of the project, in auto mode: it writes 
   expect(text).toContain("push-branches");
   expect(record.agentTask?.sessionId).toBeDefined();
   expect(text).toContain(record.agentTask!.sessionId!);
-  expect((await listSessions(root)).map((session) => session.id)).toContain(record.agentTask!.sessionId!);
+  const stored = (await listSessions(root)).find((session) => session.id === record.agentTask!.sessionId!);
+  expect(stored).toBeDefined();
+  // No copy of the project is kept for each run of a timer.
+  expect(execFileSync("find", [home, "-name", "rewind", "-type", "d"], { encoding: "utf8" })).toBe("");
 }, 60_000);
 
 test("a task that was allowed to push pushes its branch, and still not the default one", async () => {

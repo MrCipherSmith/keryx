@@ -17,13 +17,20 @@ Before you update:
 
 ### Live check
 
-- Run by: <name>
-- Build: <keryx version and commit, Desktop version>
-- Result: <pass | fail: step N, what happened | skipped: why>
+- Run by: the release agent, on the maintainer's request, on their Mac on 2026-12-31
+- Build: keryx 1.2.0 run from the release branch (f627ac19d and fbcff2f4b), with the real GitHub, launchd timers and DeepSeek
+- Result: skipped: the five steps of the assistant's check were not repeated. They passed on 1.1.0 the day before, and the assistant's requests, cards and reconnect did not change since. The new mode of scheduled tasks was checked live instead
+
+Checked live in the new mode: the confirmation card, a one-time run through launchd, reading a pull request, a project skill, a changed file and a folio, a refused push to the default branch, one allowed push of a branch, a task without access that ended as `blocked`, the fallback model, and moving an old task out of the sandbox. The defects found were fixed before the release.
+
+Not checked at the release:
+
+- A run started by the timer with a real saved key. The timer was tried with an invalid key, which reached the provider, and the real key in runs started by hand.
+- Comments that a task was allowed to post were not sent to GitHub.
 
 ### Added
 
-- A scheduled task can run in its own session of the project, in auto mode, and this is the default for a new task. It has the project's settings, rules, skills, hooks, MCP servers, folios, subagents, network and selected GitHub account, and it can change the project. The session is stored, so you can open it and go on. `--sandbox` keeps the read-only task.
+- A scheduled task can run in its own session of the project, in auto mode, and this is the default for a new task. It has the project's settings, rules, skills, hooks, MCP servers, folios, subagents, network and selected GitHub account, and it can change the project. The session is stored, so you can open it and go on. It has no `/rewind` points for the run itself. `--sandbox` keeps the read-only task.
 - What such a task may send to GitHub is allowed for each task separately, and nothing is allowed at first: `--allow push-branches` and `--allow post-comments`, or two boxes in Keryx Desktop. No permission merges, pushes to the default branch, approves, releases or publishes. keryx enforces this by reading the commands, so a script or an MCP server that sends by itself is not seen.
 - A new run outcome, `blocked`: the agent finished but reported that it could not do the task. Such runs were recorded as `ok`. Keryx Desktop shows **needs you**.
 

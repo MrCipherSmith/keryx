@@ -172,7 +172,14 @@ export async function runSessionTurn(
   const eventsFile = path.join(scratch, `events-${name}.ndjson`);
   const logFile = path.join(scratch, `session-${name}.log`);
   const { KERYX_TOOL_CALL: _nested, ...env } = privateGitEnv();
-  const child = (deps.spawn ?? defaultSpawn)({ argv: sessionArgv(dispatch, prompt, eventsFile), cwd: projectRoot, env: { ...env, [ENV_SCHEDULED_SESSION]: JSON.stringify(session) }, logFile });
+  const child = (deps.spawn ?? defaultSpawn)({
+    argv: sessionArgv(dispatch, prompt, eventsFile),
+    cwd: projectRoot,
+    // The first command would wait for a copy of the whole project, minutes and hundreds of megabytes in a large one,
+    // and a timer makes a new session every time: no `/rewind` points for the turn nobody watches.
+    env: { ...env, KERYX_REWIND: "off", [ENV_SCHEDULED_SESSION]: JSON.stringify(session) },
+    logFile,
+  });
   let timedOut = false;
   let killTimer: ReturnType<typeof setTimeout> | undefined;
   const stop = (): void => {
