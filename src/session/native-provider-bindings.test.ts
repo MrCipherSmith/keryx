@@ -115,10 +115,10 @@ test("a further account takes its saved endpoint, else the type's env override, 
   ]);
 });
 
-// TST-R5-W5-F-002: the native owner's own saved-provider endpoint (`savedBaseUrl`) outranks BOTH the account's endpoint
+// TST-R5-W5-F-002: the native owner's own saved-provider endpoint (`savedEndpoint`) outranks BOTH the account's endpoint
 // (a further account's saved one, else the type's env override) and a first account's env override, for that provider
 // only. Each arm gets its own distinct URL so replacing the branch with the account endpoint fails every row.
-test("savedBaseUrl wins over the account's own endpoint for its provider only", async () => {
+test("savedEndpoint wins over the account's own endpoint for its provider only", async () => {
   const f = await fixture();
   const withSaved = addProviderAccount("deepseek", { apiKey: "test-only-second" }, f.configDir);
   saveProviderBaseUrl(withSaved, "https://account-saved.example.test", f.configDir);
@@ -127,7 +127,7 @@ test("savedBaseUrl wins over the account's own endpoint for its provider only", 
   saveProviderBaseUrl(other, "https://other-saved.example.test", f.configDir);
   const env = { DEEPSEEK_API_KEY: "test-only-first", KERYX_DEEPSEEK_BASE_URL: "https://type-override.example.test" };
   const native = "https://native-saved.example.test";
-  const build = (providerId: string) => createNativeProviderServices({ configDir: f.configDir, fetch: globalThis.fetch, env, savedBaseUrl: { providerId, baseUrl: native },
+  const build = (providerId: string) => createNativeProviderServices({ configDir: f.configDir, fetch: globalThis.fetch, env, savedEndpoint: (id) => id === providerId ? native : undefined,
     candidates: [candidate("cloud:first", "deepseek", "deepseek-chat"), candidate("cloud:saved", withSaved, "deepseek-chat"), candidate("cloud:env", viaEnv, "deepseek-chat"), candidate("cloud:other", other, "deepseek-chat")],
     bindings: [bound("deepseek", "deepseek-chat"), bound(withSaved, "deepseek-chat"), bound(viaEnv, "deepseek-chat"), bound(other, "deepseek-chat")] });
   const urls = (providerId: string) => Object.fromEntries(build(providerId).bindings.map((row) => [row.candidateId, row.provider.baseUrl]));

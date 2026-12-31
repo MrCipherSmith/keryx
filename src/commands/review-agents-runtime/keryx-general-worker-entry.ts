@@ -1,7 +1,7 @@
 import { writeSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { makeProvider } from "../../harness/provider/make-provider";
-import { loadShellConfig } from "../../lib/shell-config";
+import { loadShellConfig, savedEndpointIn } from "../../lib/shell-config";
 import { providerByName } from "../providers";
 import { oauthEnvKeyFor } from "../../lib/oauth/grants";
 import { isFurtherAccount, providerEnvKeys, providerTypeOf } from "../../lib/provider-accounts";
@@ -96,11 +96,12 @@ export async function runKeryxExternalWorkerEntry(
     const request = parseRequest(await readFile(parsed.requestFile, "utf8"), abort.signal);
     const saved = loadShellConfig(parsed.configDir);
     const credentials = scopedProviderCredentials(parsed.provider, parsed.configDir);
+    const baseUrl = savedEndpointIn(saved, parsed.provider);
     const provider = makeProvider(parsed.provider, parsed.model, {
       fetch: globalThis.fetch,
       configDir: parsed.configDir,
       ...(providerTypeOf(parsed.provider, parsed.configDir) === "openai-codex" ? {} : { credentials }),
-      ...(saved.provider === parsed.provider && saved.baseUrl !== undefined ? { baseUrl: saved.baseUrl } : {}),
+      ...(baseUrl !== undefined ? { baseUrl } : {}),
     });
     if (["fake", "fake-provider"].includes(provider.describe().descriptor.providerId)) {
       throw new Error("configured provider is not authorized");

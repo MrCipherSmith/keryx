@@ -14,8 +14,8 @@ export interface NativeProviderBindingOptions {
   candidates: readonly Control["RoutingCandidate"][];
   /** This runtime's wire-to-actual model bindings; a candidate without one is not locally bound and is not offered. */
   bindings: readonly NativeModelBinding[];
-  /** The saved provider's own endpoint override, exactly as the native coding provider is constructed with it. */
-  savedBaseUrl?: { providerId: string; baseUrl: string };
+  /** The endpoint saved for a provider, exactly as the native coding provider is constructed with it. */
+  savedEndpoint?(providerId: string): string | undefined;
   fetch: typeof fetch;
   platform?: NodeJS.Platform;
 }
@@ -42,7 +42,7 @@ export function createNativeProviderServices(options: NativeProviderBindingOptio
     // A further account's endpoint is already final in `compat` (its saved one, else the TYPE's override read from `env`);
     // resolving it again would key the override by the account id, which no other surface consults.
     const resolved = isFurtherAccount(compat.name, options.configDir) ? compat.baseUrl : resolveProviderBaseUrl(compat, env);
-    const baseUrl = options.savedBaseUrl?.providerId === compat.name ? options.savedBaseUrl.baseUrl : resolved;
+    const baseUrl = options.savedEndpoint?.(compat.name) ?? resolved;
     bindings.push({ candidateId: candidate.candidateId, provider: { ...compat, baseUrl, ...(apiKey === undefined ? {} : { apiKey }) } });
   }
   const endpoints = new Map(bindings.map((binding) => [binding.candidateId, binding.provider]));

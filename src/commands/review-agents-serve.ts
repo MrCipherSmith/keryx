@@ -3,7 +3,7 @@ import type { AgentIO } from "./agent";
 import { makeProvider } from "../harness/provider/make-provider";
 import { providerTypeOf } from "../lib/provider-accounts";
 import type { ProviderPort } from "../harness/provider/types";
-import { loadShellConfig } from "../lib/shell-config";
+import { loadShellConfig, savedEndpointIn } from "../lib/shell-config";
 import { printErrorLine, printErrorText } from "../lib/terminal-print";
 import { createReviewAgentHost, type ReviewAgentHost, type ReviewAgentHostOptions } from "./review-agents-runtime/host";
 import { scopedProviderCredentials } from "./review-agents-runtime/keryx-general-worker-entry";
@@ -111,11 +111,12 @@ export async function runReviewAgentsServeCommand(
 
     const saved = loadShellConfig(configDir);
     const credentials = scopedProviderCredentials(providerName, configDir);
+    const baseUrl = savedEndpointIn(saved, providerName);
     const provider = (deps.makeProvider ?? makeProvider)(providerName, modelId, {
       fetch: globalThis.fetch,
       configDir,
       ...(providerTypeOf(providerName, configDir) === "openai-codex" ? {} : { credentials }),
-      ...(saved.provider === providerName && saved.baseUrl !== undefined ? { baseUrl: saved.baseUrl } : {}),
+      ...(baseUrl !== undefined ? { baseUrl } : {}),
     });
     if (["fake", "fake-provider"].includes(provider.describe().descriptor.providerId)) {
       throw new Error(`configured provider ${providerName} is not authorized`);

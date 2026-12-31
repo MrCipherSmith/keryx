@@ -7,7 +7,7 @@ import { resolve, sep } from "node:path";
 import { buildShellHookRuntime } from "../commands/agent-hooks";
 import { makeProvider } from "../harness/provider/make-provider";
 import { resolveProviderModelParamsByName } from "../commands/providers";
-import { envWithSavedApiKeys, loadShellConfig } from "../lib/shell-config";
+import { envWithSavedApiKeys, loadShellConfig, savedEndpointIn } from "../lib/shell-config";
 import { resolveProjectRoot } from "./paths";
 import { detectSandboxLauncher, sandboxProfileFromPolicy, wrapWithSandbox, type SandboxProfile } from "../harness/process/sandbox";
 import { resolveShellEnv } from "../harness/process/shell-spawn";
@@ -105,9 +105,10 @@ export async function assembleNativeSessionRuntime(options: ProductionNativeRunt
       const allowed = options.availability?.candidates.some((item) => item.providerId === wire.providerId && item.modelId === wire.modelId && item.available);
       if (!allowed) throw new NativeRuntimeError("candidate-unavailable");
     }
+    const baseUrl = savedEndpointIn(saved, providerId);
     const provider = (options.providerFactory ?? makeProvider)(providerId, modelId, { fetch: globalThis.fetch, env,
       ...(options.configDir === undefined ? {} : { configDir: options.configDir }),
-      ...(providerId === saved.provider && saved.baseUrl !== undefined ? { baseUrl: saved.baseUrl } : {}),
+      ...(baseUrl === undefined ? {} : { baseUrl }),
     });
     // The factory's offline fallback (no credential, unregistered name) reports "fake-provider"; it is never a connected coding provider.
     if (["fake", "fake-provider"].includes(provider.describe().descriptor.providerId)) throw new NativeRuntimeError("provider-not-connected");
@@ -190,7 +191,7 @@ export async function assembleNativeSessionRuntime(options: ProductionNativeRunt
       // Configured provider list/test over the same local credentials and endpoints as the coding provider; selection stays the native owner's.
       servicesFactory: (context) => productionSessionServices(options, { ...context, providers: createNativeProviderServices({ ...(options.configDir === undefined ? {} : { configDir: options.configDir }),
         env, fetch: globalThis.fetch, candidates: context.routingAvailability().candidates, bindings: runtime.modelBindings(),
-        ...(saved.provider !== undefined && saved.baseUrl !== undefined ? { savedBaseUrl: { providerId: saved.provider, baseUrl: saved.baseUrl } } : {}) }) }),
+        savedEndpoint: (providerId) => savedEndpointIn(saved, providerId) }) }),
       policy: structuredClone(options.profile), allowedTools: options.allowedTools, spawner, resolveProvider,
       allowSubagents: options.allowedTools.includes("spawn_subagent") && options.profile.defaults.delegate !== "deny",
       ...(options.approve === undefined ? {} : { approve: options.approve }), ...(options.askUser === undefined ? {} : { askUser: options.askUser }),

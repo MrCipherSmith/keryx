@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assembleNativeSessionRuntime } from "./native-runtime-production";
 import { resolveLocalProfile } from "../harness/policy/profiles";
+import { saveProviderBaseUrl, saveShellConfig } from "../lib/shell-config";
 
 test("production native assembly refuses fake/unconnected candidates instead of reporting successful coding", async () => {
   const dir = await mkdtemp(join(tmpdir(), "keryx-native-production-"));
@@ -185,4 +186,28 @@ describe("production assembly binds session MCP and bus owners only from local a
       } finally { await runtime.closeServices(); await runtime.stop(); }
     } finally { for (const peer of peers) { peer.kill(); await peer.exited; } await rm(dir, { recursive: true, force: true }); }
   });
+});
+
+test("a provider with its own saved endpoint is built at that endpoint, so its key never goes to the provider's default address", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "keryx-native-production-endpoint-"));
+  try {
+    const endpointFor = async (provider: string) => {
+      const built: Array<string | undefined> = [];
+      const profile = resolveLocalProfile("monitored-trusted-local");
+      const result = await assembleNativeSessionRuntime({ cwd: dir, configDir: dir, sessionId: "endpoint", profile, providerId: provider, modelId: "fixture-model", allowedTools: ["read_file"], maxToolCalls: 5, maxRounds: 5,
+        providerFactory: (_provider, _model, options) => { built.push(options.baseUrl); return scriptedProvider([okReply]).provider; } });
+      if (!result.ok) throw new Error(result.error.code);
+      await result.value.stop();
+      return built[0];
+    };
+    // Saved as `keryx shell` saves it: the endpoint under the provider's name, without a top-level one.
+    saveShellConfig({ provider: "deepseek", model: "fixture-model" }, dir);
+    saveProviderBaseUrl("deepseek", "https://own.example.test", dir);
+    expect(await endpointFor("deepseek")).toBe("https://own.example.test");
+    // The endpoint belongs to one provider: another one keeps its own default.
+    expect(await endpointFor("openrouter")).toBeUndefined();
+    saveShellConfig({ provider: "openrouter", model: "fixture-model" }, dir);
+    expect(await endpointFor("openrouter")).toBeUndefined();
+    expect(await endpointFor("deepseek")).toBe("https://own.example.test");
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });
