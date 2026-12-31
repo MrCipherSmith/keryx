@@ -18,7 +18,7 @@ Before you update:
 ### Live check
 
 - Run by: the release agent, on the maintainer's request, on their Mac on 2026-12-31
-- Build: keryx 1.2.0 run from the release branch (f627ac19d and fbcff2f4b), with the real GitHub, launchd timers and DeepSeek
+- Build: keryx 1.2.0 run from the release branch (f627ac19d, fbcff2f4b and 09856620a), with the real GitHub, launchd timers and DeepSeek
 - Result: skipped: the five steps of the assistant's check were not repeated. They passed on 1.1.0 the day before, and the assistant's requests, cards and reconnect did not change since. The new mode of scheduled tasks was checked live instead
 
 Checked live in the new mode: the confirmation card, a one-time run through launchd, reading a pull request, a project skill, a changed file and a folio, a refused push to the default branch, one allowed push of a branch, a task without access that ended as `blocked`, the fallback model, and moving an old task out of the sandbox. The defects found were fixed before the release.
