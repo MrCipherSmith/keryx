@@ -29,6 +29,7 @@ Before you update:
 
 ### Fixed
 
+- `keryx shell --print` and `--no-tui` with `--provider` use a key that is saved in keryx. They saw only keys from the environment and answered with an error of the offline test provider.
 - `command -p` and `time -p` no longer hide the program they run from keryx's command checks, for example `command -p gh pr merge 3`.
 - A scheduled task and a digest use the GitHub account selected for the project. They used the one `gh` had active, so a private repository looked empty.
 - A scheduled task whose account cannot read a repository it was granted now fails with the reason. It reported that there was nothing.
