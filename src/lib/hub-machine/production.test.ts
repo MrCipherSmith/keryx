@@ -46,3 +46,18 @@ test('a production profile publishes exactly the catalogue its bridge-composed h
   expect(enforced).toEqual(profile.catalogue);
  }finally{await host?.dispose('test');rmSync(root,{recursive:true,force:true});}
 });
+test('the model saved on this machine is always the main candidate, and a listed model stays selectable when another one is saved',async()=>{
+ const{canonicalDigest}=await import('../../remote-control/protocol');const{saveShellConfig}=await import('../shell-config');const{encodeLocalModelCandidate}=await import('./model-candidates');
+ const root=mkdtempSync(path.join(tmpdir(),'machine-production-model-'));const cwd=path.join(root,'checkout'),configDir=path.join(root,'config');
+ try{
+  mkdirSync(path.join(cwd,'.metaproject'),{recursive:true});writeFileSync(path.join(cwd,'.metaproject','index.md'),'# Fixture\n');
+  // The policy `configure --candidate current --models second` writes while `first` is saved.
+  const first=canonicalDigest(['ollama','first']),firstNamed=encodeLocalModelCandidate('ollama','first')!,secondNamed=encodeLocalModelCandidate('ollama','second')!;
+  const candidates=async(provider:string,model:string)=>{saveShellConfig({provider,model,baseUrl:'http://127.0.0.1:9'},configDir);const resolved=await resolveProductionMachineProfile({projectId:'p',checkoutId:'c',cwd,profileId:'remote-read-only'},{configDir,allowedCandidateIds:[first,firstNamed,secondNamed]});if(!resolved.ok)throw new Error(resolved.error.code);return resolved.value.routing.candidates.map(candidate=>candidate.candidateId);};
+  expect(await candidates('ollama','first')).toEqual([first,secondNamed]);
+  expect(await candidates('ollama','second')).toEqual([canonicalDigest(['ollama','second']),firstNamed]);
+  expect(await candidates('ollama','unlisted')).toEqual([canonicalDigest(['ollama','unlisted']),firstNamed,secondNamed]);
+  // Listed models belong to their provider: another saved provider offers its own model only.
+  expect(await candidates('openrouter','other')).toEqual([canonicalDigest(['openrouter','other'])]);
+ }finally{rmSync(root,{recursive:true,force:true});}
+});

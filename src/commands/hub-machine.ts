@@ -99,7 +99,9 @@ export async function hubMachineCommand(args: string[], options: CommandOptions 
         const provider = saved.provider;
         const models = [...new Set(flags.get('--models')?.split(',') ?? [])].filter(model => model !== saved.model);
         if (models.length > 15) throw new MachineError('invalid-policy');
-        const candidateIds = [canonicalDigest([provider, saved.model])];
+        // The saved model is also written by name, so it stays selectable after the owner saves another one.
+        const named = encodeLocalModelCandidate(provider, saved.model);
+        const candidateIds = [canonicalDigest([provider, saved.model]), ...(named ? [named] : [])];
         for (const model of models) {
             const id = encodeLocalModelCandidate(provider, model);
             if (!id) throw new MachineError('invalid-policy');

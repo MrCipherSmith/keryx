@@ -22,6 +22,7 @@ import { InventoryCadence } from './inventory-cadence';
 import { MachineLedger, targetRun, UNDECIDED_PAGE } from './ledger';
 import { MachineError, machineFailure, machineNoticeCode, type MachineResult } from './errors';
 import { resolveProductionMachineProfile, type MachineProfile } from './production';
+import { loadShellConfig } from '../shell-config';
 import { validLocalOwnerResult, type CrashedCommandOutcome, type LocalCrashedCommandTarget, type LocalOwnerRequest, type LocalOwnerResult, type LocalOwnerValue, type LocalRecoveryTarget } from './local-control';
 import { acquireServeDaemon } from './daemon-lock';
 import { currentProcessIdentity, processPresence, readProcessIdentity, type ProcessPresence } from './process-identity';
@@ -134,6 +135,9 @@ export class MachineBridge {
     private pendingBytes = 0;
     private pumping = false;
     private pumpTask: Promise<void> | undefined;
+    /** The saved provider and model each checkout's profile was resolved with. */
+    private readonly profileModels = new Map<string, string>();
+    private adoptingModel = false;
     private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
     private reconnectAttempts = 0;
     private readonly reconnectBaseMs: number;
@@ -180,18 +184,8 @@ export class MachineBridge {
             this.ledger.recordDaemon({ daemonId: this.daemonId, lockNonce: this.lock.nonce, ...currentProcessIdentity() });
             this.pool = new MachineExecutionPool(path.join(this.options.configDir, 'hub-machines', 'executions.sqlite'));
             for (const mapping of e.mappings) {
-                const policy = this.options.policy;
-                const allowed = policy.checkouts.find(c => c.projectId === mapping.projectId && c.checkoutId === mapping.checkoutId && c.path === mapping.cwd && c.profileIds.includes(mapping.profileId));
-                if (!allowed) {
-                    this.errors.set(mapping.checkoutId, 'local-policy');
-                    continue;
-                }
-                const ids = policy.profiles.find(p => p.profileId === mapping.profileId)?.allowedCandidateIds ?? [];
-                const result = await (this.options.resolveProfile?.(mapping) ?? resolveProductionMachineProfile(mapping, { configDir: this.options.configDir, allowedCandidateIds: ids.filter(v => policy.allowedCandidateIds.includes(v)) }));
-                if (result.ok)
-                    this.profiles.set(mapping.checkoutId, result.value);
-                else
-                    this.errors.set(mapping.checkoutId, result.error.code);
+                const model = this.savedModel();
+                this.installProfile(mapping, model, await this.resolveMappedProfile(mapping));
             }
             this.context = new MachineContextSync({ hubUrl: e.hubUrl, token: readMachineSecret(e), cacheRoot: path.join(machineStateDir(this.options.configDir, e.hubId), 'context'), mappings: e.mappings.filter(m => existsSync(path.join(m.cwd, '.metaproject', 'index.md'))) });
             this.retentionTimer = setInterval(() => this.retireExpiredLogs(), RETENTION_INTERVAL_MS);
@@ -210,6 +204,60 @@ export class MachineBridge {
             await this.stop();
             throw cause;
         }
+    }
+    private async resolveMappedProfile(mapping: CheckoutMapping): Promise<MachineResult<MachineProfile>> {
+        const policy = this.options.policy;
+        if (!policy.checkouts.some(c => c.projectId === mapping.projectId && c.checkoutId === mapping.checkoutId && c.path === mapping.cwd && c.profileIds.includes(mapping.profileId)))
+            return { ok: false, error: new MachineError('local-policy') };
+        const ids = policy.profiles.find(p => p.profileId === mapping.profileId)?.allowedCandidateIds ?? [];
+        return await (this.options.resolveProfile?.(mapping) ?? resolveProductionMachineProfile(mapping, { configDir: this.options.configDir, allowedCandidateIds: ids.filter(v => policy.allowedCandidateIds.includes(v)) }));
+    }
+    private installProfile(mapping: CheckoutMapping, model: string, result: MachineResult<MachineProfile>): void {
+        this.profileModels.set(mapping.checkoutId, model);
+        if (result.ok) {
+            this.profiles.set(mapping.checkoutId, result.value);
+            this.errors.delete(mapping.checkoutId);
+        }
+        else {
+            this.profiles.delete(mapping.checkoutId);
+            this.errors.set(mapping.checkoutId, result.error.code);
+        }
+    }
+    /** The provider and model saved on this machine, as one comparable value. */
+    private savedModel(): string {
+        const { provider, model } = loadShellConfig(this.options.configDir);
+        return canonicalDigest([provider ?? null, model ?? null]);
+    }
+    /**
+     * Takes over a model the owner saved while this daemon runs. A profile's digest names its model, and Hub refuses every further turn
+     * of a session whose digest is no longer published, so a checkout with an open session keeps its profile until that session closes.
+     */
+    private adoptSavedModel(): void {
+        if (this.adoptingModel || this.pumping)
+            return;
+        const model = this.savedModel();
+        const inUse = (mapping: CheckoutMapping) => [...this.hosted.values()].some(hosted => hosted.mapping.cwd === mapping.cwd && !hosted.lease.released);
+        const outdated = this.options.enrollment.mappings.filter(mapping => this.profileModels.get(mapping.checkoutId) !== model && !inUse(mapping));
+        if (outdated.length === 0)
+            return;
+        this.adoptingModel = true;
+        const task = (async () => {
+            let changed = false;
+            for (const mapping of outdated) {
+                const result = await this.resolveMappedProfile(mapping);
+                // A command that arrived meanwhile may be opening a session on the present profile; the next measurement tries again.
+                if (this.stopped || this.pumping || inUse(mapping))
+                    continue;
+                this.installProfile(mapping, model, result);
+                changed = true;
+            }
+            if (!changed || !this.ready)
+                return;
+            this.inventoryObserved = undefined;
+            this.measureInventory();
+            await this.reportChatConsent(this.connection!);
+        })().catch(cause => this.notice(cause)).finally(() => { this.adoptingModel = false; this.background.delete(task); });
+        this.background.add(task);
     }
     private async connect(): Promise<void> {
         this.ready = false;
@@ -366,6 +414,7 @@ export class MachineBridge {
         if (!this.ready || this.stopped || !this.connection?.connected)
             return false;
         try {
+            this.adoptSavedModel();
             if (this.observeCheckouts() === this.inventoryObserved)
                 return false;
             this.publishInventory(false);

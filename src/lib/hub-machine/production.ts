@@ -24,7 +24,11 @@ export interface MachineProfile {
 export function catalogueImplementationGaps(catalogue: Control['CommandCatalogue']): string[] {
     return catalogue.entries.filter(entry => entry.availability === 'implementation-gap').map(entry => entry.commandName);
 }
-/** This local composition never accepts provider/executable/env arguments from wire data. */
+/**
+ * This local composition never accepts provider/executable/env arguments from wire data. The model saved on this machine is always
+ * the profile's main candidate: its owner chose it here, and nothing on the wire can change it. `allowedCandidateIds` adds the other
+ * models of the same provider that a Hub operator may select.
+ */
 export async function resolveProductionMachineProfile(mapping: CheckoutMapping, options: {
     configDir: string;
     allowedCandidateIds: readonly string[];
@@ -41,8 +45,6 @@ export async function resolveProductionMachineProfile(mapping: CheckoutMapping, 
     if (!saved.provider || saved.provider === 'fake' || !saved.model)
         return fail('provider-setup');
     const candidateId = canonicalDigest([saved.provider, saved.model]);
-    if (!options.allowedCandidateIds.includes(candidateId))
-        return fail('local-policy');
     const providerId = saved.provider, modelId = saved.model;
     const additional = [...new Set(options.allowedCandidateIds)].flatMap(id => {
         const model = decodeLocalModelCandidate(providerId, id);
