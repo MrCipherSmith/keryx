@@ -3,7 +3,7 @@ import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { MachineContextSync } from './context';
-import { canonicalDigest, parseMachineFrame, runCommandDigest, sessionCommandDigest, validateControl, type Control, type FrameOf, type MachineFrame, type MachineToHubFrame } from '../../remote-control/protocol';
+import { CHECKOUT_BLOCKER_REASONS_HEADER, canonicalDigest, parseMachineFrame, runCommandDigest, sessionCommandDigest, validateControl, type Control, type FrameOf, type MachineFrame, type MachineToHubFrame } from '../../remote-control/protocol';
 import { createSessionHost } from '../../session/host';
 import type { SessionLifecycleInput, NativeForkHistorySeed } from '../../session/host-lifecycle';
 import type { NativeTurnObservation, SessionHostPort, SessionHostOptions, SessionHostReceipt } from '../../session/host-types';
@@ -41,6 +41,14 @@ const launchesWork = (frame: FrameOf<'command'> | FrameOf<'session-command'>): b
     : frame.payload.kind === 'submit-message' || frame.payload.kind === 'create-session' || frame.payload.kind === 'fork-session' || (frame.payload.kind === 'invoke-command' && frame.payload.target.scope === 'run');
 /** A refused answer to a card applied nothing, whatever the reason. One that ended its card comes back as the refusal of the card's own operation instead. */
 const refusedAnswer = (command: SessionCommand, receipt: SessionHostReceipt): boolean => command.kind === 'confirm-command' && 'commandName' in receipt && receipt.commandName === 'confirmation' && receipt.status !== 'applied';
+type ProfileReason = FrameOf<'inventory'>['payload']['checkouts'][number]['agentProfiles'][number]['reason'];
+/** The checkout failures Hub can name to the person who starts a session; any other one is `checkout-unavailable`. */
+const CHECKOUT_BLOCKERS: Readonly<Record<string, ProfileReason>> = {
+    'quota-exceeded': 'checkout-too-large',
+    'git-operation-active': 'checkout-git-operation',
+    'unsafe-workspace-path': 'checkout-unsupported-files',
+    'unsupported-workspace-file': 'checkout-unsupported-files',
+};
 const TERMINAL_RUN_STATES = new Set(['succeeded', 'failed', 'cancelled', 'rejected', 'lost']);
 /** Local log GC cadence; the first pass runs on every (re)connect once Hub cursors are reconciled. */
 const RETENTION_INTERVAL_MS = 3600000;
@@ -138,6 +146,8 @@ export class MachineBridge {
     /** The saved provider and model each checkout's profile was resolved with. */
     private readonly profileModels = new Map<string, string>();
     private adoptingModel = false;
+    /** Whether this connection's Hub accepts the reasons of {@link CHECKOUT_BLOCKERS}; an older one refuses the whole inventory for them. */
+    private namesCheckoutBlockers = false;
     private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
     private reconnectAttempts = 0;
     private readonly reconnectBaseMs: number;
@@ -275,7 +285,8 @@ export class MachineBridge {
                 host.setConnected(false); this.scheduleReconnect(); } });
         await this.connection.connect();
         // Recovery is observational. Any uncertain local start remains blocked and is never replayed as an effect.
-        const recovered = await readAllRecovery(cursor => this.connection!.request(`/hub/v2/machines/${e.machineId}/recovery?after=${cursor}`));
+        const recovered = await readAllRecovery(cursor => this.connection!.request(`/hub/v2/machines/${e.machineId}/recovery?after=${cursor}`, undefined, undefined,
+            headers => { this.namesCheckoutBlockers = headers.get(CHECKOUT_BLOCKER_REASONS_HEADER) === '1'; }));
         for (const run of recovered.runs)
             this.ledger!.reconcileCursor(`run:${run.runId}`, run.lastLocalSeq);
         for (const session of recovered.sessions)
@@ -451,7 +462,7 @@ export class MachineBridge {
         const checkouts: FrameOf<'inventory'>['payload']['checkouts'] = [];
         for (const m of this.options.enrollment.mappings) {
             const profile = this.profiles.get(m.checkoutId);
-            let headSha = '0'.repeat(40), clean = false, available = true;
+            let headSha = '0'.repeat(40), clean = false, blocker: string | undefined;
             try {
                 // Sizes and Git state only: reading a large checkout here would hold up the connection it is published on.
                 const seen = observeCheckout(m.cwd);
@@ -462,12 +473,14 @@ export class MachineBridge {
                 clean = seen.clean;
             }
             catch (cause) {
-                available = false;
-                this.errors.set(m.checkoutId, machineFailure(cause).code);
+                blocker = machineFailure(cause).code;
             }
-            const reason = this.errors.get(m.checkoutId);
-            this.reportReadiness(m.checkoutId, profile && available ? undefined : reason ?? 'adapter-unsupported');
-            checkouts.push({ projectId: m.projectId, checkoutId: m.checkoutId, localBindingId: canonicalDigest([this.options.enrollment.hubId, m.checkoutId]), label: m.checkoutId, headSha, clean, available, busy: false, agentProfiles: [{ profileId: m.profileId, adapter: 'keryx-native-v1', readiness: profile && available ? 'ready' : 'setup-required', reason: profile && available ? 'none' : reason === 'containment-missing' ? 'containment-missing' : reason === 'local-policy' ? 'local-policy' : reason === 'provider-setup' ? 'provider-setup' : available ? 'adapter-unsupported' : 'checkout-unavailable', capabilityDigest: profile?.capabilityDigest ?? canonicalDigest([]), policyDigest: profile?.policyDigest ?? canonicalDigest(this.options.policy) }] });
+            const available = blocker === undefined, ready = profile !== undefined && available, setup = this.errors.get(m.checkoutId);
+            this.reportReadiness(m.checkoutId, ready ? undefined : blocker ?? setup ?? 'adapter-unsupported');
+            const reason: ProfileReason = ready ? 'none'
+                : blocker !== undefined ? (this.namesCheckoutBlockers ? CHECKOUT_BLOCKERS[blocker] : undefined) ?? 'checkout-unavailable'
+                : setup === 'containment-missing' || setup === 'local-policy' || setup === 'provider-setup' ? setup : 'adapter-unsupported';
+            checkouts.push({ projectId: m.projectId, checkoutId: m.checkoutId, localBindingId: canonicalDigest([this.options.enrollment.hubId, m.checkoutId]), label: m.checkoutId, headSha, clean, available, busy: false, agentProfiles: [{ profileId: m.profileId, adapter: 'keryx-native-v1', readiness: ready ? 'ready' : 'setup-required', reason, capabilityDigest: profile?.capabilityDigest ?? canonicalDigest([]), policyDigest: profile?.policyDigest ?? canonicalDigest(this.options.policy) }] });
         }
         const pages: UnversionedCapabilityPage[] = [];
         for (const m of this.options.enrollment.mappings) {

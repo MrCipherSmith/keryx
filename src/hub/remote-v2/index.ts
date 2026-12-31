@@ -17,7 +17,7 @@ import { createPushAllowance } from "./push-allowance";
 import { liveShellContextHeader, liveShellLimits, liveShellStreamHeader, liveShellSyncedHeader } from "../../remote-control/live-shell";
 import { randomBytes } from "node:crypto";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
-import { canonicalDigest, runCommandDigest, sessionCommandDigest, validateControl, parseClosedJson, parseMachineFrame, LIMITS, MACHINE_SUBPROTOCOL, type Control, type FrameOf } from "../../remote-control/protocol";
+import { CHECKOUT_BLOCKER_REASONS_HEADER, canonicalDigest, runCommandDigest, sessionCommandDigest, validateControl, parseClosedJson, parseMachineFrame, LIMITS, MACHINE_SUBPROTOCOL, type Control, type FrameOf } from "../../remote-control/protocol";
 import { fail, HubFailure, hubRead, sha256 } from "../domain";
 import type { HubStore, HubState } from "../store";
 import type { QueueRow, ApprovalRow, HumanAuthority, MachineRecord, OperationRecord, PairingRecord, RunRow, SessionRow, StoredCommand } from "./model";
@@ -375,7 +375,10 @@ export function createRemoteControl(ports: RemotePorts) {
       let count = 0, bytes = 2048;
       for (; count < Math.max(runs.length, sessions.length); count++) { const size = Buffer.byteLength(JSON.stringify(runs[count] ?? null)) + Buffer.byteLength(JSON.stringify(sessions[count] ?? null)) + 2; if (bytes + size > LIMITS.eventPageBytes) break; bytes += size; }
       const cursor = after + count;
-      return json(control("RecoveryPage", { runs:runs.slice(0,count), sessions:sessions.slice(0,count), cursor, hasMore: Math.max(all.length,allSessions.length) > cursor, hubSequence: m.hubSequence }));
+      const page = json(control("RecoveryPage", { runs:runs.slice(0,count), sessions:sessions.slice(0,count), cursor, hasMore: Math.max(all.length,allSessions.length) > cursor, hubSequence: m.hubSequence }));
+      // A machine names its checkout blockers only to a Hub that accepts them in the inventory.
+      page.headers.set(CHECKOUT_BLOCKER_REASONS_HEADER, "1");
+      return page;
     }
     if (p[2] === "sessions" && p[3] && p[4] === "hold" && p.length === 5 && request.method === "GET") {
       const row = store.remote.get<SessionRow>("remote_session", p[3]);

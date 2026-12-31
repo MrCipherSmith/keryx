@@ -4,7 +4,7 @@ import path from 'node:path';
 import {allowAll,bridgeHarness,git,newFilePatch,wait} from './bridge.test-support';
 import {callRound,okReply,scriptedProvider} from '../../commands/agent.test-helpers';
 import {success} from '../../hub/remote-v2/fixture.test-support';
-import {canonicalDigest,type Control} from '../../remote-control/protocol';
+import {CHECKOUT_BLOCKER_REASONS_HEADER,canonicalDigest,type Control} from '../../remote-control/protocol';
 import {saveShellConfig} from '../shell-config';
 import {createMachineCommandCatalogue} from './production';
 import type {MachineBridge} from './bridge';
@@ -55,7 +55,7 @@ test('an edited checkout over the snapshot quota is reported unavailable, and be
  const started=await startBridge(state,{inventoryIntervalMs:200},scriptedProvider([okReply]));
  const read=()=>get<MachineView>(`/hub/v2/machines/${state.machine.machineId}`);
  const over=await wait(read,v=>v.connected&&v.inventory!==null);
- expect(over.inventory!.checkouts[0]).toMatchObject({clean:false,available:false,agentProfiles:[{readiness:'setup-required',reason:'checkout-unavailable'}]});
+ expect(over.inventory!.checkouts[0]).toMatchObject({clean:false,available:false,agentProfiles:[{readiness:'setup-required',reason:'checkout-too-large'}]});
  rmSync(large);
  const fits=await wait(read,v=>v.inventory!.checkouts[0]!.available);
  expect(fits.inventory!.checkouts[0]).toMatchObject({clean:true,agentProfiles:[{readiness:'ready',reason:'none'}]});
@@ -158,3 +158,13 @@ test('a model saved while serve runs reaches Hub without a restart, but only aft
  const second=await open('second');expect((await second.read()).config.capabilityDigest).toBe(digestOf('second'));
  await started.bridge.stop();
 },60000);
+test('a checkout blocker is named to a Hub that accepts it, and stays checkout-unavailable for an older Hub',async()=>{
+ const state=await local();const gitDir=path.join(state.cwd,'.git');writeFileSync(path.join(gitDir,'MERGE_HEAD'),`${git(state.cwd,'rev-parse','HEAD').stdout.trim()}\n`);
+ const read=()=>get<MachineView>(`/hub/v2/machines/${state.machine.machineId}`);const reason=(view:MachineView)=>view.inventory?.checkouts[0]!.agentProfiles[0]!.reason;
+ const current=await startBridge(state,{},scriptedProvider([]));await wait(read,v=>v.connected&&reason(v)==='checkout-git-operation');
+ await current.bridge.stop();await wait(read,v=>!v.connected);
+ // An older Hub sends no such header.
+ const actual=globalThis.fetch;
+ globalThis.fetch=Object.assign(async(input:RequestInfo|URL,init?:RequestInit)=>{const response=await actual(input,init);if(!String(input).includes('/recovery?'))return response;const headers=new Headers(response.headers);headers.delete(CHECKOUT_BLOCKER_REASONS_HEADER);return new Response(response.body,{status:response.status,headers});},actual);
+ try{const older=await startBridge(state,{},scriptedProvider([]));await wait(read,v=>v.connected&&reason(v)==='checkout-unavailable');await older.bridge.stop();}finally{globalThis.fetch=actual;}
+});

@@ -144,9 +144,8 @@ function CreateSession({ focusOnOpen = false }: { focusOnOpen?: boolean }) {
   const m = machines.data?.machines.find(
     (m) => m.machineId === draft.machineId,
   );
-  const c = m?.inventory?.checkouts.find(
-    (c) => c.projectId === hub.projectId && c.checkoutId === draft.checkoutId,
-  );
+  const checkouts = m?.inventory?.checkouts.filter((c) => c.projectId === hub.projectId) ?? [];
+  const c = checkouts.find((c) => c.checkoutId === draft.checkoutId);
   const profile = c?.agentProfiles.find((p) => p.profileId === draft.profileId);
   const flows = useQuery({
     queryKey: [hub.scopeKey, hub.projectId, "flows"],
@@ -234,9 +233,7 @@ function CreateSession({ focusOnOpen = false }: { focusOnOpen?: boolean }) {
           }
         >
           <option value="">{t("choose")}</option>
-          {m?.inventory?.checkouts
-            .filter((c) => c.projectId === hub.projectId)
-            .map((c) => (
+          {checkouts.map((c) => (
               <option
                 key={c.checkoutId}
                 value={c.checkoutId}
@@ -247,6 +244,12 @@ function CreateSession({ focusOnOpen = false }: { focusOnOpen?: boolean }) {
             ))}
         </Select>
       </Field>
+      {m?.inventory && checkouts.length === 0 && <Notice>{t("sessionLaunchNoCheckouts")}</Notice>}
+      {/* An unavailable checkout cannot be chosen, so its reason is shown without choosing it. */}
+      {checkouts.filter((c) => !c.available).map((c) => {
+        const reason = c.agentProfiles[0]?.reason ?? "checkout-unavailable";
+        return <Notice key={c.checkoutId}>{c.label}: {t("machineReasons." + reason, { defaultValue: reason })}</Notice>;
+      })}
       {c?.available && !c.busy && !c.clean && <Notice>{t("sessionLaunchDirtyCheckout")}</Notice>}
       <Field label={t("profile")}>
         <Select
@@ -267,7 +270,7 @@ function CreateSession({ focusOnOpen = false }: { focusOnOpen?: boolean }) {
           ))}
         </Select>
       </Field>
-      {c?.agentProfiles.filter(p => p.reason !== "none").map(p => (
+      {c?.available && c.agentProfiles.filter(p => p.reason !== "none").map(p => (
         <Notice key={p.profileId}>{p.profileId}: {t("machineReasons." + p.reason, { defaultValue: p.reason })}</Notice>
       ))}
       <Field label={t("title")}>
