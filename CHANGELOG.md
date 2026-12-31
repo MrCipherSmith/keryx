@@ -5,10 +5,21 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-31
+
+CLI 1.2.0 with Keryx Desktop 0.8.0. A scheduled task can run in its own session of the project, with the project's settings and abilities. Sessions started from the Hub work in large checkouts.
+
 Before you update:
 
+- Update the CLI and Keryx Desktop together, and restart `keryx serve` and the assistant.
 - Scheduled tasks you already have stay in the read-only sandbox. To give one the project's abilities, open it in Keryx Desktop and set **Where it runs** to **In a project session**, or run `keryx schedule edit <name> --session`.
 - `keryx schedule add` without `--sandbox` or a sandbox option now creates a task that can change the project. Read the card.
+
+### Live check
+
+- Run by: <name>
+- Build: <keryx version and commit, Desktop version>
+- Result: <pass | fail: step N, what happened | skipped: why>
 
 ### Added
 
