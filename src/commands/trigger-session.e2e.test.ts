@@ -10,6 +10,7 @@ import path from "node:path";
 import { listSessions } from "../session/store";
 import { readTriggerRuns, type TriggerRunRecord } from "../trigger/record";
 import { addConfirmedSchedule } from "../trigger/store";
+import { updateShellConfig, withProviderBaseUrl } from "../lib/shell-config";
 import { runTriggerOnce } from "./trigger";
 import type { GithubAccess } from "./scheduled-session";
 import type { SessionProcess } from "./trigger-session";
@@ -66,7 +67,7 @@ function spawnKeryx({ argv, cwd, env, logFile }: SessionProcess): { exited: Prom
   };
 }
 
-async function run(allow: readonly string[], maxSeconds = 60, access: GithubAccess = { state: "ok", repo: "me/app", login: "me" }): Promise<TriggerRunRecord> {
+async function run(allow: readonly string[], maxSeconds = 60, access: GithubAccess = { state: "ok", repo: "me/app", login: "me" }, dispatch: Record<string, unknown> = { baseUrl: `http://127.0.0.1:${server!.port}/v1` }): Promise<TriggerRunRecord> {
   await addConfirmedSchedule(root, {
     name: "nightly",
     on: { kind: "schedule", cron: "0 3 * * *" },
@@ -74,7 +75,7 @@ async function run(allow: readonly string[], maxSeconds = 60, access: GithubAcce
       kind: "agent-task",
       prompt: "Update the folio.",
       session: { allow },
-      dispatch: { provider: "ollama", model: "m", baseUrl: `http://127.0.0.1:${server!.port}/v1`, permissionMode: "auto", maxSeconds },
+      dispatch: { provider: "ollama", model: "m", permissionMode: "auto", maxSeconds, ...dispatch },
       grants: { network: "full", tools: [], repos: [], bins: {}, binDigests: {} },
     },
   });
@@ -169,4 +170,23 @@ test("a run past its time is stopped, with everything it started", async () => {
   expect(record.detail).toContain("timed out after 8s");
   expect(Date.now() - started).toBeLessThan(30_000);
   expect(existsSync(path.join(root, "too-late"))).toBe(false);
+}, 60_000);
+
+test("the session calls the endpoint saved for its provider, not the provider's default one", async () => {
+  const requests = model([report()]);
+  updateShellConfig((config) => withProviderBaseUrl(config, "ollama", `http://127.0.0.1:${server!.port}/v1`));
+  expect((await run([], 60, undefined, {})).outcome).toBe("ok");
+  expect(JSON.stringify(requests)).toContain("Update the folio.");
+}, 60_000);
+
+test("a model that does not answer hands the run to the fallback model long before the time is up", async () => {
+  const requests = model([report()]);
+  updateShellConfig((config) => withProviderBaseUrl(config, "ollama", `http://127.0.0.1:${server!.port}/v1`));
+  const started = Date.now();
+  // Port 9 (discard) refuses the connection.
+  const record = await run([], 24, undefined, { baseUrl: "http://127.0.0.1:9/v1", fallback: { provider: "ollama", model: "second" } });
+  expect(record).toMatchObject({ outcome: "ok", agentTask: { fallback: { provider: "ollama", model: "second" } } });
+  expect(record.detail).not.toContain("timed out");
+  expect(requests.length).toBeGreaterThan(0);
+  expect(Date.now() - started).toBeLessThan(24_000);
 }, 60_000);

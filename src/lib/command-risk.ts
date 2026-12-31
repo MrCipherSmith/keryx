@@ -961,6 +961,8 @@ interface Peeled {
 
 /** Whether a wrapper's option consumes the next word. `env` has options of its own, and takes them in a cluster (`-vu NAME`). */
 function takesNextWord(wrapper: string, option: string): boolean {
+  // `sudo -p prompt` has a value; `command -p gh …` and `time -p gh …` already name the program.
+  if (option === "-p" && ["command", "time", "timeout", "gtimeout"].includes(wrapper)) return false;
   if (WRAPPER_FLAGS_WITH_VALUE.has(option)) return true;
   return wrapper === "env" ? /^-[iv0]*[uCPa]$/.test(option) : wrapper === "exec" && option === "-a";
 }

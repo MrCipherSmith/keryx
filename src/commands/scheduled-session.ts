@@ -225,6 +225,8 @@ export function scheduledShellRefusal(command: string, session: ScheduledSession
       if (refused !== undefined) return refused;
     }
     if (words.length === 0) continue;
+    // `command -v gh git` only prints where the programs are.
+    if (rawWords[0] === "command" && /^-p?[vV]$/.test(rawWords[1] ?? "")) continue;
     if (programIsHidden(words[0]!, expanded[0] === true)) return "the program is held in a variable, so the command cannot be checked; write its name out";
     const name = baseName(words[0]);
     for (const launched of launchedCommands(name, words, expanded)) {

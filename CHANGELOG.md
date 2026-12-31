@@ -29,6 +29,7 @@ Before you update:
 
 ### Fixed
 
+- `command -p` and `time -p` no longer hide the program they run from keryx's command checks, for example `command -p gh pr merge 3`.
 - A scheduled task and a digest use the GitHub account selected for the project. They used the one `gh` had active, so a private repository looked empty.
 - A scheduled task whose account cannot read a repository it was granted now fails with the reason. It reported that there was nothing.
 - A session started from the Hub now works in a large checkout. The limit was 10,000 files or 20 MiB, so the checkout was reported as `checkout-unavailable`; it is now 50,000 files or 2 GiB, and files that did not change are not read again at every step. The limit for the changes a session sends to the Hub stays at 5,000 files and 20 MiB.

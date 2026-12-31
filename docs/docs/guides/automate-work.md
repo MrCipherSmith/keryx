@@ -43,7 +43,7 @@ To keep the work going when a provider is down or a key is refused, add a second
 keryx schedule add ... --fallback-model <model> --fallback-provider <provider>
 ```
 
-The run starts again on that model, and the report, and the Schedules screen in Keryx Desktop, say which one did the work. More in the [CLI reference](../cli-reference.md#schedule).
+keryx tries the first model again for up to a minute. Then the run starts again on the second one, and the report, and the Schedules screen in Keryx Desktop, say which one did the work. More in the [CLI reference](../cli-reference.md#schedule).
 
 ### What an unattended run may do
 
