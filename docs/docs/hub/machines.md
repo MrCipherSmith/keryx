@@ -114,13 +114,13 @@ The two profiles:
 
 | Flag | Meaning |
 |---|---|
-| `--candidate current` | Keep the model that `keryx shell` last saved selectable in the Hub, also after you save another one. This is the only accepted value. |
+| `--candidate current` | Keep the model last chosen in `keryx shell` or Keryx Desktop selectable in the Hub, also after you save another one. This is the only accepted value. |
 | `--models model-a,model-b` | Optionally allow up to 15 more models from the same saved provider. Hub operators can select these models in chat. |
 | `--ad-hoc allow\|deny` | Whether a session may do work that is not tied to a Flow. |
 | `--max-runs 1\|2` | How many runs this machine may have active at once. |
 
 The provider and model saved on the machine are always allowed. When you choose
-another one in `keryx shell`, sessions started from the Hub use it without a
+another one in `keryx shell` or in a Keryx Desktop session, sessions started from the Hub use it without a
 separate permission: a running `keryx serve` picks it up within about a minute.
 A checkout with an open Hub session keeps its model until that session is
 closed. A closed session belongs to its model: to resume it, save that model
