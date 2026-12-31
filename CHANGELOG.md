@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Sessions started from the Hub follow the model you last chose on that machine, in `keryx shell` or in a Keryx Desktop session. Changing it used to block them with `local-policy` until you ran `keryx hub machine configure` again, even when the new model was listed in `--models`. A newly saved provider and model can now be used from the Hub without a separate permission. A running `keryx serve` picks the change up within about a minute; a checkout with an open Hub session keeps its model until that session is closed. The other models stay limited to the `--models` list.
+
 ## [1.2.0] - 2026-12-31
 
 CLI 1.2.0 with Keryx Desktop 0.8.0. A scheduled task can run in its own session of the project, with the project's settings and abilities. Sessions started from the Hub work in large checkouts.

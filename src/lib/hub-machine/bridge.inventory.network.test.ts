@@ -4,7 +4,9 @@ import path from 'node:path';
 import {allowAll,bridgeHarness,git,newFilePatch,wait} from './bridge.test-support';
 import {callRound,okReply,scriptedProvider} from '../../commands/agent.test-helpers';
 import {success} from '../../hub/remote-v2/fixture.test-support';
-import type {Control} from '../../remote-control/protocol';
+import {canonicalDigest,type Control} from '../../remote-control/protocol';
+import {saveShellConfig} from '../shell-config';
+import {createMachineCommandCatalogue} from './production';
 import type {MachineBridge} from './bridge';
 import {SNAPSHOT_QUOTA} from './checkout-lease';
 import {machineStateDir} from './config';
@@ -139,3 +141,20 @@ test('a session refused for an outdated HEAD makes the machine publish the real 
  await success(await post(`/hub/v2/projects/${hub().project.id}/sessions`,{machineId:state.machine.machineId,checkoutId:'checkout',agentProfileId:'fixture',expectedInventoryVersion:old.inventoryVersion,expectedHeadSha:old.checkouts[0]!.headSha,capabilityDigest:started.digest,policyDigest:started.digest,title:'Chosen on an old HEAD'}));
  expect((await wait(read,v=>v.inventory!.checkouts[0]!.headSha===head)).inventory!.inventoryVersion).toBe(old.inventoryVersion+1);
 },40000);
+test('a model saved while serve runs reaches Hub without a restart, but only after the open session of that checkout is closed',async()=>{
+ const state=await local();const save=(model:string)=>saveShellConfig({provider:'scripted',model},state.configDir);const digestOf=(model:string)=>canonicalDigest(model);
+ save('first');const started=await startBridge(state,{followsSavedModel:true,inventoryIntervalMs:100},scriptedProvider([okReply,okReply]));
+ type Published=MachineView&{inventory:{checkouts:Array<{agentProfiles:Array<{capabilityDigest:string}>}>}|null};
+ const read=()=>get<Published>(`/hub/v2/machines/${state.machine.machineId}`);const published=(view:Published)=>view.inventory?.checkouts[0]!.agentProfiles[0]!.capabilityDigest;
+ const open=async(model:string)=>{const view=await wait(read,v=>v.connected&&published(v)===digestOf(model));
+  const response=await wait(()=>post(`/hub/v2/projects/${hub().project.id}/sessions`,{machineId:state.machine.machineId,checkoutId:'checkout',agentProfileId:'fixture',expectedInventoryVersion:view.inventory!.inventoryVersion,expectedHeadSha:view.inventory!.checkouts[0]!.headSha,capabilityDigest:digestOf(model),policyDigest:started.digest,title:model}),r=>r.status===200);
+  const {sessionId}=await response.json() as {sessionId:string};const s=sessionHandle(sessionId,createMachineCommandCatalogue(digestOf(model)).catalogueDigest);await wait(s.read,v=>v.state==='idle');return s;};
+ const first=await open('first');save('second');await Bun.sleep(500);
+ // The open session still takes turns: its profile is the published one.
+ expect(published(await read())).toBe(digestOf('first'));
+ const lease=(await first.claim()).lease;const turn=await first.turn(lease,'Still the first model');const ended=await first.waitRun(turn.runId!,v=>['succeeded','failed','cancelled','unknown','rejected'].includes(v.state));expect(ended.state).toBe('succeeded');
+ const idle=await wait(first.read,v=>v.state==='idle'&&v.activeRunId===null);
+ await success(await first.post('/close',{expectedSessionVersion:idle.version,controller:first.binding(lease),mode:'when-idle'}));await wait(first.read,v=>v.state==='closed');
+ const second=await open('second');expect((await second.read()).config.capabilityDigest).toBe(digestOf('second'));
+ await started.bridge.stop();
+},60000);

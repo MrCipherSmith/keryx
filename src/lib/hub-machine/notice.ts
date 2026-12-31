@@ -5,7 +5,7 @@ const EXPLANATIONS: Readonly<Record<string, string>> = {
     'local-control-busy': 'another running process answers on owner-control.sock; the Hub connection is not affected, but `keryx hub machine recover` does not reach this process',
     'unsafe-local-control': 'owner-control.sock is not a private socket of this user and was left alone; the Hub connection is not affected, but `keryx hub machine recover` does not reach this process',
     'checkout-busy': 'the checkout is held by another session, or by a lock an earlier keryx serve left; close that session, or release a leftover lock with `keryx hub machine recover --hub <hub-id> --action release-stale-checkout --checkout <id>`',
-    'local-policy': 'the local policy does not allow this checkout with the provider and model saved on this machine, for example after the model was changed; stop keryx serve, run `keryx hub machine configure --candidate current` with your --ad-hoc and --max-runs values, and start it again',
+    'local-policy': 'the local policy does not include this checkout with its profile, or the checkout has no .metaproject/index.md; for the first, stop keryx serve, run `keryx hub machine configure --candidate current` with your --ad-hoc and --max-runs values, and start it again',
     'quota-exceeded': 'the checkout has more files or bytes than a Hub session can take as a snapshot',
 };
 /** The code first, always: logs are searched by it. */

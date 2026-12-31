@@ -114,14 +114,22 @@ The two profiles:
 
 | Flag | Meaning |
 |---|---|
-| `--candidate current` | Allow the provider and model that `keryx shell` last saved. This is the only accepted value. |
+| `--candidate current` | Keep the model last chosen in `keryx shell` or Keryx Desktop selectable in the Hub, also after you save another one. This is the only accepted value. |
 | `--models model-a,model-b` | Optionally allow up to 15 more models from the same saved provider. Hub operators can select these models in chat. |
 | `--ad-hoc allow\|deny` | Whether a session may do work that is not tied to a Flow. |
 | `--max-runs 1\|2` | How many runs this machine may have active at once. |
 
+The provider and model saved on the machine are always allowed. When you choose
+another one in `keryx shell` or in a Keryx Desktop session, sessions started from the Hub use it without a
+separate permission: a running `keryx serve` picks it up within about a minute.
+A checkout with an open Hub session keeps its model until that session is
+closed. A closed session belongs to its model: to resume it, save that model
+again. The Hub cannot change the saved model. It can only select that model or
+one from the list, and only while the listed model's provider is the saved one.
+
 Run `allow` before `configure`, because `configure` builds the policy from the
 allowances that exist at that moment. Run `configure` again after you add an
-allowance or change the saved provider or model. Each run of `configure` raises
+allowance or to change the list of other models. Each run of `configure` raises
 the profile's ad-hoc consent version by one (the Hub
 asks for consent again).
 
@@ -149,7 +157,7 @@ A profile that is not ready says why:
 | Reason | What to do |
 |---|---|
 | `provider-setup` | Save a real provider and model in `keryx shell`, then run `configure`. |
-| `local-policy` | The checkout has no `.metaproject/index.md`, the profile name is unknown, or the saved provider and model are not in the policy. Fix it and run `configure`. |
+| `local-policy` | The checkout has no `.metaproject/index.md`, the profile name is unknown, or the checkout is not in the policy. Fix it and run `configure`. |
 | `containment-missing` | `remote-restricted` needs an OS sandbox; install `bwrap` on Linux. |
 | `adapter-unsupported` | The native session runtime could not be set up on this build, for example because a command in its catalogue has no implementation. Run `keryx hub machine readiness`. |
 | `checkout-unavailable` | The checkout path cannot be read as a Git working copy, or it is over 50,000 files or 2 GiB (ignored files do not count), too large for a session started from the Hub. The `keryx serve` output names the cause (`quota-exceeded` for size). A large checkout can still be shared from a running shell. |
