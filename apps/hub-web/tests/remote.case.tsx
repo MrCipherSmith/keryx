@@ -411,6 +411,27 @@ test("a checkout with existing changes can start a session and explains where re
   fireEvent.click(submit);
   await waitFor(() => expect(window.location.search).toContain("session=s2"));
 });
+test("the launch form says why a checkout cannot be chosen, and when the machine has none", async () => {
+  serveCreate([]);
+  const original = vi.mocked(globalThis.fetch).getMockImplementation()!;
+  const inventory = machineFixture.inventory!, main = inventory.checkouts[0]!;
+  let checkouts = [main, { ...main, checkoutId: "large", label: "Oversized", available: false,
+    agentProfiles: main.agentProfiles.map(p => ({ ...p, readiness: "setup-required", reason: "checkout-too-large" })) }];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => String(url).endsWith("/machines?projectId=p")
+    ? Response.json({ machines: [{ ...machineFixture, inventory: { ...inventory, checkouts } }] }) : original(url, init));
+  useDraftStore.getState().put("remote-create:2:p", launchDraft);
+  const view = show();
+  fireEvent.click(await screen.findByRole("button", { name: "New session" }));
+  expect(await screen.findByRole("option", { name: /Oversized/ })).toBeDisabled();
+  expect(screen.getByText(/Oversized: this checkout is too large for a session: the limit is 50,000 files or 2 GiB/)).toBeVisible();
+  // Another checkout's problem does not stop a session in the chosen one.
+  expect(screen.getByRole("button", { name: "Create session" })).toBeEnabled();
+  view.unmount();
+  checkouts = [];
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "New session" }));
+  expect(await screen.findByText(/This machine has no checkout for the current project/)).toBeVisible();
+});
 test("an empty title is named as the remaining requirement", async () => {
   useDraftStore.getState().put("remote-create:2:p", { ...launchDraft, title: "" });
   show();

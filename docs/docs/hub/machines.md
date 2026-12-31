@@ -160,7 +160,10 @@ A profile that is not ready says why:
 | `local-policy` | The checkout has no `.metaproject/index.md`, the profile name is unknown, or the checkout is not in the policy. Fix it and run `configure`. |
 | `containment-missing` | `remote-restricted` needs an OS sandbox; install `bwrap` on Linux. |
 | `adapter-unsupported` | The native session runtime could not be set up on this build, for example because a command in its catalogue has no implementation. Run `keryx hub machine readiness`. |
-| `checkout-unavailable` | The checkout path cannot be read as a Git working copy, or it is over 50,000 files or 2 GiB (ignored files do not count), too large for a session started from the Hub. The `keryx serve` output names the cause (`quota-exceeded` for size). A large checkout can still be shared from a running shell. |
+| `checkout-too-large` | The checkout is over 50,000 files or 2 GiB; ignored files do not count. Exclude large files from Git, for example in `.gitignore`. A large checkout can still be shared from a running shell. |
+| `checkout-git-operation` | A merge, rebase or another Git operation is not finished in the checkout. Finish or abort it. |
+| `checkout-unsupported-files` | The checkout has a file a session cannot use, for example a link to a place outside the folder or a special file. |
+| `checkout-unavailable` | The checkout path cannot be read as a Git working copy. The `keryx serve` output names the cause. A Hub or a machine without the three reasons above shows this one instead; there `quota-exceeded` in the output means that the checkout is too large. |
 
 ## Connect through Cloudflare Access
 

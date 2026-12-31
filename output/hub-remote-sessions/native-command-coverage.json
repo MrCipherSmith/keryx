@@ -442,7 +442,7 @@
         },
         {
           "path": "src/lib/hub-machine/bridge.ts",
-          "sha256": "e493a1ccefd60b94c3d031241f9907f2013818eeeb4b002cbe12acd879bbecae",
+          "sha256": "4fb0541e3b3e0e05d8d7335d36c2c3c6da5cd05cf58e28aed99a853b9c50ef7f",
           "anchor": "line:1"
         },
         {
@@ -2080,7 +2080,7 @@
         },
         {
           "path": "src/lib/hub-machine/bridge.ts",
-          "sha256": "e493a1ccefd60b94c3d031241f9907f2013818eeeb4b002cbe12acd879bbecae",
+          "sha256": "4fb0541e3b3e0e05d8d7335d36c2c3c6da5cd05cf58e28aed99a853b9c50ef7f",
           "anchor": "line:1"
         },
         {
@@ -2842,7 +2842,7 @@
         },
         {
           "path": "src/lib/hub-machine/bridge.ts",
-          "sha256": "e493a1ccefd60b94c3d031241f9907f2013818eeeb4b002cbe12acd879bbecae",
+          "sha256": "4fb0541e3b3e0e05d8d7335d36c2c3c6da5cd05cf58e28aed99a853b9c50ef7f",
           "anchor": "line:1"
         },
         {
@@ -3480,7 +3480,7 @@
         },
         {
           "path": "src/lib/hub-machine/bridge.ts",
-          "sha256": "e493a1ccefd60b94c3d031241f9907f2013818eeeb4b002cbe12acd879bbecae",
+          "sha256": "4fb0541e3b3e0e05d8d7335d36c2c3c6da5cd05cf58e28aed99a853b9c50ef7f",
           "anchor": "line:1"
         },
         {
@@ -5877,7 +5877,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "review/governance inspection"
       }
     },
@@ -5906,7 +5906,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "review/governance inspection"
       }
     },
@@ -5935,7 +5935,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "review/governance inspection"
       }
     },
@@ -6052,7 +6052,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "review/governance inspection"
       }
     },
@@ -6093,7 +6093,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "review/governance inspection"
       }
     },
@@ -6127,7 +6127,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "unimplemented vendor adapters are explicit capability boundaries"
       }
     },
@@ -6156,7 +6156,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "unimplemented vendor adapters are explicit capability boundaries"
       }
     },
@@ -6185,7 +6185,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "unimplemented vendor adapters are explicit capability boundaries"
       }
     },
@@ -6216,7 +6216,7 @@
       "proofIds": [],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "unimplemented vendor adapters are explicit capability boundaries"
       }
     },
@@ -7006,7 +7006,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "review/governance inspection"
       }
     },
@@ -7035,7 +7035,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "review/governance inspection"
       }
     },
@@ -7064,7 +7064,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "review/governance inspection"
       }
     },
@@ -7160,7 +7160,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "Unknown ownership, ambiguous external edits, quota-limited provenance checks or a restarted uncertain executor require reconciliation/refusal"
       }
     },
@@ -7194,7 +7194,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "Unknown ownership, ambiguous external edits, quota-limited provenance checks or a restarted uncertain executor require reconciliation/refusal"
       }
     },
@@ -8101,7 +8101,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "unimplemented vendor adapters are explicit capability boundaries"
       }
     },
@@ -8142,7 +8142,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "Security-local setup and unimplemented vendor adapters are explicit capability boundaries"
       }
     },
@@ -8183,7 +8183,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "Security-local setup and unimplemented vendor adapters are explicit capability boundaries"
       }
     },
@@ -8238,7 +8238,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "Security-local setup and unimplemented vendor adapters are explicit capability boundaries"
       }
     },
@@ -8267,7 +8267,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "Security-local setup and unimplemented vendor adapters are explicit capability boundaries"
       }
     },
@@ -8296,7 +8296,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "Security-local setup and unimplemented vendor adapters are explicit capability boundaries"
       }
     },
@@ -8325,7 +8325,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "Security-local setup and unimplemented vendor adapters are explicit capability boundaries"
       }
     },
@@ -8375,7 +8375,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "Security-local setup and unimplemented vendor adapters are explicit capability boundaries"
       }
     },
@@ -8404,7 +8404,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "Security-local setup and unimplemented vendor adapters are explicit capability boundaries"
       }
     },
@@ -8433,7 +8433,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "Security-local setup and unimplemented vendor adapters are explicit capability boundaries"
       }
     },
@@ -8462,7 +8462,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "Security-local setup and unimplemented vendor adapters are explicit capability boundaries"
       }
     },
@@ -8491,7 +8491,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "Security-local setup and unimplemented vendor adapters are explicit capability boundaries"
       }
     },
@@ -8520,7 +8520,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "Security-local setup and unimplemented vendor adapters are explicit capability boundaries"
       }
     },
@@ -8631,7 +8631,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "Security-local setup and unimplemented vendor adapters are explicit capability boundaries"
       }
     },
@@ -8665,7 +8665,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "Security-local setup and unimplemented vendor adapters are explicit capability boundaries"
       }
     },
@@ -8694,7 +8694,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "Security-local setup and unimplemented vendor adapters are explicit capability boundaries"
       }
     },
@@ -10883,7 +10883,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "message queue edit/remove"
       }
     },
@@ -12034,7 +12034,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "message queue edit/remove"
       }
     },
@@ -12089,7 +12089,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "message queue edit/remove"
       }
     },
@@ -12110,7 +12110,7 @@
       ],
       "scopeReference": {
         "path": "docs/requirements/hub-remote-sessions/specification.md",
-        "sha256": "7827a1827565992e61b85d43e5e73763303b3aa9590973e6484b8c0edb1834e2",
+        "sha256": "d686160f86eb827971ae0d919ac5d07b1cca1e3dd5ea4d55e007b63535729c65",
         "anchor": "Pure terminal display functions are client concerns."
       }
     },
@@ -13383,7 +13383,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "b3f4b5ead6750c346a38ec7ec42d82fd905520c0fbb5f73e6ad1962e5eed3c28"
+      "receiptDigest": "a6fd8d29395818d17d06a2405de618522ed3ea2c03998c384227110f9f9ea8dd"
     },
     {
       "variantId": "goal.-workspace",
@@ -13407,7 +13407,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "220ac41994cd2ddaa447ce42be3a282f0c5a0c664c484ea5d9ea9a2b37b469cd"
+      "receiptDigest": "4c6e52ceca6f1f7e1cffab53110a540cc53878f5751e6747cde508aebcb59952"
     },
     {
       "variantId": "sessions.picker",
@@ -13415,7 +13415,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "b456d38ae47cd618567a609f99972db6c6e8948bcc6ac0fb30b97ee0f50655be"
+      "receiptDigest": "4453eda3ff9d772255056b39dca646e6bbe691b4357ebbd83dc75495ff7291c3"
     },
     {
       "variantId": "sessions.open",
@@ -13423,7 +13423,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "30766ef522c1841319689a8faf233e99198de8aa63a5e8aa90b071ee25eb662d"
+      "receiptDigest": "86b9ba70ea8bc13659b8996e51128d9299240780d5e5b0bb5dc5f820a5b0cfdb"
     },
     {
       "variantId": "sessions.resume",
@@ -13431,7 +13431,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "c7596318fae7de019122bad895ab8c8ead3b08b8100d40ddddf39d649244cfa2"
+      "receiptDigest": "f42da0924a23fbedadefc8102581c248e4f85d70820923d6193b441fcd65585e"
     },
     {
       "variantId": "sessions.fork",
@@ -13439,7 +13439,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "05c97c85abfbab8cf8050e427bb1adca669abb463fd6df6d622cae14661cf110"
+      "receiptDigest": "468f18024acb4d4a3125da8f8051d4e24bddb856172213f922e36d059cdee7cd"
     },
     {
       "variantId": "status.default",
@@ -14751,7 +14751,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "16f3863f5055282b6ba6b8f1fe9c91e913f068dd3272a148ad5dccc45ea893a7"
+      "receiptDigest": "4a7977b7004362773c0031b0cb0d53270223255fcb95c32ea766f8fab7bcfd0c"
     },
     {
       "variantId": "interrupt.default",
@@ -15335,7 +15335,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "98c00113ac96b20941e4deafe73e60a1f9acd89d54959c783e30f2585f7feab8"
+      "receiptDigest": "73d030743299302726a9d6a479523f5b679e1ae24209dd707af6c923ef6225a4"
     },
     {
       "variantId": "add-ref.folder",

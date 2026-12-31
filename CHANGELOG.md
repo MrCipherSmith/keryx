@@ -7,6 +7,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Changed
 
+- The Hub says why a checkout cannot be used for a new session: it is too large, a Git operation is not finished in it, or it has files a session cannot use. The **New session** form shows the reason next to the checkout field, and says when a machine has no checkout for the project. Update the Hub and the machine to see the new reasons.
 - Sessions started from the Hub follow the model you last chose on that machine, in `keryx shell` or in a Keryx Desktop session. Changing it used to block them with `local-policy` until you ran `keryx hub machine configure` again, even when the new model was listed in `--models`. A newly saved provider and model can now be used from the Hub without a separate permission. A running `keryx serve` picks the change up within about a minute; a checkout with an open Hub session keeps its model until that session is closed. The other models stay limited to the `--models` list.
 
 ### Fixed
