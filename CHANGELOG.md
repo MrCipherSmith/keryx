@@ -5,6 +5,26 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-31
+
+CLI 1.3.0 with Keryx Desktop 0.9.0. Sessions started from the Hub follow the model you choose on the machine and use the server address you saved for its provider, and the Hub says why a checkout cannot be used.
+
+Before you update:
+
+- Update the CLI and Keryx Desktop together, and restart `keryx serve` and the assistant. Keryx Desktop has no changes of its own; its new version carries CLI 1.3.0.
+- Update the Hub as well as the machines to see why a checkout is unavailable. An older Hub works with updated machines as before.
+- The model you last chose on a machine can be used from its Hub without a separate permission, also when it is a model of another provider. Review that choice if other people use your Hub.
+
+### Live check
+
+- Run by: nobody, the check was skipped for this release
+- Build: none
+- Result: skipped: the assistant, its requests, cards and reconnect did not change since 1.2.0. The five steps last passed on 1.1.0, on 2026-12-30
+
+Not checked at the release:
+
+- The three changes were checked by automated tests, not with a real Hub and a real provider.
+
 ### Changed
 
 - The Hub says why a checkout cannot be used for a new session: it is too large, a Git operation is not finished in it, or it has files a session cannot use. The **New session** form shows the reason next to the checkout field, and says when a machine has no checkout for the project. Update the Hub and the machine to see the new reasons.
