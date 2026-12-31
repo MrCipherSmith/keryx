@@ -1461,11 +1461,13 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
 // same factory — the saved OAuth grant hand-off included — rather than a copy.
 export function realMakeProvider(write: (s: string) => void): ShellDeps["makeProvider"] {
   return (name: string, model: string, baseUrl?: string): ProviderPort => {
+    // Keys saved in keryx count too. They are read here and not put into `process.env`, which commands inherit.
+    const env = envWithSavedApiKeys(process.env);
     // By type, with the credential the account would actually be built from: a
     // second anthropic account has its own key, not ANTHROPIC_API_KEY.
     const type = providerTypeOf(name);
     if (type === "anthropic") {
-      const apiKey = accountCredentialEnv(name, process.env).ANTHROPIC_API_KEY;
+      const apiKey = accountCredentialEnv(name, env).ANTHROPIC_API_KEY;
       if (apiKey === undefined || apiKey.length === 0) {
         write(
           `ANTHROPIC_API_KEY is not set: the ${name} provider needs a credential; using an offline no-op provider for this session.\n`,
@@ -1473,7 +1475,7 @@ export function realMakeProvider(write: (s: string) => void): ShellDeps["makePro
       }
     }
     if (type === "openrouter") {
-      const apiKey = accountCredentialEnv(name, process.env).OPENROUTER_API_KEY;
+      const apiKey = accountCredentialEnv(name, env).OPENROUTER_API_KEY;
       if (apiKey === undefined || apiKey.length === 0) {
         write(
           `OPENROUTER_API_KEY is not set: the ${name} provider needs a credential; using an offline no-op provider for this session.\n`,
@@ -1482,6 +1484,7 @@ export function realMakeProvider(write: (s: string) => void): ShellDeps["makePro
     }
     return makeProvider(name, model, {
       fetch: globalThis.fetch,
+      env,
       ...(baseUrl !== undefined ? { baseUrl } : {}),
       ...oauthCredentialsFor(name),
     });

@@ -19,7 +19,7 @@ const READS = [
   '"$HOME/bin/tool" run', "B=fix; git checkout -b $B", "$(git rev-parse --show-toplevel)/scripts/count.sh", "gh pr view $N --json title", "gh api repos/me/app/pulls/$N --jq \"$F\"",
   "gh api graphql -F owner=\"$OWNER\" -f query='query($owner: String!) { user(login: $owner) { id } }'", "for f in $(ls); do cat \"$f\"; done", "find . -name '*.ts' -exec grep -l git {} +",
   "find . -name gh -type f", "find . -maxdepth 1 -type d -exec git -C {} status \\;", "git config --get remote.origin.url", "git config get remote.origin.url", "git config remote.origin.url", "git config user.name",
-  "git remote -v", "git lfs pull",
+  "git remote -v", "git lfs pull", "command -v gh git rg", "command -V gh",
 ];
 const PUSHES = ["git push origin HEAD:fix", "git push -u origin fix", "git -C ../w push origin fix", "gh pr create --draft --title x --body y", "gh pr edit 3 --title x"];
 const COMMENTS = ["gh pr comment 3 --body hi", "gh issue comment 4 -b hi", "gh pr review 3 --comment -b hi"];
@@ -30,7 +30,7 @@ const NEVER = [
   "git push", "git push origin", "git push origin main", "git push origin HEAD:develop", "git push origin HEAD:refs/heads/main", "git push --force origin fix", "git push -f origin fix", "git push origin +fix",
   "git push origin :fix", "git push --delete origin fix", "git push --all origin", "git push --tags origin fix", "git push https://github.com/me/app fix", "git push origin $BRANCH", "git push origin HEAD",
   "git -c remote.origin.url=https://x push origin fix", "npm publish", "curl -X POST https://api.github.com/repos/me/app/issues -d '{}'",
-  "bash -c 'gh pr merge 3'", "true && gh pr merge 3", "echo $(gh pr merge 3)", "env GH_TOKEN=x gh pr merge 3",
+  "bash -c 'gh pr merge 3'", "true && gh pr merge 3", "echo $(gh pr merge 3)", "command gh pr merge 3", "command -p gh pr merge 3", "time -p git push origin main", "command -v $(gh pr merge 3)", "command -v gh; gh pr merge 3", "env GH_TOKEN=x gh pr merge 3",
   // The program or the query is only known at run time.
   "G=git; $G push origin main", "$(echo git) push origin main", '"$(echo git)" push origin main', "`echo git` push origin main", "{git,push,origin,main}", 'sh -c "$CMD"', "$HOME/bin/gh pr merge 3",
   'gh api graphql -f query="$Q"', 'gh api graphql -f query="$(cat q.graphql)"', 'gh api graphql --raw-field "query=$Q"', "gh api graphql $ARGS", "gh api $ARGS", "gh api repos/me/app -X $M",

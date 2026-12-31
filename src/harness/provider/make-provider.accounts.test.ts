@@ -307,6 +307,17 @@ describe("the shell's provider factory", () => {
     expect(capture.calls[0]?.headers.get("authorization")).toBe("Bearer grok-first-access");
   });
 
+  test("a key saved in keryx is used when none is exported, and stays out of process.env", async () => {
+    const capture = capturingFetch();
+    await withShellFixture({ DEEPSEEK_API_KEY: "" }, async (dir, realMakeProvider) => {
+      globalThis.fetch = capture.fetch;
+      saveApiKey("DEEPSEEK_API_KEY", "saved-key", dir);
+      await drain(realMakeProvider(() => {})("deepseek", "deepseek-flash"), request("deepseek", "deepseek-flash"));
+      expect(process.env.DEEPSEEK_API_KEY).toBe("");
+    });
+    expect(capture.calls[0]?.headers.get("authorization")).toBe("Bearer saved-key");
+  });
+
   // review-testing-practices w2 F-003: the note names the account that lacks a
   // credential, and the first account's exported key does not silence it.
   test("a key-less second anthropic account is named in the missing-credential note though ANTHROPIC_API_KEY is exported", async () => {

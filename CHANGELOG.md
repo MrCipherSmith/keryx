@@ -5,19 +5,39 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-31
+
+CLI 1.2.0 with Keryx Desktop 0.8.0. A scheduled task can run in its own session of the project, with the project's settings and abilities. Sessions started from the Hub work in large checkouts.
+
 Before you update:
 
+- Update the CLI and Keryx Desktop together, and restart `keryx serve` and the assistant.
 - Scheduled tasks you already have stay in the read-only sandbox. To give one the project's abilities, open it in Keryx Desktop and set **Where it runs** to **In a project session**, or run `keryx schedule edit <name> --session`.
 - `keryx schedule add` without `--sandbox` or a sandbox option now creates a task that can change the project. Read the card.
 
+### Live check
+
+- Run by: the release agent, on the maintainer's request, on their Mac on 2026-12-31
+- Build: keryx 1.2.0 run from the release branch (f627ac19d, fbcff2f4b and 09856620a), with the real GitHub, launchd timers and DeepSeek
+- Result: skipped: the five steps of the assistant's check were not repeated. They passed on 1.1.0 the day before, and the assistant's requests, cards and reconnect did not change since. The new mode of scheduled tasks was checked live instead
+
+Checked live in the new mode: the confirmation card, a one-time run through launchd, reading a pull request, a project skill, a changed file and a folio, a refused push to the default branch, one allowed push of a branch, a task without access that ended as `blocked`, the fallback model, and moving an old task out of the sandbox. The defects found were fixed before the release.
+
+Not checked at the release:
+
+- A run started by the timer with a real saved key. The timer was tried with an invalid key, which reached the provider, and the real key in runs started by hand.
+- Comments that a task was allowed to post were not sent to GitHub.
+
 ### Added
 
-- A scheduled task can run in its own session of the project, in auto mode, and this is the default for a new task. It has the project's settings, rules, skills, hooks, MCP servers, folios, subagents, network and selected GitHub account, and it can change the project. The session is stored, so you can open it and go on. `--sandbox` keeps the read-only task.
+- A scheduled task can run in its own session of the project, in auto mode, and this is the default for a new task. It has the project's settings, rules, skills, hooks, MCP servers, folios, subagents, network and selected GitHub account, and it can change the project. The session is stored, so you can open it and go on. It has no `/rewind` points for the run itself. `--sandbox` keeps the read-only task.
 - What such a task may send to GitHub is allowed for each task separately, and nothing is allowed at first: `--allow push-branches` and `--allow post-comments`, or two boxes in Keryx Desktop. No permission merges, pushes to the default branch, approves, releases or publishes. keryx enforces this by reading the commands, so a script or an MCP server that sends by itself is not seen.
 - A new run outcome, `blocked`: the agent finished but reported that it could not do the task. Such runs were recorded as `ok`. Keryx Desktop shows **needs you**.
 
 ### Fixed
 
+- `keryx shell --print` and `--no-tui` with `--provider` use a key that is saved in keryx. They saw only keys from the environment and answered with an error of the offline test provider.
+- `command -p` and `time -p` no longer hide the program they run from keryx's command checks, for example `command -p gh pr merge 3`.
 - A scheduled task and a digest use the GitHub account selected for the project. They used the one `gh` had active, so a private repository looked empty.
 - A scheduled task whose account cannot read a repository it was granted now fails with the reason. It reported that there was nothing.
 - A session started from the Hub now works in a large checkout. The limit was 10,000 files or 20 MiB, so the checkout was reported as `checkout-unavailable`; it is now 50,000 files or 2 GiB, and files that did not change are not read again at every step. The limit for the changes a session sends to the Hub stays at 5,000 files and 20 MiB.

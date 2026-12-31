@@ -43,11 +43,11 @@ To keep the work going when a provider is down or a key is refused, add a second
 keryx schedule add ... --fallback-model <model> --fallback-provider <provider>
 ```
 
-The run starts again on that model, and the report, and the Schedules screen in Keryx Desktop, say which one did the work. More in the [CLI reference](../cli-reference.md#schedule).
+keryx tries the first model again for up to a minute. Then the run starts again on the second one, and the report, and the Schedules screen in Keryx Desktop, say which one did the work. More in the [CLI reference](../cli-reference.md#schedule).
 
 ### What an unattended run may do
 
-By default each run is a new session of the project, in auto mode. It has what your own sessions there have: the settings, rules, skills, hooks, MCP servers, folios, subagents, the network and the GitHub account selected for the project. It can change the project's files and run commands as you. Nobody is there to answer a question, so whatever auto mode would still ask about is denied. The session is stored: the report names it, and you can open it and go on.
+By default each run is a new session of the project, in auto mode. It has what your own sessions there have: the settings, rules, skills, hooks, MCP servers, folios, subagents, the network and the GitHub account selected for the project. It can change the project's files and run commands as you. Nobody is there to answer a question, so whatever auto mode would still ask about is denied. The session is stored: the report names it, and you can open it and go on. keryx makes no `/rewind` points during such a run, so undo its changes with git.
 
 It sends nothing to GitHub unless you allow it for this schedule:
 

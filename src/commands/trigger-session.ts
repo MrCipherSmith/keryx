@@ -18,12 +18,15 @@ import { privateGitEnv } from "../review/autonomous-run";
 import { projectGithubEnvironment, projectGithubLogin } from "../review/project-github-env";
 import { ENV_SCHEDULED_SESSION, type GithubAccess, type ScheduledSession } from "./scheduled-session";
 import { FIELD_LIMIT, type ShellEvent } from "./shell-events";
+import { savedProviderBaseUrl } from "../lib/shell-config";
 import { createSpendMeter } from "./trigger-dispatch";
 
 /** Longer than any report: the final message is read from here, not only looked at. */
 const EVENT_FIELD_LIMIT = FIELD_LIMIT * 50;
 const KILL_GRACE_MS = 10_000;
 const GH_TIMEOUT_MS = 20_000;
+/** The longest a model that does not answer holds up a fallback model that could do the run. */
+const FALLBACK_RETRY_SECONDS = 60;
 
 export interface SessionProcess {
   readonly argv: readonly string[];
@@ -102,11 +105,18 @@ export async function scheduledSession(projectRoot: string, schedule: string, co
   return { schedule, allow: config.allow, ...(defaultBranch !== undefined ? { defaultBranch } : {}), ...(dispatch.effort !== undefined ? { effort: dispatch.effort } : {}) };
 }
 
-export function sessionArgv(dispatch: TriggerDispatch, prompt: string, eventsFile: string): string[] {
+/**
+ * The command line of the session. `keryx shell` calls a provider named by flag at its default address, so the endpoint
+ * the operator saved for it is passed along, as the sandboxed task uses it: the key must not go anywhere else.
+ */
+export function sessionArgv(dispatch: TriggerDispatch, prompt: string, eventsFile: string, configDir?: string): string[] {
+  const baseUrl = dispatch.baseUrl ?? savedProviderBaseUrl(dispatch.provider, configDir);
   return [
     "shell", "--no-tui", "--agent", "--permission-mode", "auto",
     "--provider", dispatch.provider, "--model", dispatch.model,
-    ...(dispatch.baseUrl !== undefined ? ["--base-url", dispatch.baseUrl] : []),
+    ...(baseUrl !== undefined ? ["--base-url", baseUrl] : []),
+    // Without a second model, waiting for this one until the time is up is the best the run can do.
+    ...(dispatch.fallback !== undefined ? ["--retry-limit", String(Math.min(FALLBACK_RETRY_SECONDS, Math.floor(dispatch.maxSeconds / 4)))] : []),
     // Nobody is there to ask. Everything else is what the project's own sessions have.
     "--deny-tools", "ask_user",
     "--events-file", eventsFile, "--events-max-field", String(EVENT_FIELD_LIMIT),
@@ -162,7 +172,14 @@ export async function runSessionTurn(
   const eventsFile = path.join(scratch, `events-${name}.ndjson`);
   const logFile = path.join(scratch, `session-${name}.log`);
   const { KERYX_TOOL_CALL: _nested, ...env } = privateGitEnv();
-  const child = (deps.spawn ?? defaultSpawn)({ argv: sessionArgv(dispatch, prompt, eventsFile), cwd: projectRoot, env: { ...env, [ENV_SCHEDULED_SESSION]: JSON.stringify(session) }, logFile });
+  const child = (deps.spawn ?? defaultSpawn)({
+    argv: sessionArgv(dispatch, prompt, eventsFile),
+    cwd: projectRoot,
+    // The first command would wait for a copy of the whole project, minutes and hundreds of megabytes in a large one,
+    // and a timer makes a new session every time: no `/rewind` points for the turn nobody watches.
+    env: { ...env, KERYX_REWIND: "off", [ENV_SCHEDULED_SESSION]: JSON.stringify(session) },
+    logFile,
+  });
   let timedOut = false;
   let killTimer: ReturnType<typeof setTimeout> | undefined;
   const stop = (): void => {
