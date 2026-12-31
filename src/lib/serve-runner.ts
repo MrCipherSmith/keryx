@@ -21,7 +21,7 @@ import { detectSandboxLauncher } from "../harness/process/sandbox/detect";
 import { makeProvider } from "../harness/provider/make-provider";
 import type { PolicyProfile } from "../harness/policy/types";
 import { keryxConfigDir } from "./config-dir";
-import { applySavedApiKeys, loadShellConfig } from "./shell-config";
+import { applySavedApiKeys, loadShellConfig, savedEndpointIn } from "./shell-config";
 import type { ApprovalBroker } from "./serve-approvals-broker";
 import { createSubmitTurn, type SubmitOutcome, type TurnRequest } from "./serve-turn";
 
@@ -71,6 +71,7 @@ export function assembleSubmitTurn(
   const saved = loadShellConfig(dir);
   const providerName = saved.provider ?? "fake";
   const model = saved.model ?? "";
+  const baseUrl = savedEndpointIn(saved, providerName);
 
   return createSubmitTurn({
     profile,
@@ -78,7 +79,7 @@ export function assembleSubmitTurn(
       // The real one. `makeProvider` never calls it during construction, so this
       // is the provider's network seam and not a network call here.
       fetch: globalThis.fetch,
-      ...(saved.baseUrl !== undefined ? { baseUrl: saved.baseUrl } : {}),
+      ...(baseUrl !== undefined ? { baseUrl } : {}),
     }),
     providerName,
     model,

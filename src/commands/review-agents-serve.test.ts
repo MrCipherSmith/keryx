@@ -7,6 +7,7 @@ import type { ReviewAgentHost, ReviewAgentHostRuntime } from "./review-agents-ru
 import type { ReviewAgentTerminalHost } from "../review/agents/terminal-host";
 import { runReviewAgentsServeCommand } from "./review-agents-serve";
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
+import { saveProviderBaseUrl, saveShellConfig } from "../lib/shell-config";
 
 describe("review agents serve", () => {
   test("requires explicit operator trust and cost posture", async () => {
@@ -110,6 +111,27 @@ describe("review agents serve", () => {
     expect(errors).toEqual([
       "review agents serve shutdown incomplete; active runs: run-1, run-2; durable evidence and the local endpoint directory were preserved for shutdown retry",
     ]);
+  });
+
+  test("the provider is built at the endpoint saved under its own name", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "keryx-review-serve-endpoint-"));
+    saveShellConfig({ provider: "deepseek", model: "model" }, root);
+    saveProviderBaseUrl("deepseek", "https://own.example.test", root);
+    let baseUrl: string | undefined;
+    await runReviewAgentsServeCommand([
+      "--project", root,
+      "--provider", "deepseek",
+      "--model", "model",
+      "--config-dir", root,
+      "--cost-mode", "cost-unknown",
+      "--permission-mode", "trust",
+    ], {
+      // Stops the command right after construction: nothing is started or sent.
+      makeProvider: (_name, _model, options) => { baseUrl = options.baseUrl; return { describe: () => ({ descriptor: { providerId: "fake" } }) } as unknown as ProviderPort; },
+      log: () => undefined,
+      error: () => undefined,
+    });
+    expect(baseUrl).toBe("https://own.example.test");
   });
 
   test("the source CLI exposes v3 and serve help without starting a provider", async () => {

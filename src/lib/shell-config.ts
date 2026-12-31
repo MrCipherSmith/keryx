@@ -579,6 +579,19 @@ export function savedProviderBaseUrl(provider: string, dir?: string): string | u
 }
 
 /**
+ * The endpoint a provider built from the saved config belongs at: its own `baseUrls` entry, else the top-level `baseUrl` when
+ * `provider` is the saved one. `loadShellConfig` drops a top-level value that has no matching entry for a keyed provider, so a
+ * caller that reads only that one sends the key to the registry default.
+ */
+export function savedEndpointIn(
+  saved: Pick<ShellConfig, "provider" | "baseUrl" | "baseUrls">,
+  provider: string,
+): string | undefined {
+  const endpoint = saved.baseUrls?.[provider] ?? (saved.provider === provider ? saved.baseUrl : undefined);
+  return typeof endpoint === "string" && endpoint.length > 0 ? endpoint : undefined;
+}
+
+/**
  * The endpoint work routed away from a session's own model is built with. Another model of the session's provider runs
  * where the session runs. Another provider runs where a manual switch to it would: the endpoint saved for it (a
  * plan-specific host from a login, a server on another machine), not the registry default that endpoint replaced.

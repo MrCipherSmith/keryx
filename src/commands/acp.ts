@@ -23,7 +23,7 @@ import { setAssistantChatModel } from "../assistant/config-write";
 import { loadRoutingProviders } from "./routing-providers";
 import { FakeProvider } from "../harness/provider/fake-provider";
 import type { ProviderPort } from "../harness/provider/types";
-import { envWithSavedApiKeys, loadShellConfig, saveShellConfig, shellConfigPath, updateShellConfig, withSavedBaseUrls } from "../lib/shell-config";
+import { envWithSavedApiKeys, loadShellConfig, savedEndpointIn, saveShellConfig, shellConfigPath, updateShellConfig, withSavedBaseUrls } from "../lib/shell-config";
 import { sessionSyncExitFlush, startSessionSyncSender } from "../session/sync/sender";
 import { sessionSyncOutcomeObserver } from "../session/sync/status";
 import { resolveAgentMaxOutputTokens, resolveReasoningEffortFields } from "./agent";
@@ -141,9 +141,7 @@ export function readAssistantChatSelection(assistantDir?: string, warn?: (line: 
  * assistant chat's own selection keeps no endpoint of its own, so it is resolved by this rule (review r2 F-037).
  */
 export function savedEndpointFor(provider: string, configDir?: string): string | undefined {
-  const saved = loadShellConfig(configDir);
-  const endpoint = saved.baseUrls?.[provider] ?? (saved.provider === provider ? saved.baseUrl : undefined);
-  return typeof endpoint === "string" && endpoint.length > 0 ? endpoint : undefined;
+  return savedEndpointIn(loadShellConfig(configDir), provider);
 }
 
 /**

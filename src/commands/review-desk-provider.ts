@@ -10,12 +10,12 @@ import { defaultModelFor, hasCredential, keyedProviderCandidates } from "../harn
 import { externalBlockReason, loadExternalProvidersConfig } from "../lib/external-providers";
 import { resolveExternalSetting } from "../lib/external-switch";
 import { envWithOAuthAccess, loadOAuthGrant } from "../lib/oauth/grants";
-import { envWithSavedApiKeys, loadShellConfig } from "../lib/shell-config";
+import { envWithSavedApiKeys, loadShellConfig, savedEndpointIn } from "../lib/shell-config";
 import { listFurtherAccounts, providerTypeOf } from "../lib/provider-accounts";
 
 export function makeDeskReviewProvider(provider: string, model: string, configDir?: string, sourceEnv = process.env) {
   const saved = loadShellConfig(configDir);
-  const baseUrl = saved.baseUrls?.[provider] ?? (saved.provider === provider ? saved.baseUrl : undefined);
+  const baseUrl = savedEndpointIn(saved, provider);
   const env = envWithOAuthAccess(envWithSavedApiKeys(sourceEnv, configDir), configDir);
   const compat = providerByName(provider, configDir);
   const adapter = makeProvider(provider, model, {
