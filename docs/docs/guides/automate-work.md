@@ -111,7 +111,7 @@ Many tasks check a condition and find nothing most of the time. Let a script do 
 
 The agent uses the `condition-watch` skill. It writes a short script, runs it the way the timer will, checks that it answers both ways, and proposes the schedule. The confirmation card shows the whole script. Read it: it runs outside the sandbox with your account.
 
-![A confirmation card in the shell: the times, the task, the model, no network, and the text of the check script](../images/shell/schedule-card.png)
+![A confirmation card in the shell: the times, where the task runs, that it sends nothing to GitHub, the task, the model, and the text of the check script](../images/shell/schedule-card.png)
 
 | The script | What happens |
 |---|---|

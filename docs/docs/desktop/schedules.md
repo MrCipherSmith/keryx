@@ -16,7 +16,7 @@ Click the text of a run to read its report. **Continue in chat** opens a new ses
 
 ## Make a task
 
-![Task editor with the Pull request overview template: the task text, the days and time, the model and its effort](../images/desktop/schedules-editor.png)
+![Task editor with the Pull request overview template: the task text, the days and time, the model, and Where it runs set to In a project session with both permissions off](../images/desktop/schedules-editor.png)
 
 1. Choose **New task**, and a template if one fits.
 2. Write **What to do** as you would in a chat. Nobody answers questions during the run, so say what to do when something is unclear.

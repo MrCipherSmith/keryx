@@ -68,6 +68,9 @@ Any other input line withdraws a pending preview. The default mode is `files`.
 - `/rewind` waits while a turn is running.
 - Unattended runs (triggers, `keryx serve`, external agents) create no shadow
   repository and refuse `/rewind`.
+- A scheduled task that runs in a [project session](automate-work.md#what-an-unattended-run-may-do)
+  records no snapshots either. Undo its changes with git. When you open that session
+  later, your own turns there are recorded as usual.
 
 ## Retention and switching it off
 

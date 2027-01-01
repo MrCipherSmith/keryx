@@ -21,7 +21,7 @@ the state of the project. A line starts with `✓` when it is fine and with `!` 
 when it is not; the `fix:` line below says what to run.
 
 ```text
-  ✓ version: keryx 1.0.5 is up to date
+  ✓ version: keryx 1.3.0 is up to date
   ✓ bun: Bun 1.4.5 (floor >=1.3.14)
   ! providers: no provider credentials configured
       fix: keryx auth login <provider>, or set a provider API key

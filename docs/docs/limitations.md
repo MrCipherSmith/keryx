@@ -119,7 +119,8 @@ for what has been verified on a real host.
 - **Logged out:** without linger, a systemd `--user` timer does not run while you are
   logged out. keryx shows the linger state on the confirmation card and never
   enables it.
-- **Network:** `off`, `full`, or `allowlist` (Linux only — a macOS or
+- **Network:** a task in a [project session](cli-reference.md#schedule), the default, uses
+  the network of this computer without limits. In the sandbox it is `off`, `full`, or `allowlist` (Linux only — a macOS or
   non-Linux schedule refuses `allowlist` with the reason, never silently falling
   back to `off` or `full`). `allowlist` reaches only the domains you name, through a
   loopback proxy keryx runs outside the sandbox, and governs ONLY the agent's own

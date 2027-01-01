@@ -3332,7 +3332,7 @@ keryx schedule add --work prs,issues,reviews --name <name> --every "<cadence>" \
     --provider <p> --model <m> [--allow push-fixes,publish-reviews] [--repo owner/name] \
     [--issue-label <label>] [--max-items 3] [--mode trust|auto] [--prompt "<notes>"] [--max-seconds 1800] [--yes]
 keryx schedule edit <name> [any flag of "add" except --name] [--session|--sandbox] \
-    [--no-allow] [--no-issue-label] [--no-gate] [--no-tools] [--no-effort] [--no-rates] [--no-ceiling] [--yes]
+    [--no-allow] [--no-issue-label] [--no-gate] [--no-tools] [--no-effort] [--no-fallback] [--no-rates] [--no-ceiling] [--yes]
 keryx schedule list
 keryx schedule show <name>
 keryx schedule pause <name>

@@ -104,7 +104,7 @@ export PATH="$HOME/.local/bin:$PATH"
 Pin a ref:
 
 ```bash
-export KERYX_REF="v1.0.4"   # any tag from the Releases page
+export KERYX_REF="v1.3.0"   # any tag from the Releases page
 curl -fsSL https://raw.githubusercontent.com/MrCipherSmith/keryx/main/install | bash
 # or: curl -fsSL https://raw.githubusercontent.com/MrCipherSmith/keryx/main/install.ts | bun -
 ```
