@@ -305,7 +305,7 @@ keryx shell --print "<prompt>" [--retry-limit <seconds>] [the options above]
 | `-r`, `--resume [id]` | Resume a specific session; without an id, pick one interactively. Without a TTY, bare `-r` uses the latest session no other shell has open. |
 | `--fork` | With `-r <id>`: fork a session another shell has open, and continue in the fork. |
 | `--take-over` | With `-r <id>`: take over a session whose holder is stale — on this host, process alive, but no longer heartbeating. Refused while the holder is live. |
-| `--provider <p>`, `--model <m>` | Skip the provider/model picker. |
+| `--provider <p>`, `--model <m>` | Skip the provider/model picker. The provider is called at the address saved for it, if there is one; `--base-url` wins. |
 | `--base-url <url>` | Point the provider at a custom endpoint, given without the `/v1` path. `openai`, `anthropic` and `gemini` send their requests there but refuse a private or loopback host (for a server on this machine use `ollama` or an OpenAI-compatible provider); `openai-codex` refuses another endpoint. Without `--provider`, `keryx shell` uses only a model server answering at the address (or a saved selection that already is at it); otherwise it stops and sends nothing, so no provider key goes to an address you did not name a provider for. |
 | `--agent` / `--chat` | Agent mode with tools, or chat without them. |
 | `--tui` / `--no-tui` | Force the full-screen renderer, or fall back to the line-based readline shell. |

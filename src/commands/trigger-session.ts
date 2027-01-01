@@ -106,8 +106,8 @@ export async function scheduledSession(projectRoot: string, schedule: string, co
 }
 
 /**
- * The command line of the session. `keryx shell` calls a provider named by flag at its default address, so the endpoint
- * the operator saved for it is passed along, as the sandboxed task uses it: the key must not go anywhere else.
+ * The command line of the session. The endpoint is settled here, as for the sandboxed task, and passed by flag: the task's
+ * own address, else the one the operator saved for the provider. The key must not go anywhere else.
  */
 export function sessionArgv(dispatch: TriggerDispatch, prompt: string, eventsFile: string, configDir?: string): string[] {
   const baseUrl = dispatch.baseUrl ?? savedProviderBaseUrl(dispatch.provider, configDir);
