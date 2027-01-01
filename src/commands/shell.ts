@@ -1534,6 +1534,8 @@ function oauthCredentialsFor(name: string): { credentials?: Record<string, strin
 function realSelectProviderModel(
   baseUrl: string | undefined,
   cacheDir: string | undefined,
+  /** The provider `--base-url` was given for: it stays at that address. */
+  named?: string | undefined,
 ): NonNullable<ShellDeps["selectProviderModel"]> {
   return async (io, opts) => {
     // Saved keys count toward detection. They used to reach `process.env` only as a
@@ -1544,6 +1546,13 @@ function realSelectProviderModel(
       env,
       platform: process.platform,
       ...(baseUrl !== undefined ? { baseUrl } : {}),
+    }).then((rows) => {
+      // Each provider at the address saved for it, except the model server that answered at this session's own.
+      const saved = withSavedBaseUrls(rows, loadShellConfig(cacheDir));
+      return rows.map((row, i) => {
+        if (baseUrl === undefined) return saved[i]!;
+        return row.name === named || row.baseUrl === baseUrl ? { ...row, baseUrl } : saved[i]!;
+      });
     });
     const filtered =
       opts?.onlyProvider !== undefined ? detected.filter((d) => d.name === opts.onlyProvider) : detected;
@@ -5099,13 +5108,16 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
           process.exitCode = 1;
           return;
         }
+      } else {
+        detected = withSavedBaseUrls(detected, loadShellConfig(runtime.cacheDir));
       }
       const picked = await pickProviderModel(io, detected, { env: envWithSavedApiKeys(process.env) });
       provider = picked.provider;
       model = picked.model;
       if (picked.baseUrl !== undefined) {
         baseUrl = picked.baseUrl;
-        detectAt = baseUrl;
+        // Later detection looks for a local model server there, so only that server's address counts.
+        if (provider === "ollama") detectAt = baseUrl;
       }
       // Offer the agent/chat choice only when no explicit flag was given. An initial prompt is
       // agent-mode only (parseShellCliFlags refuses it with --chat), and only the agent REPL reads
@@ -5160,7 +5172,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         ...(baseUrl === undefined ? {} : { baseUrl }),
         ...(Object.keys(initialModelParams).length > 0 ? { modelParams: initialModelParams } : {}),
       },
-      selectProviderModel: realSelectProviderModel(detectAt, runtime.cacheDir),
+      selectProviderModel: realSelectProviderModel(detectAt, runtime.cacheDir, flags.baseUrl === undefined ? undefined : providerArg),
     };
 
     // Resolve the mode: explicit flag wins; otherwise default to agent.
