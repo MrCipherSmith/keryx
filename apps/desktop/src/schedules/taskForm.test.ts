@@ -109,3 +109,12 @@ test("the price is the model's, and a model that is not connected is said to be 
   expect(modelNote(models, { ...filled, model: "gone" })?.found).toBe(false);
   expect(modelNote(undefined, filled)).toBeUndefined();
 });
+
+test("a request without a time limit opens with the limit of its kind of task", () => {
+  const minutes = (extra: Partial<DesktopTaskRequest>) =>
+    formOf(project, stored({ name: "daily", cadence: "0 9 * * *", prompt: "Look.", provider: "p", model: "m", ...extra })).maxMinutes;
+  expect(minutes({ session: { allow: [] } })).toBe("30");
+  expect(minutes({ work: { sources: ["issues"], issueLabel: "agent" } })).toBe("30");
+  expect(minutes({})).toBe("10");
+  expect(minutes({ session: { allow: [] }, maxSeconds: 720 })).toBe("12");
+});

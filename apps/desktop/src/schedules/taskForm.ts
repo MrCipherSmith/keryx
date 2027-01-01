@@ -128,7 +128,8 @@ export function formOf(project: DesktopScheduleProject, { request }: Pick<Deskto
     timing: timingOf(request.cadence),
     effort: request.effort,
     fallback: request.fallback,
-    maxMinutes: String((request.maxSeconds ?? 600) / 60),
+    // A request without a limit, such as one prepared in a chat, runs with the one `keryx schedule` gives its kind of task.
+    maxMinutes: request.maxSeconds !== undefined ? String(request.maxSeconds / 60) : request.session || request.work ? LONG_MINUTES : SANDBOX_MINUTES,
     commands: request.permissionMode ?? "ask",
     network: request.network ?? "off",
     domains: (request.domains ?? []).join(", "),
