@@ -63,8 +63,12 @@ function scratch(config?: Record<string, unknown>): { home: string; config: stri
   return { home, config: dir };
 }
 
-async function runShell(args: string[], keys: (keyof typeof KEYS)[], proxy: string) {
+async function runShell(args: string[], keys: (keyof typeof KEYS)[], proxy: string, config?: Record<string, unknown>) {
   const { home } = scratch();
+  if (config !== undefined) {
+    mkdirSync(join(home, "data", "keryx"), { recursive: true });
+    writeFileSync(join(home, "data", "keryx", "auth.json"), JSON.stringify(config));
+  }
   const cwd = join(home, "project");
   mkdirSync(cwd);
   const proc = Bun.spawn([process.execPath, ...SAFE_BUN_SPAWN_ARGS, CLI, "shell", "--no-tui", ...args, "-p", "say hi"], {
@@ -213,3 +217,42 @@ test("a saved baseUrl is applied only to the provider it was saved with", () => 
   const local = scratch({ provider: "ollama", model: "m", baseUrl: left });
   expect(loadShellConfig(local.config).baseUrl).toBe(left);
 });
+
+// Two saved addresses: a provider named by flag is called at its own, never at the other provider's.
+const SAVED = { provider: "anthropic", model: "other", baseUrl: "http://other.example.invalid", baseUrls: { anthropic: "http://other.example.invalid", openai: ADDRESS } };
+
+test("full screen: --provider with --model uses the address saved for that provider, and --base-url wins", async () => {
+  const { config } = scratch(SAVED);
+  const detect = (): Promise<never> => Promise.reject(new Error("nothing to detect"));
+  const start = async (providerArg: string, baseUrl?: string) =>
+    (await resolveTuiStartup({ providerArg, modelArg: "m", baseUrl, detect, configDir: config })).initial;
+  expect(await start("openai")).toEqual({ provider: "openai", model: "m", baseUrl: ADDRESS });
+  expect(await start("openai", "https://flag.example")).toEqual({ provider: "openai", model: "m", baseUrl: "https://flag.example" });
+  expect(await start("gemini")).toEqual({ provider: "gemini", model: "m" });
+});
+
+test("--print: --provider with --model calls the address saved for that provider", async () => {
+  const server = listen();
+  const run = await runShell(["--provider", "openai", "--model", "some-model", "--retry-limit", "1"], ["openai"], server.url, SAVED);
+  expect(run.stdout).toContain(`openai/some-model (${ADDRESS})`);
+  const called = server.seen.filter((request) => request.text.includes(KEYS.openai[1]));
+  expect(called.length).toBeGreaterThan(0);
+  expect(called.every((request) => request.text.startsWith(ADDRESS))).toBe(true);
+}, 60_000);
+
+test("--print: --base-url wins over the saved address", async () => {
+  const server = listen();
+  const flag = "http://flag.example.invalid:11434";
+  await runShell(["--provider", "openai", "--model", "some-model", "--base-url", flag, "--retry-limit", "1"], ["openai"], server.url, SAVED);
+  const called = server.seen.filter((request) => request.text.includes(KEYS.openai[1]));
+  expect(called.length).toBeGreaterThan(0);
+  expect(called.every((request) => request.text.startsWith(flag))).toBe(true);
+}, 60_000);
+
+test("--print: --provider ollama without --model looks for models at the saved address", async () => {
+  const server = listen(true);
+  const run = await runShell(["--provider", "ollama"], ["openai"], server.url, { baseUrls: { ollama: server.url } });
+  expect(run.stdout).toContain("local reply");
+  expect(run.code).toBe(0);
+  expect(carriesAKey(server.seen)).toBe(false);
+}, 60_000);

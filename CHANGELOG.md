@@ -5,6 +5,11 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `keryx shell` and `keryx acp` with `--provider` and `--model` call the provider at the server address you saved for it, also with `--print`. Until now the saved address was ignored, and your key went to the provider's default address. `--base-url` still wins.
+- In Keryx Desktop, a scheduled task opened from a chat starts with the 30-minute limit of a project session or of work on code, not with 10 minutes.
+
 ## [1.3.0] - 2026-12-31
 
 CLI 1.3.0 with Keryx Desktop 0.9.0. Sessions started from the Hub follow the model you choose on the machine and use the server address you saved for its provider, and the Hub says why a checkout cannot be used.

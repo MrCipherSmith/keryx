@@ -177,7 +177,7 @@ import { desktopReviewerQuestion } from "../review/desk-reviewer-question";
 import { AUTONOMOUS_PROFILE, DESK_REVIEW_HEAD, DESK_REVIEW_SHELL, deskReviewOptions, deskReviewRoutingRoot } from "../review/autonomous-profile";
 import { reviewSourceTool } from "../harness/tool/builtin/read-review-source";
 import { makeDeskReviewProvider } from "./review-desk-provider";
-import { applySavedApiKeys, envWithSavedApiKeys, loadShellConfig, saveShellConfig, withSavedBaseUrls } from "../lib/shell-config";
+import { applySavedApiKeys, envWithSavedApiKeys, loadShellConfig, savedEndpointIn, saveShellConfig, withSavedBaseUrls } from "../lib/shell-config";
 import { formatReasoningOneLiner, resolveThinkDisplayMode } from "../tui/reasoning-display";
 import { parseShellExecCommand, shellPermissionsFingerprint } from "../lib/shell-permissions";
 import { extractPatchText } from "../lib/patch-risk";
@@ -3724,9 +3724,10 @@ export async function resolveTuiStartup(opts: {
       (saved?.provider === providerArg ? saved.model : undefined) ??
       (await opts.detect()).find((d) => d.name === providerArg)?.models[0] ??
       "fake-echo";
+    const endpoint = baseUrl ?? savedEndpointIn(savedCfg, providerArg);
     return {
       initial:
-        baseUrl === undefined ? { provider: providerArg, model } : { provider: providerArg, model, baseUrl },
+        endpoint === undefined ? { provider: providerArg, model } : { provider: providerArg, model, baseUrl: endpoint },
       detected: [],
       appliedKeys,
     };
@@ -5082,6 +5083,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
 
   let provider: string;
   let model: string;
+  let detectAt = baseUrl;
   try {
     if (providerArg === undefined) {
       // No provider flag: detect + interactively pick.
@@ -5103,6 +5105,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
       model = picked.model;
       if (picked.baseUrl !== undefined) {
         baseUrl = picked.baseUrl;
+        detectAt = baseUrl;
       }
       // Offer the agent/chat choice only when no explicit flag was given. An initial prompt is
       // agent-mode only (parseShellCliFlags refuses it with --chat), and only the agent REPL reads
@@ -5118,6 +5121,10 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
       }
     } else {
       provider = providerArg;
+      // The endpoint saved for the named provider; `--base-url` wins. Without it the saved key goes to the default address.
+      baseUrl ??= savedEndpointIn(loadShellConfig(runtime.cacheDir), providerArg);
+      // Detection asks for a local model server at the address it is given: a saved one counts only when it is that server's.
+      detectAt = flags.baseUrl ?? (providerArg === "ollama" ? baseUrl : undefined);
       if (modelArg !== undefined) {
         model = modelArg;
       } else {
@@ -5125,7 +5132,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         const detected = await detectProviders({
           fetch: globalThis.fetch,
           env: process.env,
-          ...(baseUrl !== undefined ? { baseUrl } : {}),
+          ...(detectAt !== undefined ? { baseUrl: detectAt } : {}),
         });
         const match = detected.find((d) => d.name === providerArg);
         model = match?.models[0] ?? "fake-echo";
@@ -5153,7 +5160,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         ...(baseUrl === undefined ? {} : { baseUrl }),
         ...(Object.keys(initialModelParams).length > 0 ? { modelParams: initialModelParams } : {}),
       },
-      selectProviderModel: realSelectProviderModel(baseUrl, runtime.cacheDir),
+      selectProviderModel: realSelectProviderModel(detectAt, runtime.cacheDir),
     };
 
     // Resolve the mode: explicit flag wins; otherwise default to agent.
