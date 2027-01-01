@@ -256,3 +256,97 @@ test("--print: --provider ollama without --model looks for models at the saved a
   expect(run.code).toBe(0);
   expect(carriesAKey(server.seen)).toBe(false);
 }, 60_000);
+
+/** Types into a `--no-tui` shell: each answer waits for its prompt, and `pick` turns a provider's name into its number. */
+async function typeIntoShell(args: string[], proxy: string, config: Record<string, unknown>, steps: { after: string; pick?: string; say?: string }[], until: string) {
+  const { home } = scratch();
+  const cwd = join(home, "project");
+  mkdirSync(cwd);
+  mkdirSync(join(home, "data", "keryx"), { recursive: true });
+  writeFileSync(join(home, "data", "keryx", "auth.json"), JSON.stringify(config));
+  const proc = Bun.spawn([process.execPath, ...SAFE_BUN_SPAWN_ARGS, CLI, "shell", "--no-tui", "--retry-limit", "1", ...args], {
+    cwd,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "ignore",
+    timeout: 40_000,
+    env: {
+      PATH: process.env.PATH ?? "",
+      HOME: home,
+      XDG_DATA_HOME: join(home, "data"),
+      XDG_CONFIG_HOME: join(home, "config"),
+      XDG_STATE_HOME: join(home, "state"),
+      XDG_CACHE_HOME: join(home, "cache"),
+      HTTP_PROXY: proxy,
+      HTTPS_PROXY: "http://127.0.0.1:9",
+      NO_PROXY: "127.0.0.1,localhost",
+      [KEYS.openai[0]]: KEYS.openai[1],
+      [KEYS.openrouter[0]]: KEYS.openrouter[1],
+    },
+  });
+  cleanups.push(() => proc.kill());
+  const reader = proc.stdout.getReader();
+  const decoder = new TextDecoder();
+  let output = "";
+  let from = 0;
+  const waitFor = async (text: string) => {
+    while (!output.slice(from).includes(text)) {
+      const { done, value } = await reader.read();
+      if (done) throw new Error(`the shell ended before "${text}":\n${output}`);
+      output += decoder.decode(value, { stream: true });
+    }
+  };
+  for (const step of steps) {
+    await waitFor(step.after);
+    const answer = step.say ?? new RegExp(`(\\d+)\\. ${step.pick}\\n`).exec(output.slice(from))?.[1];
+    expect(answer).toBeDefined();
+    from = output.length;
+    proc.stdin.write(`${answer}\n`);
+    await proc.stdin.flush();
+  }
+  await waitFor(until);
+  proc.kill();
+  return output;
+}
+
+const PICKED = { baseUrls: { openrouter: ADDRESS } };
+
+test("--no-tui: a provider picked from the list is called at the address saved for it", async () => {
+  const server = listen();
+  const output = await typeIntoShell(["--agent"], server.url, PICKED, [
+    { after: "fake\n", pick: "openrouter" },
+    { after: "  1. ", say: "1" },
+    { after: "/help for commands", say: "say hi" },
+  ], "[error]");
+  expect(output).toContain(`(${ADDRESS})`);
+  const called = server.seen.filter((request) => request.text.includes(KEYS.openrouter[1]));
+  expect(called.map((request) => request.path)).toContain("/v1/chat/completions");
+  expect(called.every((request) => request.text.startsWith(ADDRESS))).toBe(true);
+}, 60_000);
+
+test("--no-tui: a provider picked with /connect in a chat is called at the address saved for it", async () => {
+  const server = listen();
+  await typeIntoShell(["--chat", "--provider", "openai", "--model", "some-model"], server.url, PICKED, [
+    { after: "/help for commands", say: "/connect" },
+    { after: "fake\n", pick: "openrouter" },
+    { after: "  1. ", say: "1" },
+    { after: "", say: "say hi" },
+  ], "[error]");
+  const called = server.seen.filter((request) => request.text.includes(KEYS.openrouter[1]));
+  expect(called.map((request) => request.path)).toContain("/v1/chat/completions");
+  expect(called.every((request) => request.text.startsWith(ADDRESS))).toBe(true);
+}, 60_000);
+
+test("--no-tui: another model picked with /models stays at --base-url, not at the saved address", async () => {
+  const server = listen();
+  const flag = "http://flag.example.invalid:11434";
+  await typeIntoShell(["--chat", "--provider", "openrouter", "--model", "some-model", "--base-url", flag], server.url, PICKED, [
+    { after: "/help for commands", say: "/models" },
+    { after: "openrouter\n", say: "1" },
+    { after: "  1. ", say: "1" },
+    { after: "", say: "say hi" },
+  ], "[error]");
+  const called = server.seen.filter((request) => request.text.includes(KEYS.openrouter[1]));
+  expect(called.map((request) => request.path)).toContain("/v1/chat/completions");
+  expect(called.every((request) => request.text.startsWith(flag))).toBe(true);
+}, 60_000);
