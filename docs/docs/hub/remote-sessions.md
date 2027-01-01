@@ -15,7 +15,8 @@ It is not a remote shell and not a runner for Codex, Claude or OpenCode: the nat
 2. Choose the **Machine**, **Checkout** and **Agent profile**, give it a **Title**
    and click **Create session**. Machines that are offline, revoked or waiting
    for recovery, checkouts that are busy, and profiles that are not
-   ready cannot be selected. The Hub never picks the first online machine for you.
+   ready cannot be selected. For a checkout that cannot be used, the form shows
+   the [reason](machines.md#2-allow-a-checkout-and-a-profile). The Hub never picks the first online machine for you.
 3. Open the session and click **Claim control**. Only the tab that holds control
    can send commands; every other tab is an observer. The tab renews control while
    it stays open, and **Release control** gives it up.

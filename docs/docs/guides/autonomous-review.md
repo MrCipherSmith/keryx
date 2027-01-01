@@ -146,7 +146,8 @@ flags belong to a review only.
 
 A scheduled review is a normal schedule with an OS timer, and it is covered by the same
 confirmation as any other: the pull request, the profile and the budgets are part of what you
-confirmed, so changing one needs a new `add`. Each fire runs `keryx trigger run --schedule
+confirmed. Change one with `keryx schedule edit pr-123` and the flags to change; it shows a card
+with what changes and asks again. Each fire runs `keryx trigger run --schedule
 pr-123`, which starts `keryx review run --autonomous` for that pull request. Then:
 
 - a fire on a head that was already reviewed to the end reuses the finished review;

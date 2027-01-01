@@ -13,7 +13,10 @@ keryx shell --provider ollama --model llama3.1:latest \
 ```
 
 `-p` is the short form. Name the provider and the model in a script: without a saved
-choice the shell asks for them and there is nobody to answer.
+choice the shell asks for them and there is nobody to answer. A key saved in keryx
+works here as in the full shell. If you saved another server address for the provider,
+add it with `--base-url`: together with `--provider` and `--model` the saved address is
+not used, and the key goes to the provider's default one.
 
 The answer goes to standard output, together with the start banner and the tool
 lines. To read the result with a program, use the [events file](#read-the-result).

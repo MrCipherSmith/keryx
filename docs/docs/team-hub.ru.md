@@ -21,7 +21,7 @@ Team Hub — общий сервер команды для Keryx. В нём хр
 | Хранить копии сессий в Hub и продолжать их на другой машине | [Session sync](hub/session-sync.md) |
 | Отвечать на одобрения из бота или другого продукта | [Answer a remote approval](guides/answer-remote-approvals.md) |
 | Управлять `keryx serve` из бота или зеркалировать shell в Telegram | [Drive keryx from a bot](guides/drive-keryx-remotely.md) |
-| Поделиться сессией Desktop с Hub | [Keryx for macOS](desktop-app.md) |
+| Поделиться сессией Desktop с Hub | [Work in a session](desktop/sessions.md) |
 | Найти команду или флаг | [CLI reference](cli-reference.md) |
 
 Удалённые сессии — бета. Что ещё не проверено, перечислено в [Limitations](limitations.md).
@@ -193,7 +193,16 @@ sequenceDiagram
 **Статусы.** Карточка в **Machines** показывает «в сети», «не в сети», «отозвана» или
 «ждёт восстановления», а также checkout, HEAD, наличие изменений и готовность каждого
 профиля. Если профиль не готов, указана причина: `provider-setup`, `local-policy`,
-`containment-missing`, `adapter-unsupported` или `checkout-unavailable`.
+`containment-missing`, `adapter-unsupported`, `checkout-too-large` (больше 50 000 файлов
+или 2 ГиБ, без игнорируемых), `checkout-git-operation` (не закончена операция Git),
+`checkout-unsupported-files` или `checkout-unavailable`. Ту же причину показывает форма
+**New session**.
+
+**Модель.** Сессии из Hub используют модель, выбранную на машине последней, в
+`keryx shell` или в Keryx Desktop. Отдельное разрешение для неё не нужно: работающий
+`keryx serve` подхватывает смену примерно за минуту. Checkout с открытой сессией Hub
+сохраняет свою модель, пока сессия не закрыта. Другие модели того же провайдера
+разрешает `configure --models`.
 
 **Отзыв, unpair, повторная привязка.**
 
