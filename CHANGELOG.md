@@ -11,6 +11,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Fixed
 
+- keryx tells the model the git branch as `git branch: <name>`, not `tree: <name>`. A small model read the old line as a folder and looked for files in `lab/demo/` on the branch `lab/demo`.
 - `keryx shell` and `keryx acp` with `--provider` and `--model` call the provider at the server address you saved for it, also with `--print`. Until now the saved address was ignored, and your key went to the provider's default address. `--base-url` still wins.
 - `keryx shell --no-tui` calls a provider you pick from the list, at the start or with `/connect` and `/models` in a chat, at the server address you saved for it, as the full-screen shell does. Its model list comes from there too.
 - In Keryx Desktop, a scheduled task opened from a chat starts with the 30-minute limit of a project session or of work on code, not with 10 minutes.
