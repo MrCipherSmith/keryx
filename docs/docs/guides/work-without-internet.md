@@ -72,7 +72,7 @@ You can go on in the lab and run `keryx lab changes` again. It asks before it wr
 ```bash
 keryx lab down                 # stop; the copy and the models stay
 keryx lab up                   # go on with the same copy, no internet needed
-keryx lab down --delete-work   # delete the copy; asks first if work is not taken
+keryx lab down --delete-work   # delete the copy; asks first, and names work you did not take
 ```
 
 The lab keeps the commit it was made from. To give it newer commits of your project, take the work, delete the copy and start again.
@@ -116,11 +116,11 @@ No problems found.
 
 What goes in and out:
 
-| | |
+| Direction | What passes |
 |---|---|
 | Into the lab | The last commit of the project with its history. Uncommitted changes and files outside git, such as `.env`, stay out. |
 | Out of the lab | Only commits, and only when you run `keryx lab changes`. |
-| To the internet, before the lab starts | The names of the packages, the model and the tools. With `--with-deps`, the package manifests without scripts, the lock file and patches, and only to the servers you were shown. |
+| To the internet, before the lab starts | Requests for the model and the tools. With `--with-deps`, also requests for the packages, only to the servers you were shown. The container that makes them has the package manifests without scripts, the lock file and patches, and none of your code. |
 
 An agent cannot start, open or empty a lab: those commands work only in a terminal of a person.
 
