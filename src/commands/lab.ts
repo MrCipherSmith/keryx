@@ -5,8 +5,8 @@
 
 import { createInterface } from "node:readline/promises";
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync } from "node:fs";
-import { totalmem } from "node:os";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync } from "node:fs";
+import { freemem, tmpdir, totalmem } from "node:os";
 import path from "node:path";
 import { optionValue, rejectUnknownFlags } from "../lib/args";
 import { readConfigFile } from "../lib/config-dir";
@@ -19,7 +19,7 @@ import { ENGINE_IMAGE, ENGINE_IMAGE_BYTES, ENGINE_MAC, MODEL_PORT, newModelKey, 
 import { LAB_EXIT, LabError } from "../lab/errors";
 import { hostEngineReady, hostVariantProblem, relayLog, runRelay, startRelayProcess, stopRelay, unpackHostEngine } from "../lab/host-engine";
 import { buildImage, describeImage, hasImage, labAsset, type LabImage } from "../lab/image";
-import { addLocalModel, download, removeDownloads, gigabytes, listModels, MIN_CONTEXT, modelMemory, parseCatalog, requireSpace, sha256File, type LabModel } from "../lab/models";
+import { addLocalModel, download, removeDownloads, gigabytes, listModels, MIN_CONTEXT, modelDownloads, modelMemory, parseCatalog, requireSpace, sha256File, type LabModel } from "../lab/models";
 import { startGate } from "../lab/mux";
 import { Git, importProject, landWork, readProject, readWork, summarizeWork, takeWork } from "../lab/project";
 import { LAB_NAME, LabStore, type LabState } from "../lab/state";
@@ -130,10 +130,18 @@ async function requireRunning(context: Context, name: string): Promise<void> {
   if ((await context.docker.containers({ name, role: "keryx", running: true })).length === 0) throw new LabError(`The lab ${name} is not running. Start it with \`keryx lab up\`.`);
 }
 
-/** Memory a model may take, for each place it can run in. */
-export function memoryBudget(modelOn: "container" | "host", engine: Pick<EngineInfo, "memoryBytes">, total: number): number {
+/** Memory a model may take, for each place it can run in. `free` is what this computer could give away now, where keryx can tell. */
+export function memoryBudget(modelOn: "container" | "host", engine: Pick<EngineInfo, "memoryBytes">, total: number, free = Infinity): number {
   // Docker on a Mac is a virtual machine with its own memory, which the model outside it cannot use.
-  return modelOn === "host" ? total - engine.memoryBytes - MAC_MEMORY : engine.memoryBytes - LAB_MEMORY;
+  return modelOn === "host" ? total - engine.memoryBytes - MAC_MEMORY : Math.min(engine.memoryBytes, free) - LAB_MEMORY;
+}
+
+/** What is left for one more model. Labs that run already count as if they used all they may take. */
+async function memoryLeft(context: Context, modelOn: "container" | "host", engine: EngineInfo): Promise<number> {
+  // Only Docker right on this Linux shares the memory of the computer; in a virtual machine the number says nothing.
+  const shared = process.platform === "linux" && Math.abs(engine.memoryBytes - totalmem()) < totalmem() / 20;
+  const used = await memoryInUse(context, modelOn);
+  return Math.min(memoryBudget(modelOn, engine, totalmem()) - used, memoryBudget(modelOn, engine, totalmem(), shared ? freemem() : undefined));
 }
 
 function modelLine(model: LabModel): string {
@@ -154,13 +162,13 @@ async function memoryInUse(context: Context, modelOn: "container" | "host"): Pro
     const state = context.store.read(name);
     if (state?.modelOn !== modelOn || (await context.docker.containers({ name, role: "model", running: true })).length === 0) continue;
     const model = listModels(context.catalog, context.store).find((one) => one.sha256 === state.model.sha256);
-    used += (model === undefined ? 0 : modelMemory(model)) + state.cacheMib * 1024 * 1024 + (modelOn === "container" ? LAB_MEMORY : 0);
+    used += (state.memoryBytes ?? (model === undefined ? 0 : modelMemory(model))) + state.cacheMib * 1024 * 1024 + (modelOn === "container" ? LAB_MEMORY : 0);
   }
   return used;
 }
 
 async function chooseModel(context: Context, args: string[], modelOn: "container" | "host", engine: EngineInfo, previous: string | undefined): Promise<LabModel> {
-  const budget = memoryBudget(modelOn, engine, totalmem()) - (await memoryInUse(context, modelOn));
+  const budget = await memoryLeft(context, modelOn, engine);
   const models = listModels(context.catalog, context.store, budget).filter((model) => modelOn === "container" || model.source === "catalog");
   const asked = optionValue(args, "--model");
   if (asked !== undefined) {
@@ -231,26 +239,42 @@ async function missingParts(context: Context, image: LabImage, model: LabModel, 
 
 async function fetchParts(context: Context, image: LabImage, model: LabModel, missing: Missing): Promise<void> {
   const { docker, store } = context;
-  if (missing.model) requireSpace(store.dir("models"), model.sizeBytes, `the model ${model.id}`);
+  const wanted = missing.model ? modelDownloads(model, store).filter((one) => !existsSync(one.target)) : [];
+  if (missing.model) requireSpace(store.dir("models"), wanted.reduce((sum, one) => sum + one.item.sizeBytes, 0), `the model ${model.id}`);
   await withLabsStopped(context, async () => {
     if (missing.keryxImage) await ensureImage(context, image);
     if (missing.engineImage) {
-      const pulled = await docker.raw(["pull", context.deps.engineImage ?? ENGINE_IMAGE], { inherit: true });
-      if (pulled.code !== 0) throw new LabError("The llama.cpp image was not downloaded; Docker says why above.", LAB_EXIT.checkFailed);
+      const pulled = await pullPublic(docker, context.deps.engineImage ?? ENGINE_IMAGE);
+      if (!pulled) throw new LabError("The llama.cpp image was not downloaded; Docker says why above.", LAB_EXIT.checkFailed);
     }
     if (missing.macEngine) {
       const archive = path.join(store.dir("engine"), `${ENGINE_MAC.sha256}.tar.gz`);
       await download(docker, store, image.tag, ENGINE_MAC, archive);
       try { await unpackHostEngine(store, archive); } finally { rmSync(archive, { force: true }); }
     }
-    if (missing.model) await download(docker, store, image.tag, { label: model.id, url: model.url!, sizeBytes: model.sizeBytes, sha256: model.sha256 }, store.modelFile(model.sha256));
+    for (const one of wanted) await download(docker, store, image.tag, one.item, one.target);
   });
+}
+
+/** Pull a public image. A login saved for its registry long ago makes the registry refuse even that, so one more try goes without it. */
+export async function pullPublic(docker: Docker, image: string): Promise<boolean> {
+  if ((await docker.raw(["pull", image], { inherit: true })).code === 0) return true;
+  say("Trying once more without the logins saved in Docker ...");
+  const endpoint = process.env.DOCKER_HOST || (await docker.raw(["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"])).stdout.trim();
+  const empty = mkdtempSync(path.join(tmpdir(), "keryx-lab-docker-"));
+  try {
+    return (await docker.raw(["--config", empty, ...(endpoint === "" ? [] : ["--host", endpoint]), "pull", image], { inherit: true })).code === 0;
+  } finally {
+    rmSync(empty, { recursive: true, force: true });
+  }
 }
 
 /** Files keryx reads inside the lab: the model as the only provider. The operator's own settings are not copied. */
 async function seedHome(context: Context, image: string, name: string, state: LabState, key: string): Promise<void> {
   const provider = {
     name: "lab", label: "Lab model", baseUrl: `http://model:${MODEL_PORT}`, apiKey: key, requiresApiKey: false, models: [state.model.id],
+    // llama-server counts the tokens of a streamed answer only when it is asked to.
+    reasoning: { requestParams: { stream_options: { include_usage: true } } },
   };
   const input = JSON.stringify({ providers: { schemaVersion: 1, providers: { lab: provider } }, config: { provider: "lab", model: state.model.id } });
   // What the operator set inside the lab stays; only the provider and the model follow `lab up`.
@@ -369,7 +393,7 @@ async function up(context: Context, args: string[]): Promise<number> {
     say("To download. Your project takes no part in it:");
     missing.lines.forEach((line) => say(line));
   }
-  say("The isolation check calls 1.1.1.1 and example.com for a few seconds from an ordinary container, without project data.");
+  say("The isolation check calls 1.1.1.1, 8.8.8.8 and example.com for a few seconds from an ordinary container, without project data.");
   if (!takeFlag(args, "--yes") && !(await context.confirm("Continue?"))) return LAB_EXIT.refused;
   if (missing.lines.length > 0) await fetchParts(context, image, model, missing);
 
@@ -400,8 +424,8 @@ async function up(context: Context, args: string[]): Promise<number> {
   const state: LabState = {
     schemaVersion: 1, name, project: project.root, base: fresh ? project.head : before!.base,
     ...(fresh || before?.taken === undefined ? {} : { taken: before.taken }),
-    model: { id: model.id, sha256: model.sha256, contextTokens: model.contextTokens ?? MIN_CONTEXT }, modelOn,
-    cacheMib: promptCacheMib(memoryBudget(modelOn, engine, totalmem()) - (await memoryInUse(context, modelOn)), modelMemory(model)),
+    model: { id: model.id, sha256: model.sha256, ...(model.parts === undefined ? {} : { files: model.parts.length }), contextTokens: model.contextTokens ?? MIN_CONTEXT }, modelOn,
+    cacheMib: promptCacheMib(await memoryLeft(context, modelOn, engine), modelMemory(model)), memoryBytes: modelMemory(model),
   };
   store.write(state);
 
@@ -422,8 +446,8 @@ async function up(context: Context, args: string[]): Promise<number> {
       say("Giving the agent a first task ...");
       if (!(await agentTurn(context, state))) say(`The agent did not finish its first task in ${FIRST_TURN_SECONDS / 60} minutes. The lab works, but this model is slow or too weak here; \`keryx lab models\` lists others.`);
     } else {
-      // Measured on 4 cores: the first request of keryx, about 15 thousand tokens, took six minutes to read.
-      say("On the CPU the first answer in keryx takes minutes: the model reads about 15 thousand tokens before it.");
+      // Measured: 15 thousand tokens took six minutes on 4 cores, 24 thousand about ten on a busy server.
+      say("On the CPU the first answer in keryx takes minutes: the model reads 15 to 25 thousand tokens before it.");
     }
   } catch (error) {
     await stopLab(context, name);
@@ -500,7 +524,7 @@ async function models(context: Context, args: string[]): Promise<number> {
   noWords(args, []);
   // Without Docker the list still prints; it only cannot say what fits.
   const engine = await context.docker.engine().catch(() => undefined);
-  const budget = engine === undefined ? undefined : Math.max(memoryBudget("container", engine, totalmem()), hostVariantProblem() === undefined ? memoryBudget("host", engine, totalmem()) : 0);
+  const budget = engine === undefined ? undefined : Math.max(await memoryLeft(context, "container", engine), hostVariantProblem() === undefined ? await memoryLeft(context, "host", engine) : 0);
   const list = listModels(context.catalog, context.store, budget);
   if (takeFlag(args, "--json")) say(JSON.stringify({ schemaVersion: 1, models: list }, null, 2));
   else list.forEach((model) => say(modelLine(model)));
@@ -630,7 +654,7 @@ async function deleteModels(context: Context): Promise<number> {
   const files = readdirSync(dir).filter((file) => file.endsWith(".gguf"));
   const size = files.reduce((sum, file) => sum + statSync(path.join(dir, file)).size, 0);
   if (files.length === 0) { say("There are no downloaded models."); return LAB_EXIT.ok; }
-  if (!(await context.confirm(`Delete ${files.length} downloaded models, ${gigabytes(size)}?`))) return LAB_EXIT.refused;
+  if (!(await context.confirm(`Delete ${files.filter((file) => !/-of-\d{5}\.gguf$/.test(file) || file.includes("-00001-of-")).length} downloaded models, ${gigabytes(size)}?`))) return LAB_EXIT.refused;
   for (const part of ["models", "incoming"]) rmSync(store.dir(part), { recursive: true, force: true });
   say("The models are deleted.");
   return LAB_EXIT.ok;

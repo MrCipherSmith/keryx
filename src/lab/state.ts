@@ -1,5 +1,6 @@
 // What `keryx lab` keeps on the computer, all under `<keryx data>/lab`:
-//   models/<sha256>.gguf     checked models, shared by every lab, read-only
+//   models/<sha256>.gguf     checked models, shared by every lab, read-only; a model in parts has
+//                            <sha256 of part 1>-00001-of-00003.gguf and so on, the names llama.cpp looks for
 //   models/local.json        models added from a file
 //   incoming/<sha256>/       the only folder a download container can write to
 //   engine/<sha256>/         llama.cpp for the Mac, unpacked from a checked archive
@@ -13,6 +14,8 @@ import { LabError } from "./errors";
 export interface LabModelRef {
   readonly id: string;
   readonly sha256: string;
+  /** How many files the model has, when there is more than one. */
+  readonly files?: number;
   readonly contextTokens: number;
 }
 
@@ -30,6 +33,8 @@ export interface LabState {
   readonly checked?: boolean;
   /** Memory of the model server for prompts it has read before. */
   readonly cacheMib: number;
+  /** What the model itself may take. */
+  readonly memoryBytes?: number;
 }
 
 export const LAB_NAME = /^[a-z0-9](?:[a-z0-9-]{0,28}[a-z0-9])?$/;
@@ -41,6 +46,12 @@ export class LabStore {
   dir(...segments: string[]): string { return ensureKeryxSubdir(["lab", ...segments], this.dataDir); }
   envDir(name: string): string { return this.dir("envs", name); }
   modelFile(sha256: string): string { return path.join(this.dir("models"), `${sha256}.gguf`); }
+  /** Every file of a model, the one `llama-server` is given first. */
+  modelFiles(sha256: string, files = 1): string[] {
+    if (files === 1) return [this.modelFile(sha256)];
+    const number = (value: number): string => String(value).padStart(5, "0");
+    return Array.from({ length: files }, (_, index) => path.join(this.dir("models"), `${sha256}-${number(index + 1)}-of-${number(files)}.gguf`));
+  }
 
   read(name: string): LabState | undefined {
     const file = path.join(this.dataDir, "lab", "envs", name, "lab.json");
