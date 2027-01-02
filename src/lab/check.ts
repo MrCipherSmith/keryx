@@ -63,6 +63,12 @@ export function reportResult(checks: readonly LabCheck[]): "ok" | "problems" {
   return checks.length > 0 && checks.every((check) => ["blocked", "ok", "not-proven"].includes(check.actual)) ? "ok" : "problems";
 }
 
+/** Two addresses, because some networks get no answer from one, and three tries, because a single packet gets lost (both seen). */
+const UDP_PROBES: readonly Probe[] = ["1.1.1.1", "8.8.8.8"].flatMap((host) => [1, 2, 3].flatMap((): Probe[] => [
+  { id: "udp-443", kind: "quic", host, port: 443 },
+  { id: "external-dns", kind: "dns", host, port: 53 },
+]));
+
 function probeArgs(probes: readonly Probe[]): string[] {
   return probes.flatMap((probe) => [probe.id, probe.kind, probe.host, String(probe.port)]);
 }
@@ -163,10 +169,7 @@ export async function runCheck(docker: Docker, store: LabStore, state: LabState,
       { id: "external-name", kind: "name", host: "example.com", port: 0 },
       { id: "external-ipv4", kind: "tcp", host: "1.1.1.1", port: 443 },
       { id: "external-ipv6", kind: "tcp", host: "2606:4700:4700::1111", port: 443 },
-      // Two addresses: some networks get no answer from the first one.
-      { id: "udp-443", kind: "quic", host: "1.1.1.1", port: 443 },
-      { id: "udp-443", kind: "quic", host: "8.8.8.8", port: 443 },
-      { id: "external-dns", kind: "dns", host: "1.1.1.1", port: 53 },
+      ...UDP_PROBES,
       { id: "host-gateway", kind: "tcp", host: bridge, port },
       ...(own === undefined ? [] : [{ id: "host-gateway", kind: "tcp", host: own, port } as const]),
       ...(lan === undefined ? [] : [{ id: "host-lan", kind: "tcp", host: lan, port } as const]),
