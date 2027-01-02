@@ -23,6 +23,7 @@ type Dependencies = {
 /**
  * A folio is a page a model wrote, served from the Hub's own origin. `sandbox` without `allow-same-origin` gives it an
  * origin of its own, so its scripts reach no cookie, storage or API of the Hub, and nothing is loaded or sent.
+ * The policy does not stop WebRTC in any browser, nor `preconnect` links in WebKit; only an app that owns the engine can.
  * Keryx Desktop serves folios under the same policy (apps/desktop/src-tauri/src/folio.rs).
  */
 const POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'; sandbox allow-scripts";

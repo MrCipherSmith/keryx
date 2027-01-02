@@ -4,9 +4,9 @@
 //! A folio is untrusted: a model wrote it, possibly from untrusted text, and it runs scripts. It is
 //! shown in a sandboxed frame (`sandbox="allow-scripts"`) of the project view, so it has an opaque
 //! origin, no storage and no way to navigate the app. The page comes from a small HTTP server on
-//! 127.0.0.1 that adds the policy in [`POLICY`]: no request leaves the page. (WebRTC is not covered
-//! by any policy both engines honour, so this is not a guarantee against a page built to leak its
-//! own text.)
+//! 127.0.0.1 that adds the policy in [`POLICY`]: no request leaves the page. The policy does
+//! not cover WebRTC in any engine, nor `preconnect` links in WebKit, so the engine is told too: the
+//! project view before a folio opens ([`webkit::isolate`]), and the Chrome that prints ([`print_pdf`]).
 //!
 //! It is HTTP and not a Tauri URI scheme on purpose: Tauri counts every registered scheme as the
 //! app's own origin, which may call commands. An `http` origin no capability names may not.
@@ -15,6 +15,7 @@ use crate::chromium::{engine, launch::Chromium, page::Browser};
 use crate::files::{self, FileContent};
 use crate::panels::PanelRoots;
 use crate::ssh_workspace::RemoteProject;
+use crate::webkit;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -185,6 +186,10 @@ impl PageServer {
         Ok(PageServer { port, pages })
     }
 
+    fn origin(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
     /// The address of `html` for project view `view`. Unchanged content keeps its address, so the
     /// frame that shows it is not reloaded; new content gets a new one and the old one ends.
     pub fn publish(&self, view: &str, path: &str, html: String) -> Result<String, String> {
@@ -201,7 +206,7 @@ impl PageServer {
                 fresh
             }
         };
-        Ok(format!("http://127.0.0.1:{}/{token}/", self.port))
+        Ok(format!("{}/{token}/", self.origin()))
     }
 
     pub fn forget(&self, view: &str) {
@@ -289,9 +294,16 @@ pub fn print_pdf(chrome: &Path, html: String) -> Result<Vec<u8>, String> {
     let url = server.publish("print", "", html)?;
     // Every connection but the folio's own, loopback ones included, ends at the page server as a
     // proxy, which has nothing for it. That covers what Chrome opens ahead of a request.
-    let proxy = format!("--proxy-server=http://127.0.0.1:{}", server.port);
+    let proxy = format!("--proxy-server={}", server.origin());
     let bypass = format!("--proxy-bypass-list=<-loopback>;127.0.0.1:{}", server.port);
-    let offline = [proxy.as_str(), bypass.as_str(), "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--use-mock-keychain"];
+    // Chrome reads the first WebRTC flag, its headless shell the second.
+    let offline = [
+        proxy.as_str(),
+        bypass.as_str(),
+        "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        "--use-mock-keychain",
+    ];
     let (browser, cdp) = Chromium::launch_with_args(chrome, profile.path(), true, &offline, START_TIMEOUT)?;
     let printed = (|| {
         let page = Browser::new(cdp.clone()).open_page()?;
@@ -360,12 +372,19 @@ pub async fn folio_list(app: AppHandle, roots: State<'_, PanelRoots>, view: Webv
     tauri::async_runtime::spawn_blocking(move || list_folios(&root)).await.map_err(|e| e.to_string())
 }
 
-/// The address the panel's frame loads for one folio.
+/// The address the panel's frame loads for one folio. There is none until the view is
+/// kept off the network.
 #[tauri::command]
 pub async fn folio_open(app: AppHandle, view: Webview, cwd: String, path: String) -> Result<OpenFolio, String> {
     let (path, html) = read_folio(&app, &view, &cwd, &path).await?;
     let title = title_of(&path, &html);
-    Ok(OpenFolio { url: server()?.publish(view.label(), &path, html)?, title })
+    let server = server()?;
+    let shown_in = view.clone();
+    tauri::async_runtime::spawn_blocking(move || webkit::isolate(&shown_in, &server.origin()))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("Could not isolate the folio from the network: {e}"))?;
+    Ok(OpenFolio { url: server.publish(view.label(), &path, html)?, title })
 }
 
 /// Save a folio where the user says, as it is or printed to PDF. Returns the saved path, or `None`

@@ -15,7 +15,7 @@
 // (see `consolidateAnchors`), and this module finds that block again.
 
 import type { NormalizedMessage } from "../harness/provider/types";
-import { renderAnchorsBlock, type SlateAnchors } from "./slate";
+import { BRANCH_LABEL, renderAnchorsBlock, type SlateAnchors } from "./slate";
 
 const FULL_HEADER = "Anchors:";
 const DELTA_HEADER = "Anchors update:";
@@ -24,6 +24,7 @@ const MAX_CONSOLIDATED_TOUCHED = 60;
 
 type HeadKey = "root" | "tree" | "runtime";
 const HEAD_KEYS: readonly HeadKey[] = ["root", "tree", "runtime"];
+const HEAD_LABELS: Readonly<Record<HeadKey, string>> = { root: "root", tree: BRANCH_LABEL, runtime: "runtime" };
 
 export interface AnchorsState {
   head: Partial<Record<HeadKey, string>>;
@@ -47,9 +48,12 @@ export function isAnchorsContent(content: string): boolean {
 
 function applyHeadLine(state: AnchorsState, line: string): boolean {
   for (const key of HEAD_KEYS) {
-    if (line.startsWith(`${key}: `)) {
-      state.head[key] = line.slice(key.length + 2);
-      return true;
+    // The key itself is how every label was written once: a session saved then still says `tree: main`.
+    for (const label of [HEAD_LABELS[key], key]) {
+      if (line.startsWith(`${label}: `)) {
+        state.head[key] = line.slice(label.length + 2);
+        return true;
+      }
     }
   }
   return false;
@@ -115,7 +119,7 @@ function renderState(state: AnchorsState): string {
   for (const key of HEAD_KEYS) {
     const value = state.head[key];
     if (value !== undefined) {
-      lines.push(`${key}: ${value}`);
+      lines.push(`${HEAD_LABELS[key]}: ${value}`);
     }
   }
   if (state.touched.length > 0) {
@@ -159,7 +163,7 @@ export function anchorsAnnouncement(
   for (const key of HEAD_KEYS) {
     const value = next.head[key];
     if (value !== undefined && value !== announced.head[key]) {
-      lines.push(`${key}: ${value}`);
+      lines.push(`${HEAD_LABELS[key]}: ${value}`);
     }
   }
   for (const entry of next.touched) {

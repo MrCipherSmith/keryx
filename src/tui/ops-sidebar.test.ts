@@ -27,6 +27,7 @@ import {
   mountChrome,
   settle,
   textOf,
+  until,
   writeReport,
   writeTriggers,
   type MountedChrome,
@@ -285,7 +286,8 @@ otuiTest("AC8: keyboard only — composer `/governance` → r reaches a new repo
     expect(h.chrome.isBusy()).toBe(false);
     await typeCommand(h, "/governance");
     expect(routed.handled).toEqual(["/governance"]);
-    for (let i = 0; i < 20 && ops.openModals().governance === undefined; i += 1) await settle(h, 1);
+    // The modal opens after a file read, so wait on the state, not on a number of rounds.
+    await until(h, () => ops.openModals().governance !== undefined);
     const modal = ops.openModals().governance;
     expect(modal).toBeDefined();
     await modal!.ready;

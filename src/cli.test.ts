@@ -88,6 +88,17 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
   // `help` — one USAGE_BODY line per subcommand (it has four: install,
   // uninstall, doctor, matrix) plus one Commands: summary row.
   const NEW_LINES = [
+    // `keryx lab`: the Docker environment without internet.
+    "  keryx lab up [--project <dir>] [--model <id>] [--model-on container|host] [--name <name>] [--yes]\n",
+    "                                               Work without internet: keryx and a copy of this project in Docker, with a local model\n",
+    "  keryx lab pull <id> | --file <path.gguf>     Download and check a model for the lab, or add your own file\n",
+    "  keryx lab models [--json]                    Models for the lab: size, memory, what is downloaded\n",
+    "  keryx lab shell [--name <name>]              Open keryx shell in a running lab\n",
+    "  keryx lab check [--name <name>] [--json]     Look for a way out of the lab and ask the model for a tool call\n",
+    "  keryx lab changes [--name <name>]            Bring the commits of the lab to the branch lab/<name>\n",
+    "  keryx lab down [--name <name>] [--delete-work] [--delete-models]\n",
+    "                                               Stop the lab; its copy of the project and the models stay unless deleted\n",
+    "  lab       A Docker environment without internet: a copy of the project, a local model, isolation checks\n",
     "  keryx flow init --draft <name>\n",
     "  keryx flow draft <list|show|look|apply|check|render>\n",
     "  keryx help [group|command]                   Grouped command help by task (--help/-h keep this flat usage)\n",

@@ -69,7 +69,7 @@ The tunnel and the edge that ship with the release already let exactly this shap
 
 ## What the Hub guarantees, and what it does not
 
-- The page runs isolated. Its scripts reach no cookie, no storage and no Hub API, and it loads nothing from the network.
+- The page runs isolated. Its scripts reach no cookie, no storage and no Hub API, and it loads nothing from the network. This is not a guarantee against a page written to send its own content away: browsers let such a page open WebRTC connections, and Safari also connections from `preconnect` links.
 - Agent keys can neither read nor publish folios.
 - An operator can delete any folio. Of a private one they see the owner, the size and the date, not the title or the page. This exists because a project that holds a folio cannot be deleted, and its owner may have left.
 - Whoever runs the Hub can read every folio, private ones included.

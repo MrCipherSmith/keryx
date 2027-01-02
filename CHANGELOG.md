@@ -8,10 +8,12 @@ All notable changes to `keryx` are documented here. The format follows
 ### Added
 
 - The agent has an `edit_file` tool: it replaces an old text with a new text in one file, without line numbers. Small models get this right far more often than a diff. It is approved, shown and limited exactly as `apply_patch`, and a session without `apply_patch` does not have it.
+- `keryx lab up` starts a working environment without internet in Docker: keryx, a copy of the project's last commit and a local model it downloads for you. It looks for a way out before it lets you in. `keryx lab changes` brings the agent's commits back as a separate branch. On a Mac with Apple silicon the model runs beside Docker on the GPU, in a sandbox without internet; elsewhere it runs on the CPU, which is slow for real work. Docker Engine 28 or newer is needed.
 
 ### Fixed
 
 - `apply_patch` accepts a patch whose `@@` headers state the wrong number of lines: keryx corrects the numbers before you approve it. A rejected patch says what to do next, for example that the file it creates already exists.
+- keryx tells the model the git branch as `git branch: <name>`, not `tree: <name>`. A small model read the old line as a folder and looked for files in `lab/demo/` on the branch `lab/demo`.
 - `keryx shell` and `keryx acp` with `--provider` and `--model` call the provider at the server address you saved for it, also with `--print`. Until now the saved address was ignored, and your key went to the provider's default address. `--base-url` still wins.
 - `keryx shell --no-tui` calls a provider you pick from the list, at the start or with `/connect` and `/models` in a chat, at the server address you saved for it, as the full-screen shell does. Its model list comes from there too.
 - In Keryx Desktop, a scheduled task opened from a chat starts with the 30-minute limit of a project session or of work on code, not with 10 minutes.
@@ -19,6 +21,10 @@ All notable changes to `keryx` are documented here. The format follows
 - A turn no longer ends silently when the model sends an empty reply, only reasoning, a tool call typed as text, or "now I will run the tests:" without a call. keryx asks it to go on, at most twice a turn, and then says that the task may not be finished.
 - A tool call with broken JSON does not run, and the model is told that the JSON is broken. Until now it could run with empty arguments. An extra comma, a raw line break inside a string, and a number or `true`/`false` sent as text are corrected.
 - A wrong tool name is answered with the closest one. In a session with a short tool list, keryx no longer tells the model to call tools it does not have.
+
+### Security
+
+- In Keryx Desktop, a folio can no longer send its content out of the app. Its rules already refused ordinary requests, but a page written for it could still use WebRTC, also while it was printed to PDF, or open a connection with a `preconnect` link. Pages on the Team Hub open in your own browser, where these two ways stay open.
 
 ## [1.3.0] - 2026-12-31
 

@@ -552,6 +552,12 @@ const READ_EXEMPTIONS: ReadonlyArray<Exemption> = [
     calls: ["readFileSync(", "readSync("],
   },
   {
+    file: "lab/state.ts",
+    reason:
+      "names()' readdirSync lists the labs of `keryx lab` by folder name and reads no file contents, so no bound applies to it; every file read in this module is NOT excused and goes through the bounded helpers",
+    calls: ["readdirSync("],
+  },
+  {
     file: "session/store.ts",
     reason:
       "readdirSync enumerates session directories and reads no file contents, so no bound applies to it; the file reads in this module are NOT excused and go through the bounded helpers",
