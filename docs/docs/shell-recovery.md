@@ -38,6 +38,10 @@ when to try again. Stopping the turn ends the wait at once.
 In both, OpenAI's exact "servers are currently overloaded" 403 is retried at most
 three times per model round.
 
+A model server on your computer or private network that takes a request and then
+sends nothing until the wait limit (20 minutes, or `KERYX_MODEL_SILENCE_TIMEOUT`
+seconds) is tried once more. If it stays silent, the turn ends and says what to check.
+
 ## History, tools and usage
 
 Each attempt uses the last completed model round's history. Streamed text and

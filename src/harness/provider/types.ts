@@ -86,6 +86,8 @@ export interface NormalizedError {
     incompleteStream?: boolean;
     /** The model may have run, and been charged, although the attempt failed: it timed out, or ended unfinished. */
     maybeBilled?: boolean;
+    /** A local server accepted the request and then sent nothing until the wait limit: it hangs, and retries will too. */
+    serverSilent?: boolean;
     /** Exact OpenAI HTTP 403 overload response; interactive recovery is bounded. */
     transientOverload403?: boolean;
     /** Confirmed HTTP/provider model-not-found response; safe routing may choose another pair. */

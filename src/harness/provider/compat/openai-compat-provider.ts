@@ -143,15 +143,21 @@ export interface OpenAiCompatProviderDeps {
   readonly grant?: OpenAiCompatCapabilityGrant;
   readonly clock?: () => number;
   /**
+   * Deadline (ms) for the response headers. Many local servers send them only with the first token, after they
+   * have read the whole prompt. Defaults to {@link DEFAULT_HEADERS_TIMEOUT_MS}, or {@link LOCAL_SILENCE_TIMEOUT_MS}
+   * for a server on this computer or the private network, as the two below do.
+   */
+  readonly headersTimeoutMs?: number;
+  /**
    * Deadline (ms) for the first stream byte to arrive after the response
    * headers resolve. Guards a connection the gateway accepted but never
-   * started answering. Defaults to {@link DEFAULT_STREAM_TIMEOUT_MS} (120s).
+   * started answering. Defaults to {@link DEFAULT_STREAM_TIMEOUT_MS} (120s); longer for a local server.
    */
   readonly firstByteTimeoutMs?: number;
   /**
    * Deadline (ms) between successive stream chunks once the first byte has
    * arrived. Guards a connection that started answering and then stalled.
-   * Defaults to {@link DEFAULT_STREAM_TIMEOUT_MS} (120s).
+   * Defaults to {@link DEFAULT_STREAM_TIMEOUT_MS} (120s); longer for a local server.
    */
   readonly idleTimeoutMs?: number;
 }
@@ -364,6 +370,14 @@ const MAX_ERROR_REASON_CHARS = 300;
 
 /** Default first-byte / idle stream deadline (flow 268 T5), overridable via {@link OpenAiCompatProviderDeps}. */
 const DEFAULT_STREAM_TIMEOUT_MS = 120_000;
+/** A reasoning model behind a gateway may think for minutes before the headers; past this the connection is dead. */
+const DEFAULT_HEADERS_TIMEOUT_MS = 10 * 60_000;
+/**
+ * How long a local server may send nothing. Silence is normal there: reading a long prompt takes minutes without a
+ * GPU, and Ollama holds a tool call back until the model has written all of it (measured: 186 s of silence inside
+ * a healthy 205 s reply, at 6 tokens a second).
+ */
+export const LOCAL_SILENCE_TIMEOUT_MS = 20 * 60_000;
 
 /** Sentinel returned by {@link raceReadAgainstDeadline} when the deadline elapses first. */
 const READ_TIMED_OUT = Symbol("compat-read-timed-out");
@@ -625,6 +639,9 @@ export class OpenAiCompatEngine implements ProviderPort {
       timeoutTimer = setTimeout(() => timeoutController?.abort(), opts.timeoutMs);
       signal = timeoutController.signal;
     }
+    // Ends the connection itself: at the headers deadline, and when the reader stops half way through the answer.
+    // Without the second a local server goes on generating, and the next request waits behind it.
+    const attempt = new AbortController();
     const cleanupTimeout = (): void => {
       if (timeoutTimer !== undefined) {
         clearTimeout(timeoutTimer);
@@ -793,12 +810,28 @@ export class OpenAiCompatEngine implements ProviderPort {
       ...(signal !== undefined ? { signal } : {}),
     };
 
+    const localServer = isLoopbackHost(host) || isPrivateLanHost(host);
+    const headersTimeoutMs = this.deps.headersTimeoutMs ?? (localServer ? LOCAL_SILENCE_TIMEOUT_MS : DEFAULT_HEADERS_TIMEOUT_MS);
+    const streamTimeoutMs = localServer ? LOCAL_SILENCE_TIMEOUT_MS : DEFAULT_STREAM_TIMEOUT_MS;
+    const headersTimer = setTimeout(() => attempt.abort(), headersTimeoutMs);
     let response: Response;
     try {
-      response = await this.deps.fetch(url, init);
+      response = await this.deps.fetch(url, {
+        ...init,
+        signal: signal === undefined ? attempt.signal : AbortSignal.any([signal, attempt.signal]),
+      });
     } catch (cause) {
       if (signal?.aborted === true) {
         yield errorEvent({ kind: "cancelled", retryable: retryableFor("cancelled", false), message: "attempt cancelled" });
+        return;
+      }
+      if (attempt.signal.aborted) {
+        yield errorEvent({
+          kind: "unavailable",
+          retryable: retryableFor("unavailable", true),
+          message: `${this.label} request timed out waiting for the response to start (limit ${headersTimeoutMs}ms)`,
+          detail: { maybeBilled: true, ...(localServer ? { serverSilent: true } : {}) },
+        });
         return;
       }
       yield errorEvent({
@@ -807,6 +840,8 @@ export class OpenAiCompatEngine implements ProviderPort {
         message: `network request to the ${this.label} API failed: ${String(cause)}`,
       });
       return;
+    } finally {
+      clearTimeout(headersTimer);
     }
 
     const openRouterCharge = URL.canParse(url) && new URL(url).origin === "https://openrouter.ai" &&
@@ -865,8 +900,8 @@ export class OpenAiCompatEngine implements ProviderPort {
       return;
     }
 
-    const firstByteTimeoutMs = this.deps.firstByteTimeoutMs ?? DEFAULT_STREAM_TIMEOUT_MS;
-    const idleTimeoutMs = this.deps.idleTimeoutMs ?? DEFAULT_STREAM_TIMEOUT_MS;
+    const firstByteTimeoutMs = this.deps.firstByteTimeoutMs ?? streamTimeoutMs;
+    const idleTimeoutMs = this.deps.idleTimeoutMs ?? streamTimeoutMs;
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     const parser = new AnthropicSSEParser();
@@ -1040,7 +1075,7 @@ export class OpenAiCompatEngine implements ProviderPort {
           message: `${this.label} stream timed out waiting for ${
             receivedAnyChunk ? "the next chunk" : "the first byte"
           } (limit ${timeoutMs}ms)`,
-          detail: { maybeBilled: true },
+          detail: { maybeBilled: true, ...(localServer ? { serverSilent: true } : {}) },
         });
         return;
       }
@@ -1378,6 +1413,7 @@ export class OpenAiCompatEngine implements ProviderPort {
     }
     } finally {
       cleanupTimeout();
+      attempt.abort();
     }
   }
 }

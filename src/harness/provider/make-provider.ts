@@ -35,7 +35,7 @@ import { accountCredentialEnv, providerTypeOf } from "../../lib/provider-account
 import type { ModelCapabilityProfile } from "../routing/model-capability";
 import { resolveModelCapability } from "../routing/model-capability-resolve";
 import { AnthropicProvider } from "./anthropic/anthropic-provider";
-import { OpenAiCompatEngine, type OpenAiCompatCapabilityGrant } from "./compat/openai-compat-provider";
+import { OpenAiCompatEngine, type OpenAiCompatCapabilityGrant, type OpenAiCompatProviderDeps } from "./compat/openai-compat-provider";
 import { FakeProvider } from "./fake-provider";
 import { storeProfileResolver } from "./reasoning-profile-resolver";
 import { GeminiProvider } from "./gemini/gemini-provider";
@@ -70,6 +70,18 @@ export function providerDescriptorId(name: string, configDir?: string): string |
 }
 
 /** Injected construction inputs (fetch is passed through to the network providers). */
+/** Env override (seconds) for how long an OpenAI-compatible or Ollama server may send nothing before keryx gives up on it. */
+export const ENV_MODEL_SILENCE_TIMEOUT = "KERYX_MODEL_SILENCE_TIMEOUT";
+
+/** Longer than any timer can hold is no limit worth having: the value is capped at a day. */
+function silenceTimeouts(env: Record<string, string | undefined>): Pick<OpenAiCompatProviderDeps, "headersTimeoutMs" | "firstByteTimeoutMs" | "idleTimeoutMs"> {
+  const raw = env[ENV_MODEL_SILENCE_TIMEOUT]?.trim() ?? "";
+  const seconds = /^\d+$/.test(raw) ? Number(raw) : 0;
+  if (seconds <= 0) return {};
+  const ms = Math.min(seconds, 86_400) * 1_000;
+  return { headersTimeoutMs: ms, firstByteTimeoutMs: ms, idleTimeoutMs: ms };
+}
+
 export interface MakeProviderOpts {
   fetch: typeof fetch;
   /** User-global auth directory, resolved on every subscription stream. */
@@ -227,6 +239,7 @@ function makeKeyedProvider(name: string, type: string, env: Record<string, strin
   if (type === "ollama") {
     return new OllamaProvider({
       fetch: opts.fetch,
+      ...silenceTimeouts(opts.env ?? process.env),
       // `streamUsage`: Ollama's own token count, so the context estimate follows the model's tokenizer.
       grant: { network: true, allowLoopback: true, streamUsage: true, ...(opts.baseUrl !== undefined ? { baseUrl: opts.baseUrl } : {}) },
     });
@@ -298,7 +311,7 @@ function makeKeyedProvider(name: string, type: string, env: Record<string, strin
     // read that went looking at an Ollama endpoint that was never involved. The id
     // and revision stay Ollama's (pinned by tests and keyed on elsewhere); giving
     // each provider its own is the separate naming fix recorded above.
-    return new OpenAiCompatEngine({ fetch: opts.fetch, grant }, { ...OLLAMA_COMPAT_IDENTITY, providerLabel: compat.label });
+    return new OpenAiCompatEngine({ fetch: opts.fetch, ...silenceTimeouts(opts.env ?? process.env), grant }, { ...OLLAMA_COMPAT_IDENTITY, providerLabel: compat.label });
   }
   return new FakeProvider([]);
 }

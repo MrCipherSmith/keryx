@@ -46,7 +46,7 @@ function shellTool(ran: string[]): InteractiveTool {
     },
     invoke: async (input) => {
       ran.push(String(input.command));
-      return { output: "ran", isError: false };
+      return { output: `ran #${ran.length}`, isError: false };
     },
   };
 }
@@ -359,7 +359,7 @@ for (const risk of ["write", "delegate"] as const) {
     const ran: string[] = [];
     const tool: InteractiveTool = {
       definition: { name: `test_${risk}`, description: "test", risk, inputSchema: { type: "object", properties: {} } },
-      invoke: async () => { ran.push(risk); return { output: "ran", isError: false }; },
+      invoke: async () => { ran.push(risk); return { output: `ran #${ran.length}`, isError: false }; },
     };
     const asked: Asked[] = [];
     const first = scriptedProvider([callRound("f", "fetch_page", "{}"), callRound("w", tool.definition.name, "{}"), [...okReply]]);

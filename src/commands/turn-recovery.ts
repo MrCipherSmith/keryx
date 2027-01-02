@@ -232,6 +232,135 @@ export class RepeatLedger {
   }
 }
 
+// --- a reply that goes in circles --------------------------------------------
+
+/** How much of the end of a reply is looked at, and how much new text arrives between two looks. */
+const LOOP_TAIL_CHARS = 6_000;
+const LOOP_CHECK_EVERY_CHARS = 400;
+/** One passage has to fill this much text, this many times over. Real answers do not come near either. */
+const LOOP_MIN_CHARS = 4_000;
+const LOOP_MIN_REPEATS = 8;
+const LOOP_MIN_SENTENCE_CHARS = 12;
+const LOOP_MIN_SENTENCES = 24;
+
+/** The length of the shortest passage whose repetition makes up the whole of `text`. */
+function shortestPeriod(text: string): number {
+  const border = new Int32Array(text.length);
+  for (let i = 1, k = 0; i < text.length; i += 1) {
+    while (k > 0 && text[i] !== text[k]) k = border[k - 1]!;
+    if (text[i] === text[k]) k += 1;
+    border[i] = k;
+  }
+  return text.length - (border[text.length - 1] ?? 0);
+}
+
+/** Whether the end of `text` says the same few things again and again: one passage back to back, or a few sentences in any order. */
+export function endsInLoop(text: string): boolean {
+  if (text.length < LOOP_MIN_CHARS) return false;
+  if (shortestPeriod(text.slice(-LOOP_MIN_CHARS)) <= LOOP_MIN_CHARS / LOOP_MIN_REPEATS) return true;
+  const sentences = text
+    .slice(-LOOP_TAIL_CHARS)
+    .split(/\n+|(?<=[.!?…])\s+/)
+    .slice(1, -1)
+    .map((s) => s.replace(/\s+/g, " ").trim())
+    .filter((s) => s.length >= LOOP_MIN_SENTENCE_CHARS);
+  const length = sentences.reduce((sum, s) => sum + s.length, 0);
+  return sentences.length >= LOOP_MIN_SENTENCES && length >= LOOP_MIN_CHARS * 0.75 && new Set(sentences).size * LOOP_MIN_REPEATS <= sentences.length;
+}
+
+/** Watches one stream of a reply as it arrives. */
+export class LoopWatch {
+  private tail = "";
+  private unchecked = 0;
+
+  /** True once the text goes in circles. */
+  push(delta: string): boolean {
+    this.tail = (this.tail + delta).slice(-LOOP_TAIL_CHARS);
+    this.unchecked += delta.length;
+    if (this.unchecked < LOOP_CHECK_EVERY_CHARS) return false;
+    this.unchecked = 0;
+    return endsInLoop(this.tail);
+  }
+}
+
+/** A reply stopped for going in circles, without the circles: kept whole, it would teach the model to go on with them. */
+export function withoutLoop(text: string): string {
+  const kept = text.slice(0, Math.max(0, text.length - LOOP_TAIL_CHARS) + LOOP_CHECK_EVERY_CHARS).trimEnd();
+  return `${kept}\n[the same text went on repeating and was removed]`;
+}
+
+/** The nudge after such a reply, without the control envelope. */
+export const LOOP_NUDGE =
+  "Your last reply was stopped because it repeated the same text over and over. Do not continue it. " +
+  "Take one concrete next step with a tool call, or give a short final answer.";
+
+// --- steps that bring nothing new ---------------------------------------------
+
+/** Steps in a row without anything new before the model is told, again and again at this distance. */
+export const STALE_STEPS_PER_NUDGE = 4;
+/** Steps in a row without anything new before the turn ends. */
+export const MAX_STALE_STEPS = 12;
+
+const MIN_ECHOED_ARGUMENT_CHARS = 3;
+
+/** `output` without the argument values it repeats, so "no matches for a" and "no matches for b" read the same. */
+function withoutEchoedArguments(output: string, input: string): string {
+  const read = readToolArguments(input);
+  if (!read.ok) return output;
+  return Object.values(read.value)
+    .filter((v): v is string => typeof v === "string" && v.trim().length >= MIN_ECHOED_ARGUMENT_CHARS)
+    .sort((a, b) => b.length - a.length)
+    .reduce((text, value) => text.replaceAll(value, "<argument>"), output);
+}
+
+/**
+ * Counts steps whose calls all returned what this session has already seen since its files last changed. The repeat
+ * guard above looks at one exact call; a model can also go in circles with slightly different ones, or with two that
+ * take turns.
+ */
+export class StaleSteps {
+  private readonly seen = new Set<string>();
+  private news = false;
+  private looked = false;
+  private count = 0;
+
+  /** One finished call of the current step that can only tell the model something. */
+  recordLook(name: string, input: string, output: string, isError: boolean): void {
+    this.looked = true;
+    const key = `${name}\0${resultFingerprint(withoutEchoedArguments(output, input), isError)}`;
+    if (this.seen.has(key)) return;
+    this.seen.add(key);
+    this.news = true;
+  }
+
+  /** Results left the model's view, so reading them again is not going in circles. */
+  forgetResults(): void {
+    this.seen.clear();
+  }
+
+  /** Something happened in this step that is not a look: a changed file, a subagent, an answer of the operator. */
+  recordProgress(): void {
+    this.seen.clear();
+    this.news = true;
+  }
+
+  /** Ends the step and says how many in a row, this one included, brought nothing new. */
+  endStep(): number {
+    if (this.looked || this.news) this.count = this.news ? 0 : this.count + 1;
+    this.looked = false;
+    this.news = false;
+    return this.count;
+  }
+}
+
+/** The nudge after several such steps, without the control envelope. */
+export function staleStepsNudge(steps: number): string {
+  return (
+    `Your last ${steps} steps returned only results you had already seen, and no file changed. Stop looking and use what you know: ` +
+    "make the change, or try a clearly different approach. If something is missing or you are stuck, say what in a final answer."
+  );
+}
+
 // --- replies that stop too early --------------------------------------------
 
 /** How many times one turn asks the model to go on after a reply that stopped too early. */

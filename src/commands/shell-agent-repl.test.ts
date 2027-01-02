@@ -1209,7 +1209,11 @@ describe("flow 429 AC6 — /mode changes the round limit of the next turn withou
       delete process.env.KERYX_AGENT_MAX_ROUNDS;
       try {
         const { provider, calls } = endlessReadProvider();
-        const deps = fakeDeps({ provider, tools: builtinReadOnlyTools(cwd), idSeq: () => randomUUID() });
+        // Every look finds something new; a run of looks that find nothing ends a turn earlier.
+        const tools = builtinReadOnlyTools(cwd).map((tool) =>
+          tool.definition.name === "list_dir" ? { ...tool, invoke: async () => ({ output: `entry-${calls()}.ts`, isError: false }) } : tool,
+        );
+        const deps = fakeDeps({ provider, tools, idSeq: () => randomUUID() });
         await repl(lines, { deps });
         expect(calls()).toBe(limit);
       } finally {

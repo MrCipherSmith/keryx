@@ -24,6 +24,10 @@ All notable changes to `keryx` are documented here. The format follows
 - With Ollama, keryx uses the context window the model is loaded with, usually 4096 tokens, and not the largest one the model supports. A request that cannot fit is not sent: keryx says how much it needs and how to give Ollama a larger window. Until now Ollama refused it with an error that pointed at your account, or cut it without a word, and the model answered without having seen the task. This also works in Keryx Desktop and for subagents.
 - A conversation with a model in Ollama is shortened when its window fills up, not every few steps, so the model does not read everything again each time.
 - keryx recognises a request that is too long for Ollama or llama.cpp, shortens the conversation and tries once more.
+- A local model has time to work. keryx gave up after 120 seconds without output, although Ollama sends nothing while the model writes a long tool call. Now a server on your computer or network may be silent for 20 minutes. If it stays silent longer, keryx tries once more and then says what to check. A remote server has 10 minutes to start its answer; until now that wait had no end. `KERYX_MODEL_SILENCE_TIMEOUT` changes the limit.
+- A reply that repeats the same text over and over is stopped early, and the model is asked for a concrete step. Until now it ran to the output limit and stayed in the conversation whole.
+- keryx notices when the model goes in circles with slightly different calls: after 4 steps in a row with nothing new it asks for another approach, after 12 it ends the turn. Until now this went on to the round limit, up to 200 requests.
+- When keryx stops reading a reply, the connection to an OpenAI-compatible or Ollama server is closed at once, so a local server does not go on generating.
 
 ### Security
 
