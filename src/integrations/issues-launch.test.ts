@@ -140,7 +140,7 @@ test("AC10 cold ACP restores outstanding questions through an admitted prompt an
   } finally { await old.end(); }
   settleIssueTurn(dir);
   const resumed = shellHarness({ ...opts, storedMode:"ask",
-    rounds:[toolRound("work","shell_exec",{command:"touch coordinator-fixture"}),textRound("I will apply both decisions.")] });
+    rounds:[toolRound("work","shell_exec",{command:"touch coordinator-fixture"}),textRound("Both decisions are applied.")] });
   try {
     await resumed.initialize();
     const load = () => resumed.request("session/load",{cwd:project.cwd, sessionId:id, mcpServers:[]});
