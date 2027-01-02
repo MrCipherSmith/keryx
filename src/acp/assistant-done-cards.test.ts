@@ -13,6 +13,7 @@ import { makeDir, request as brokerRequest, TELEGRAM } from "../assistant/telegr
 import { listTurnStatuses } from "../assistant/turn-status";
 import { registerProject } from "../lib/project-registry";
 import { FakeBotApi } from "../remote/fake-bot-api";
+import { until } from "../remote/remote.test-helpers";
 import { createChatBridge } from "./assistant-chat-bridge";
 import { createDoneCards, type DoneCards } from "./assistant-done-cards";
 import type { ProjectFollowUp, ProjectReply } from "./assistant-project-replies";
@@ -88,7 +89,7 @@ function daemon() {
   const registry = RequestRegistry.load(fileRequestStore(dir)).registry;
   const publisher = createDoneCardPublisher();
   const api = new FakeBotApi();
-  return { registry, api, flush: () => publisher.flush({ bot: api, telegram: TELEGRAM, registry, dir }) };
+  return { registry, api, flush: (now?: number) => publisher.flush({ bot: api, telegram: TELEGRAM, registry, dir, ...(now === undefined ? {} : { now: () => now }) }) };
 }
 
 const pick = (label: string): AcpClientRequestOutcome => ({ kind: "result", result: { outcome: "answered", answers: [label] } });
@@ -280,12 +281,15 @@ describe("the card of an errand's session", () => {
       const { cards } = adapter(undefined, undefined, HOLD_MS);
       const { api, flush } = daemon();
       const end = ofErrand();
-      cards.ended(end);
-      for (let looks = 0; looks < 5; looks += 1) {
-        await Bun.sleep(HOLD_MS / 2);
-        await flush();
+      const cardId = cards.ended(end)!;
+      // Each look is at the time the hold before it ran out, so only its renewal keeps the card. The time is the hold's
+      // own: a look by the clock of a slow machine comes after the renewed hold has run out as well.
+      for (let looks = 0; looks < 3; looks += 1) {
+        const ranOut = doneCardHold(dir, cardId) as number;
+        await until(() => (doneCardHold(dir, cardId) as number) > ranOut, "the renewed hold");
+        await flush(ranOut);
+        expect(api.sent).toHaveLength(0);
       }
-      expect(api.sent).toHaveLength(0);
       cards.followUpEnded(end, finished);
       await flush();
       expect(api.sent).toHaveLength(finished ? 0 : 1);

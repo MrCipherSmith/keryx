@@ -398,9 +398,10 @@ describe("schedule_editor: opens the app's form and stores nothing", () => {
   let opened: ScheduleEditorDraft[] = [];
   let takes = true;
   const NOW = new Date(2027, 0, 4, 12, 0);
+  let accountsAsked = 0;
   const tools = () => scheduleTools({
     projectRoot: root, host: host(), now: () => NOW, defaults: () => ({ provider: "deepseek", model: "chat" }),
-    resolveProgram: fakeProgram, accountOf: async () => "octocat", checkCredential: async () => ({ ok: true }), checkEffort: () => undefined,
+    resolveProgram: fakeProgram, accountOf: async () => { accountsAsked += 1; return "octocat"; }, checkCredential: async () => ({ ok: true }), checkEffort: () => undefined,
     openEditor: async (draft) => { opened.push(draft); return takes; },
   });
   const tool = (name: string) => tools().find((t) => t.definition.name === name)!;
@@ -409,6 +410,7 @@ describe("schedule_editor: opens the app's form and stores nothing", () => {
   beforeEach(async () => {
     opened = [];
     takes = true;
+    accountsAsked = 0;
     hostCalls = [];
     root = await mkdtemp(path.join(tmpdir(), "keryx-schedule-editor-"));
     unitDir = path.join(root, "units");
@@ -442,6 +444,23 @@ describe("schedule_editor: opens the app's form and stores nothing", () => {
     await call({ name: "check-github", prompt: "Only the failing ones", clear: ["ceilingUsd"] });
     expect(opened[0]).toMatchObject({ project: root, replaces: "check-github", request: { cadence: "0 */4 * * *", prompt: "Only the failing ones", tools: ["gh.pr.list"] } });
     expect(opened[0]?.request.ceilingUsd).toBeUndefined();
+  });
+
+  test("the form never waits for GitHub to name the account, and a stored schedule opened as it is still says that nothing changes", async () => {
+    const inSession = { name: "in-session", cadence: "every 4 hours", prompt: "Look at the open pull requests." };
+    for (const request of [REQUEST, inSession]) {
+      const instances = tools();
+      await call(request);
+      expect(accountsAsked).toBe(0);
+      const card = await instances[0]!.confirmation!(request);
+      if ("error" in card) throw new Error(card.error);
+      expect(card.card.join("\n")).toContain("octocat");
+      expect((await instances[0]!.invoke(request, { confirmationToken: card.token! })).isError).toBe(false);
+      accountsAsked = 0;
+      expect((await call({ name: request.name })).output).toContain("nothing changes");
+      expect(accountsAsked).toBe(0);
+    }
+    expect(opened).toHaveLength(4);
   });
 
   test("a task keryx would refuse still opens, and the agent hears why; an unreadable time does not open", async () => {
