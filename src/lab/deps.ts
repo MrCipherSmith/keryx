@@ -3,6 +3,7 @@
 // network, sees the copy of the project and the downloaded packages, and runs the scripts there.
 
 import path from "node:path";
+import { GATE_PORT } from "./deps-gate";
 import { LabError } from "./errors";
 import { Docker, LAB_UID, NO_PROXY_ENV, hardening, labNames, labels, lastLines } from "./docker";
 import type { Git } from "./project";
@@ -14,6 +15,7 @@ const LOCKS: Readonly<Record<string, Manager>> = {
 };
 const OTHER_LOCKS = ["yarn.lock", "bun.lockb", "poetry.lock", "uv.lock", "requirements.txt", "Cargo.lock", "go.sum", "Gemfile.lock", "composer.lock"];
 const REGISTRY = "registry.npmjs.org";
+const JSR = "https://npm.jsr.io/";
 const MAX_MANIFESTS = 1000;
 const LIMIT_MS = 30 * 60_000;
 
@@ -47,40 +49,65 @@ function parsed(file: string, text: string): Record<string, unknown> {
   try { return JSON.parse(json) as Record<string, unknown>; } catch { throw new LabError(`${file} of the project is not readable.`); }
 }
 
-/** Every address the lock file tells the package manager to fetch from. */
-function addresses(lock: string, text: string): string[] {
-  const manager = LOCKS[lock];
-  if (manager === "pnpm") {
-    return [...text.matchAll(/(?:^|[{\s,])(?:tarball|repo|registry): *['"]?([^\s'",}]+)/gm)].map((match) => match[1]!)
-      .concat([...text.matchAll(/^ {2}['"]?\S*?@((?:git\+|git:|ssh:|https?:)[^\s'"]+?)['"]?:/gm)].map((match) => match[1]!));
-  }
-  const root = parsed(lock, text);
-  const entries = Object.values((root.packages ?? root.dependencies ?? {}) as Record<string, unknown>);
-  if (manager === "bun") {
-    return entries.flatMap((entry) => {
-      const [id, source] = Array.isArray(entry) ? entry as unknown[] : [];
-      const version = typeof id === "string" ? id.slice(id.indexOf("@", 1) + 1) : "";
-      return [/^(git\+|git:|github:|ssh:|https?:)/.test(version) ? version : "", typeof source === "string" && source.includes("://") ? source : ""].filter((value) => value !== "");
-    });
-  }
-  return entries.flatMap((entry) => {
-    const { resolved, link } = entry as { resolved?: unknown; link?: unknown };
-    return typeof resolved === "string" && link !== true && !resolved.startsWith("file:") ? [resolved] : [];
+type Fields = Record<string, unknown>;
+const fieldsOf = (value: unknown): Fields => typeof value === "object" && value !== null ? value as Fields : {};
+const textOf = (value: unknown): string => typeof value === "string" ? value : "";
+/** `name@version`, also for `@scope/name@version`. */
+const versionOf = (id: string): string => id.includes("@", 1) ? id.slice(id.indexOf("@", 1) + 1) : "";
+const LOCAL = /^(?:file|link|workspace|portal|npm|catalog|runtime|root|patch):|^\.{0,2}\/|^~\//i;
+/** What a version or an address says about where the package is, or nothing for an ordinary version and a local folder. */
+const placeOf = (value: string): string[] => !LOCAL.test(value) && /^[a-z][a-z0-9+.-]*:|\//i.test(value) ? [value] : [];
+
+/** npm keeps packages in a flat list (v2, v3) or one inside another (v1). */
+function npmPlaces(list: unknown): string[] {
+  return Object.values(fieldsOf(list)).flatMap((entry) => {
+    const fields = fieldsOf(entry);
+    return [...(fields.link === true ? [] : placeOf(textOf(fields.resolved))), ...placeOf(textOf(fields.version)), ...npmPlaces(typeof fields.version === "string" ? fields.dependencies : undefined)];
   });
 }
 
-/** Server names of the lock file, or a refusal when a package does not come from a server over HTTPS. */
+/** `tarball`, `url` and `repo` of a pnpm resolution, at any depth: one package can have a file for each system. */
+function resolutionPlaces(value: unknown): string[] {
+  return Object.entries(fieldsOf(value)).flatMap(([key, inner]) =>
+    typeof inner === "object" ? resolutionPlaces(inner) : key === "repo" ? [`git:${textOf(inner)}`] : ["tarball", "url", "registry"].includes(key) ? placeOf(textOf(inner)) : []);
+}
+
+/** Every address the lock file tells the package manager to fetch from, as far as it is written the usual way. */
+function places(lock: string, text: string): string[] {
+  if (LOCKS[lock] === "pnpm") {
+    let root: unknown;
+    try { root = Bun.YAML.parse(text); } catch { throw new LabError(`${lock} of the project is not readable.`); }
+    return (Array.isArray(root) ? root : [root]).flatMap((document) => Object.entries(fieldsOf(fieldsOf(document).packages)).flatMap(([id, entry]) =>
+      [...(id.startsWith("@jsr/") ? [JSR] : []), ...placeOf(versionOf(id)), ...resolutionPlaces(fieldsOf(entry).resolution)]));
+  }
+  const root = parsed(lock, text);
+  if (LOCKS[lock] === "npm") return [...npmPlaces(root.packages), ...npmPlaces(root.dependencies)];
+  return Object.values(fieldsOf(root.packages)).flatMap((entry) => {
+    const [id, source] = Array.isArray(entry) ? entry as unknown[] : [];
+    return [...placeOf(versionOf(textOf(id))), ...placeOf(textOf(source))];
+  });
+}
+
+/**
+ * Server names of the lock file, or a refusal when a package does not come from a server over HTTPS. The list is what
+ * the download may reach (see deps-gate.ts), so an address that is missed here cannot be fetched.
+ */
 export function lockHosts(lock: string, text: string): string[] {
   const hosts = new Set<string>([REGISTRY]);
-  for (const address of addresses(lock, text)) {
-    if (!address.includes(":") && !address.startsWith("//")) continue;
-    if (address.startsWith("file:") || address.startsWith("link:")) continue;
-    const url = URL.canParse(address) ? new URL(address) : undefined;
-    if (url?.protocol !== "https:") throw new LabError(`${lock} has a package from ${JSON.stringify(address.slice(0, 120))}. The lab can download packages only over https, not from git.`);
-    if (url.username !== "" || url.password !== "") throw new LabError(`${lock} has an address with a user name or a password for ${url.host}. The lab does not send such data.`);
-    hosts.add(url.host);
+  for (const place of places(lock, text)) {
+    const url = URL.canParse(place) ? new URL(place) : undefined;
+    if (url?.protocol !== "https:") {
+      throw new LabError(`${lock} has a package from ${JSON.stringify(place.replace(/\/\/[^/]*@/, "//").slice(0, 120))}. The lab can download packages only over https, not from git.`);
+    }
+    if (url.host !== "") hosts.add(url.host);
   }
   return [...hosts].sort();
+}
+
+/** An address with a login would take a secret of the project to the container with internet. */
+function refuseLogins(file: string, text: string): void {
+  const host = /[a-z][a-z0-9+.-]*:\/\/(?!git@)[^\s/"'@]+@([^\s/"':]+)/i.exec(text)?.[1];
+  if (host !== undefined) throw new LabError(`${file} has an address with a user name or a password for ${host}. The lab does not send such data.`);
 }
 
 /** What to download for the commit `commit` of the project. Everything is read from git, never from the folder. */
@@ -121,10 +148,13 @@ export async function planDeps(git: Git, root: string, commit: string): Promise<
     try { fields = JSON.parse(body); } catch { continue; }
     if (typeof fields === "object" && fields !== null) files[file] = only(fields as Record<string, unknown>, MANIFEST_FIELDS);
   }
+  for (const [file, body] of Object.entries(files)) if (!file.endsWith(".patch")) refuseLogins(file, body);
   return { manager, files, hosts: lockHosts(lock, files[lock]!) };
 }
 
 const CACHE = "/deps";
+/** How the gate reports, in its log, a place it did not connect to. */
+export const REFUSED = "refused ";
 /** Where each package manager looks for what was downloaded. The same settings in every container of the lab. */
 export const DEPS_ENV: readonly string[] = [
   `npm_config_cache=${CACHE}/npm`, `pnpm_config_store_dir=${CACHE}/pnpm`, `pnpm_config_cache_dir=${CACHE}/pnpm-cache`, `BUN_INSTALL_CACHE_DIR=${CACHE}/bun`,
@@ -160,23 +190,51 @@ for (const [name, text] of Object.entries(JSON.parse(fs.readFileSync(0, "utf8"))
 
 /**
  * Download the packages into a new volume. The old one goes first: an agent in the lab could write to it, and nothing
- * from a lab may reach a container with internet.
+ * from a lab may reach a container with internet. The package manager is in the closed network of the lab; its only way
+ * out is the gate, which lets it to the servers of the plan.
  */
 export async function pullDeps(docker: Docker, image: string, name: string, plan: DepsPlan, memoryBytes: number): Promise<void> {
   const volume = depsVolume(name);
-  await docker.raw(["volume", "rm", "--force", volume]);
-  if (!(await docker.createVolume(name, volume))) throw new LabError(`The Docker volume ${volume} is in use. Run \`keryx lab down --name ${name}\` and start again.`);
+  const gate = `keryx-lab-${name}-deps-gate`;
+  const { network } = labNames(name);
+  // A volume of somebody else is refused here, before anything is removed.
+  if (!(await docker.createVolume(name, volume))) {
+    await docker.ok(["volume", "rm", volume], {}, "Removing the packages of the last download");
+    await docker.createVolume(name, volume);
+  }
   const user = `${LAB_UID}:${LAB_UID}`;
-  await docker.onceOk([
-    "-i", "--network", "none", ...hardening({ user, memoryBytes: 512 * 1024 * 1024 }), ...NO_PROXY_ENV, ...labels(name, "setup"),
-    ...depsMount(name), image, "bun", "--no-env-file", "-e", WRITE,
-  ], { stdin: JSON.stringify(plan.files), timeoutMs: 60_000 }, "Preparing the download of the packages");
-  const pulled = await docker.once([
-    ...hardening({ user, memoryBytes, pids: 1024, tmpBytes: 1024 ** 3 }), ...labels(name, "deps-pull"),
-    ...depsMount(name), ...DEPS_ENV, "-e", "HOME=/tmp/home", "-e", "CI=true", "-w", `${CACHE}/pull`, image,
-    "sh", "-c", `mkdir -p /tmp/home && ${PULL[plan.manager]} && cd / && rm -rf ${CACHE}/pull`,
-  ], { inherit: true, timeoutMs: LIMIT_MS });
-  if (pulled.code !== 0) throw new LabError(`${plan.manager} did not download the packages; it says why above. A private registry, packages from git and a lock file that does not match package.json are not supported. Without packages: start the lab without --with-deps.`, 1);
+  let whole = false;
+  try {
+    await docker.onceOk([
+      "-i", "--network", "none", ...hardening({ user, memoryBytes: 512 * 1024 * 1024 }), ...NO_PROXY_ENV, ...labels(name, "setup"),
+      ...depsMount(name), image, "bun", "--no-env-file", "-e", WRITE,
+    ], { stdin: JSON.stringify(plan.files), timeoutMs: 60_000 }, "Preparing the download of the packages");
+    await docker.createNetwork(name);
+    // Without NO_PROXY_ENV: where Docker is set to use a proxy, the gate goes through it.
+    await docker.ok([
+      "run", "--detach", "--name", gate, ...hardening({ user, memoryBytes: 512 * 1024 * 1024, pids: 64, tmpBytes: 64 * 1024 * 1024 }), ...labels(name, "deps-gate"),
+      image, "keryx", "lab", "deps-gate", ...plan.hosts,
+    ], {}, "Starting the gate for the download");
+    await docker.ok(["network", "connect", "--alias", "deps-gate", network, gate], {}, "Connecting the gate for the download");
+    const proxy = `http://deps-gate:${GATE_PORT}`;
+    const pulled = await docker.once([
+      "--network", network, ...hardening({ user, memoryBytes, pids: 1024, tmpBytes: 1024 ** 3 }), ...labels(name, "deps-pull"), ...NO_PROXY_ENV,
+      ...["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"].flatMap((variable) => ["-e", `${variable}=${proxy}`]),
+      // No git, in the package manager and in git itself.
+      "-e", "npm_config_allow_git=none", "-e", "npm_config_git=/bin/false", "-e", "GIT_ALLOW_PROTOCOL=none",
+      ...depsMount(name), ...DEPS_ENV, "-e", "HOME=/tmp/home", "-e", "CI=true", "-w", `${CACHE}/pull`, image,
+      "bash", "-c", `for i in $(seq 100); do (exec 3<>/dev/tcp/deps-gate/${GATE_PORT}) 2>/dev/null && break; sleep 0.2; done; mkdir -p /tmp/home && ${PULL[plan.manager]} && cd / && rm -rf ${CACHE}/pull`,
+    ], { inherit: true, timeoutMs: LIMIT_MS });
+    const refused = (await docker.raw(["logs", gate])).stdout.split("\n").filter((line) => line.startsWith(REFUSED)).map((line) => line.slice(REFUSED.length));
+    if (pulled.code !== 0) {
+      throw new LabError(`${plan.manager} did not download the packages; it says why above.${refused.length === 0 ? "" : ` It also asked for ${refused.join(", ")}, which the lab does not allow.`} A private registry, packages from git and a lock file that does not match package.json are not supported. Without packages: start the lab without --with-deps.`, 1);
+    }
+    whole = true;
+  } finally {
+    await docker.raw(["rm", "--force", gate]);
+    await docker.raw(["network", "rm", network]);
+    if (!whole) await docker.raw(["volume", "rm", "--force", volume]);
+  }
 }
 
 /** Install from the downloaded packages, without any network. False when only the scripts of the packages did not run. */
@@ -191,6 +249,6 @@ export async function installDeps(docker: Docker, image: string, name: string, m
   if (whole.code === 0) return { scripts: true, detail: "" };
   const detail = lastLines(whole.stderr || whole.stdout, 8);
   const plain = await run(" --ignore-scripts");
-  if (plain.code !== 0) throw new LabError(`${manager} could not install the downloaded packages: ${lastLines(plain.stderr || plain.stdout, 8)}`, 1);
+  if (plain.code !== 0) throw new LabError(`${manager} could not install the downloaded packages: ${lastLines(plain.stderr || plain.stdout, 8)} If the packages of the project changed inside the lab, start it without --with-deps, or bring the work home with \`keryx lab changes\` and make a new lab.`, 1);
   return { scripts: false, detail };
 }

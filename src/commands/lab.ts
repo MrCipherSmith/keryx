@@ -14,7 +14,8 @@ import { tryAcquireFileLock } from "../lib/file-lock";
 import { terminalSafe, terminalSafeBlock } from "../lib/terminal-safe";
 import { isAutonomousEnv } from "../review/run-profile";
 import { formatReport, runCheck, waitForModel, type LabReport } from "../lab/check";
-import { DEPS_ENV, OFFLINE_ENV, depsMount, installDeps, planDeps, pullDeps, type DepsPlan } from "../lab/deps";
+import { DEPS_ENV, OFFLINE_ENV, REFUSED, depsMount, depsVolume, installDeps, planDeps, pullDeps, type DepsPlan } from "../lab/deps";
+import { startDepsGate } from "../lab/deps-gate";
 import { Docker, LAB_UID, NO_PROXY_ENV, exec, hardening, killActive, labNames, labels, lastLines, type EngineInfo, type Exec } from "../lab/docker";
 import { ENGINE_IMAGE, ENGINE_IMAGE_BYTES, ENGINE_MAC, MODEL_PORT, newModelKey, promptCacheMib, startModelContainer } from "../lab/engine";
 import { LAB_EXIT, LabError } from "../lab/errors";
@@ -402,14 +403,20 @@ async function up(context: Context, args: string[]): Promise<number> {
   }
   if (plan !== undefined) {
     say(`Packages of the project, downloaded with ${plan.manager} from ${plan.hosts.map(safe).join(", ")}.`);
-    say("  The container that downloads them gets the package manifests, the lock file and patches, without scripts, and no other file of the project.");
+    say("  The container that downloads them can reach only these servers. It gets the package manifests, the lock file and patches, without scripts, and no other file of the project.");
   }
   say("The isolation check calls 1.1.1.1, 8.8.8.8 and example.com for a few seconds from an ordinary container, without project data.");
   if (!takeFlag(args, "--yes") && !(await context.confirm("Continue?"))) return LAB_EXIT.refused;
   // What an interrupted start left behind.
   await stopLab(context, name);
   context.interrupted.lab = name;
+  if (plan !== undefined) {
+    // A download that does not end leaves no packages, neither in Docker nor in the record.
+    context.interrupted.volume = depsVolume(name);
+    if (before?.deps !== undefined) { const { deps: _gone, ...rest } = before; store.write(rest); }
+  }
   if (missing.lines.length > 0 || plan !== undefined) await fetchParts(context, image, model, missing, plan === undefined ? undefined : { plan, name, memoryBytes: workMemory(engine) });
+  context.interrupted.volume = undefined;
 
   const names = labNames(name);
   const fresh = await docker.createVolume(name, names.work);
@@ -694,7 +701,13 @@ async function relay(context: Context, args: string[]): Promise<number> {
 }
 
 const OPERATOR_VERBS: Readonly<Record<string, (context: Context, args: string[]) => Promise<number>>> = { up, pull, shell, changes };
-const VERBS: Readonly<Record<string, (context: Context, args: string[]) => Promise<number>>> = { ...OPERATOR_VERBS, models, check, down, relay, gate };
+/** The way out for the download of `--with-deps`, in its own container. keryx starts it itself. */
+async function depsGate(_context: Context, hosts: string[]): Promise<number> {
+  await startDepsGate({ hosts, upstream: process.env.HTTPS_PROXY || process.env.https_proxy, onRefused: (place) => console.log(`${REFUSED}${place}`) });
+  return await new Promise<never>(() => {});
+}
+
+const VERBS: Readonly<Record<string, (context: Context, args: string[]) => Promise<number>>> = { ...OPERATOR_VERBS, models, check, down, relay, gate, "deps-gate": depsGate };
 
 /** Verbs that download or start something. One at a time: a download and a working lab must not overlap. */
 const EXCLUSIVE: ReadonlySet<string> = new Set(["up", "pull"]);
@@ -767,7 +780,7 @@ export async function runLab(args: string[], deps: LabDeps = {}): Promise<number
     const context: Context = {
       docker, git, store, deps, interrupted, ask,
       release: () => finish(),
-      catalog: verb === "gate" ? [] : parseCatalog(JSON.parse(readFileSync(deps.catalogFile ?? labAsset("models.json"), "utf8"))),
+      catalog: verb === "gate" || verb === "deps-gate" ? [] : parseCatalog(JSON.parse(readFileSync(deps.catalogFile ?? labAsset("models.json"), "utf8"))),
       cwd: deps.cwd ?? process.cwd(),
       confirm: async (question) => /^(y|yes|да)$/iu.test((await ask(`${question} [y/N] `)).trim()),
     };

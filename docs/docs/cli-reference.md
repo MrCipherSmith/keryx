@@ -9705,10 +9705,11 @@ asks once, and then:
 | `--name` | Several labs at once, each with its own network, copy and key. The default is the name of the project folder. |
 | `--yes` | Answer yes to the questions of `up`, except one: a running lab is not stopped for a download without asking. The terminal is still required. |
 
-With `--with-deps` the packages arrive in two steps. A container with internet
-gets only the package manifests (without scripts), the lock file and patches of
+With `--with-deps` the packages arrive in two steps. A download container gets
+only the package manifests (without scripts), the lock file and patches of
 the last commit, and downloads the packages without running anything. The
-servers of the lock file are shown before you agree. Then a container without
+servers of the lock file are shown before you agree, and the download can reach
+no other server. Where Docker is set to use a proxy, it goes through that proxy. Then a container without
 any network installs them into the copy of the project and runs the install
 scripts. If a script needs internet, the packages are installed without scripts
 and keryx says so. The lock file must be in the top folder of the project.
