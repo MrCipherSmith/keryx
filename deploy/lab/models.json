@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "models": [
+    {
+      "id": "qwen3-1.7b",
+      "source": "catalog",
+      "url": "https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/daeb8e2d528a760970442092f6bf1e55c3b659eb/Qwen3-1.7B-Q4_K_M.gguf",
+      "revision": "daeb8e2d528a760970442092f6bf1e55c3b659eb",
+      "sizeBytes": 1282439264,
+      "sha256": "d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5",
+      "license": "apache-2.0",
+      "memoryBytes": 5200000000,
+      "contextTokens": 32768
+    },
+    {
+      "id": "qwen3.5-4b",
+      "source": "catalog",
+      "url": "https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/resolve/8d43d974efc48399cb58957ad49c8b26bf5a109c/Qwen3.5-4B-Q4_K_M.gguf",
+      "revision": "8d43d974efc48399cb58957ad49c8b26bf5a109c",
+      "sizeBytes": 3032091584,
+      "sha256": "217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14",
+      "license": "apache-2.0",
+      "memoryBytes": 6400000000,
+      "contextTokens": 32768
+    },
+    {
+      "id": "gemma-4-12b",
+      "source": "catalog",
+      "url": "https://huggingface.co/ggml-org/gemma-4-12B-it-GGUF/resolve/501d13dba70e3c02b1b12c78fd9e6b08ad413960/gemma-4-12B-it-Q4_0.gguf",
+      "revision": "501d13dba70e3c02b1b12c78fd9e6b08ad413960",
+      "sizeBytes": 7219673216,
+      "sha256": "3712b9bd32cae83a22f67ee7a4466d8d7a4f21646ac8a07d19bf9418e8767a70",
+      "license": "apache-2.0",
+      "memoryBytes": 11500000000,
+      "contextTokens": 32768
+    },
+    {
+      "id": "gpt-oss-20b",
+      "source": "catalog",
+      "url": "https://huggingface.co/ggml-org/gpt-oss-20b-GGUF/resolve/41e8a94d15d62070b36cf4553a0250717ecf46b8/gpt-oss-20b-MXFP4.gguf",
+      "revision": "41e8a94d15d62070b36cf4553a0250717ecf46b8",
+      "sizeBytes": 12109566624,
+      "sha256": "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901",
+      "license": "apache-2.0",
+      "memoryBytes": 16000000000,
+      "contextTokens": 32768
+    },
+    {
+      "id": "qwen3.8-27b",
+      "source": "catalog",
+      "url": "https://huggingface.co/ggml-org/Qwen3.8-27B-GGUF/resolve/04022f64f79dd60cc01a1916a0021683f6bf5a06/Qwen3.8-27B-Q4_K_M.gguf",
+      "revision": "04022f64f79dd60cc01a1916a0021683f6bf5a06",
+      "sizeBytes": 19403678976,
+      "sha256": "53c76c79094c8f908c185c12a7b341454be014f18bf43f140c4589890657c8cb",
+      "license": "apache-2.0",
+      "memoryBytes": 24500000000,
+      "contextTokens": 32768
+    }
+  ]
+}

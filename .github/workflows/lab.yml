@@ -1,0 +1,43 @@
+name: Lab
+
+# `keryx lab` in the real Docker of the runner, with a stand-in for the model server (scripts/lab-smoke.ts).
+on:
+  pull_request:
+    paths: &lab
+      - "src/lab/**"
+      - "src/commands/lab.ts"
+      - "deploy/lab/**"
+      - "scripts/lab-smoke.ts"
+      - ".github/workflows/lab.yml"
+  push:
+    branches: [main]
+    paths: *lab
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lab-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lab:
+    name: keryx lab in Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Build keryx
+        run: bun run build
+
+      - name: Run the lab
+        run: bun run test:lab

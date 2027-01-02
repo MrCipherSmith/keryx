@@ -916,6 +916,12 @@ export const HELP_GROUPS: readonly HelpEntry[] = [
   },
   {
     kind: "cli",
+    name: "lab",
+    group: "Managed work",
+    summary: "Work without internet: keryx, a copy of the project and a local model in an isolated Docker environment.",
+  },
+  {
+    kind: "cli",
     name: "worktree",
     group: "Managed work",
     summary: "Ready a linked git worktree (env files, dependencies, ports, memory index) and carry its findings out before removal.",

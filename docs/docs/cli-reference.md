@@ -75,6 +75,7 @@ rules sync regenerates it. That index text is prompt guidance, not enforcement.
 | `harness` | Drive the agent execution loop non-interactively (`run`, `exec`, `extension`, `wave`, `replay`). |
 | `init` | Initialize `.metaproject/` in the current project. |
 | `status` | Show local Metaproject status. |
+| `lab` | Work without internet: keryx, a copy of the project and a local model in an isolated Docker environment. |
 | `modules` | View, enable, or disable workspace modules. |
 | `projects` | Manage the user-global project registry that remote entry addresses projects by. |
 | `serve` | Loopback-bound HTTP entry over the agent harness (opt-in, off by default). |
@@ -9648,6 +9649,73 @@ affected` (for a target that is not a node) all consult the same module, so the
 trail is read whether or not this verb is typed.
 
 ---
+
+## lab
+
+A working environment without internet on your computer: keryx, a copy of the
+project and a local model in an isolated Docker network. Use it to try how
+keryx works in a closed corporate network, or to let an agent work on code that
+must not leave the computer.
+
+```bash
+keryx lab up [--project <dir>] [--model <id>] [--model-on container|host] [--name <name>] [--yes]
+keryx lab pull <id> | --file <path.gguf>
+keryx lab models [--json]
+keryx lab shell [--name <name>]
+keryx lab check [--name <name>] [--json]
+keryx lab changes [--name <name>]
+keryx lab down [--name <name>] [--delete-work] [--delete-models]
+```
+
+It needs Docker Engine 28 or newer (Docker Desktop, OrbStack or Docker on
+Linux). Older versions cannot close the way from a container to your computer.
+
+`keryx lab up` shows the models that fit in memory and what it will download,
+asks once, and then:
+
+1. builds the keryx image from this copy of keryx, and downloads llama.cpp and
+   the model. The model is checked by its SHA-256. This is the only step with
+   internet, and the project takes no part in it;
+2. copies the last commit of the project into a Docker volume. Uncommitted
+   changes and files outside git, such as `.env`, stay out;
+3. starts keryx and the model in a network without internet;
+4. looks for a way out (see `keryx lab check`) and asks the model for a tool
+   call. If that fails, the lab stops and keryx says why. With the model on
+   the Mac the agent also gets a first task, for five minutes at most;
+5. opens keryx shell inside.
+
+| Command | What it does |
+|---|---|
+| `up` | Start the lab of this project, or go on with its saved copy. A second start needs no internet. |
+| `pull` | Download a model ahead of time, or add a GGUF file from disk. keryx shows the sum of your own file and asks before it uses it. |
+| `models` | The models keryx knows, their size, the memory they need, and whether they are downloaded. |
+| `shell` | Open keryx shell in a running lab. |
+| `check` | Try internet names, IPv4, IPv6, UDP, DNS and this computer from inside the lab. The same attempts run first in an ordinary container, so a path that was closed there as well is reported as `not proven`. |
+| `changes` | Bring the commits of the branch that is checked out in the lab to the branch `lab/<name>` of your project. Your folder and current branch do not change. |
+| `down` | Stop the lab. The copy and the models stay; `--delete-work` and `--delete-models` delete them after a question. |
+
+| Option | Meaning |
+|---|---|
+| `--model-on host` | Default on a Mac with Apple silicon. Docker gives containers no GPU there, so the model runs beside Docker, in a macOS sandbox that cannot open connections, write files or start programs. |
+| `--model-on container` | Default elsewhere. The model runs in Docker on the CPU. It works for a check, and it is slow for real work: on 4 cores the first request of keryx took six minutes to read. |
+| `--name` | Several labs at once, each with its own network, copy and key. The default is the name of the project folder. |
+| `--yes` | Answer yes to the questions of `up`, except one: a running lab is not stopped for a download without asking. The terminal is still required. |
+
+Exit codes: `0` the lab works, `1` the isolation or the model did not pass, `2`
+wrong arguments, or Docker, memory or disk space is missing, `3` a person said
+no, or an agent ran the command.
+
+`up`, `pull`, `shell`, `changes` and `down --delete-…` are for a person at a
+terminal: an agent cannot run them.
+
+**Treat the branch `lab/<name>` as code from a stranger.** An agent wrote it.
+Read it before you switch to it: after a checkout your tools may run scripts
+from it by themselves. `changes` lists such files.
+
+The lab relies on Docker for its isolation. It does not protect from a fault in
+Docker or the kernel, and it does not close the internet for the other programs
+on your computer. A GPU inside a container, a project folder mounted
+directly and packages for the project are not supported yet.
 
 ## worktree
 

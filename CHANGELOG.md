@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `keryx lab up` starts a working environment without internet in Docker: keryx, a copy of the project's last commit and a local model it downloads for you. It looks for a way out before it lets you in. `keryx lab changes` brings the agent's commits back as a separate branch. On a Mac with Apple silicon the model runs beside Docker on the GPU, in a sandbox without internet; elsewhere it runs on the CPU, which is slow for real work. Docker Engine 28 or newer is needed.
+
 ### Fixed
 
 - `keryx shell` and `keryx acp` with `--provider` and `--model` call the provider at the server address you saved for it, also with `--print`. Until now the saved address was ignored, and your key went to the provider's default address. `--base-url` still wins.

@@ -28,6 +28,15 @@ describe("SAC confirm-review floor is decided on parsed words (review-security-c
   });
 });
 
+describe("keryx lab belongs to a person", () => {
+  for (const command of ["keryx lab up --yes", "keryx lab pull qwen3-1.7b", "keryx la''b sh\\ell", "bun src/cli.ts lab changes", "script -qec 'keryx lab up --yes' /dev/null", "keryx lab $V", "keryx lab down --delete-work"]) {
+    test(command, () => expect(touchesHumanConfirmation(command)).toBe(true));
+  }
+  for (const command of ["keryx lab models --json", "keryx lab check", "keryx lab down", "keryx ctx rg lab up", "echo lab up"]) {
+    test(`${command} does not ask`, () => expect(touchesHumanConfirmation(command)).toBe(false));
+  }
+});
+
 describe("credential markers are matched on the unquoted spelling", () => {
   for (const command of [
     "cat ~/.config/ke''ryx/permissions.json",

@@ -83,6 +83,7 @@ import { authCommand } from "./commands/auth";
 import { retentionCommand } from "./commands/retention";
 import { remoteCommand } from "./commands/remote";
 import { forgettingCommand } from "./commands/forgetting";
+import { labCommand } from "./commands/lab";
 import { worktreeCommand } from "./commands/worktree";
 import { printTriggerHelp, triggerCommand } from "./commands/trigger";
 import { scheduleCommand } from "./commands/schedule";
@@ -206,6 +207,7 @@ export const CLI_ROUTES: Record<string, (rest: string[]) => Promise<void> | void
   forgetting: forgettingCommand,
   trigger: triggerCommand,
   worktree: worktreeCommand,
+  lab: labCommand,
   schedule: scheduleCommand,
   governance: governanceCommand,
   assistant: (args) => assistantCommand(args),
@@ -527,6 +529,15 @@ export const USAGE_BODY = `Usage:
   keryx learn promote <id>                      project accepted -> user candidate; TTY + typed confirm
   keryx learn graduate [--domain <d>] | graduate apply <proposal-id>
   keryx learn prune [--dry-run] [--json]
+  keryx lab up [--project <dir>] [--model <id>] [--model-on container|host] [--name <name>] [--yes]
+                                               Work without internet: keryx and a copy of this project in Docker, with a local model
+  keryx lab pull <id> | --file <path.gguf>     Download and check a model for the lab, or add your own file
+  keryx lab models [--json]                    Models for the lab: size, memory, what is downloaded
+  keryx lab shell [--name <name>]              Open keryx shell in a running lab
+  keryx lab check [--name <name>] [--json]     Look for a way out of the lab and ask the model for a tool call
+  keryx lab changes [--name <name>]            Bring the commits of the lab to the branch lab/<name>
+  keryx lab down [--name <name>] [--delete-work] [--delete-models]
+                                               Stop the lab; its copy of the project and the models stay unless deleted
   keryx worktree create <name> [--base <ref>] [--branch <b>] [--path <dir>] [--json]
                                                git worktree add on a new branch, then prepare
   keryx worktree prepare [--only env,deps,ports,indexes] [--json] [--force]
@@ -610,6 +621,7 @@ Commands:
   hooks     Keryx shell lifecycle hooks: list/validate/test, trust project hooks, enable/disable a registration
   bundle    Portable bundle export/import of skills, rules, agents, memory and hooks across scopes and harnesses
   learn     Self-learning loop: observe, extract, review, accept/reject, apply, promote, graduate, prune
+  lab       A Docker environment without internet: a copy of the project, a local model, isolation checks
   worktree  Ready a linked git worktree (env files, dependencies, ports, memory index) and carry its findings out before removal
 `;
 

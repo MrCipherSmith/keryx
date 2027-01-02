@@ -51,6 +51,8 @@ const CONTEXT_WINDOW_KEYS = [
   "max_model_len",
   "max_input_tokens",
   "maxInputTokens",
+  // llama.cpp `llama-server`: `meta.n_ctx`, the window it was started with. `n_ctx_train` is not read: it is the model's own.
+  "n_ctx",
 ] as const;
 
 const NESTED_LIMIT_KEYS = ["architecture", "top_provider", "topProvider", "meta", "limits", "capabilities"] as const;

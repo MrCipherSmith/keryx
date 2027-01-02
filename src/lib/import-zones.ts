@@ -254,6 +254,10 @@ export const ZONE_TABLE: readonly ZoneEntry[] = [
   // memory and learning. Core: `ctx` (core) reads its agent lines, the adapter
   // commands and the harness (client) call it, and it imports nothing above.
   { segment: "worktree", zone: "core" },
+
+  // `keryx lab`: Docker, the model server and the way a project goes in and out. Called by `commands/lab.ts` only, and
+  // imports nothing outside `lib`.
+  { segment: "lab", zone: "core" },
   // Flow 356 (A-1, audit remediation 3): the impact-evidence gate
   // (`computeImpactEvidence`, the session-state log, the provider, the host-
   // delivery status check) — deterministic composition over the gdgraph

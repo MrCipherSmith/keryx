@@ -496,6 +496,7 @@ test("some core zones have no service.ts, so the facade rule is unsatisfiable fo
     // impact-evidence.ts`) imports it directly, which is exactly the shape
     // this bucket exists to count without penalising it as a bypass.
     "impact-evidence",
+    "lab",
     "metrics",
     "retention",
     "review",
