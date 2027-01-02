@@ -7,7 +7,7 @@ import { Docker, exec, hardening, networkProblem, type Exec, type ExecResult } f
 import { gateArgs, modelThreads, promptCacheMib, serverArgs } from "./engine";
 import { hostVariantProblem, sandboxProfile, stopRelay } from "./host-engine";
 import { describeImage } from "./image";
-import { download, listModels, parseCatalog } from "./models";
+import { download, listModels, modelDownloads, parseCatalog } from "./models";
 import { LabStore } from "./state";
 
 const ROOT = path.resolve(import.meta.dir, "../..");
@@ -93,17 +93,18 @@ describe("the model server", () => {
 });
 
 describe("the sandbox on the Mac", () => {
-  const options = { engineDir: "/e", model: "/m.gguf", keyFile: "/k", port: 5000 };
+  const options = { engineDir: "/e", models: ["/m-1.gguf", "/m-2.gguf"], keyFile: "/k", port: 5000 };
   test("denies by default and has no way out", () => {
     const profile = sandboxProfile(options);
     expect(profile).toContain("(deny default)");
     expect(profile).toContain('(local tcp "localhost:5000")');
+    expect(profile).toContain('(literal "/m-1.gguf") (literal "/m-2.gguf")');
     expect(profile).not.toContain("network-outbound");
     expect(profile).not.toContain("file-write");
     expect(profile.match(/allow process-exec[^\n]*/g)).toEqual(['allow process-exec (literal "/e/llama-server"))']);
   });
   test("a path cannot add rules", () => {
-    expect(() => sandboxProfile({ ...options, model: '/x") (allow default) ("' })).toThrow("sandbox profile");
+    expect(() => sandboxProfile({ ...options, models: ['/x") (allow default) ("'] })).toThrow("sandbox profile");
   });
   test("is offered only on a Mac with Apple silicon", () => {
     expect(hostVariantProblem("linux", "x64", () => true)).toContain("only on a Mac");
@@ -181,6 +182,25 @@ describe("the model list", () => {
     const [first] = json(file).models;
     for (const change of [{ revision: "main" }, { url: first.url.replace("https", "http") }, { contextTokens: 4096 }, { sha256: "x" }, { memoryBytes: 0 }]) {
       expect(() => parseCatalog({ schemaVersion: 1, models: [{ ...first, ...change }] })).toThrow("broken entry");
+    }
+  });
+  test("a model in parts gets the names llama.cpp looks for, and is there only when every part is", () => {
+    const model = parseCatalog(json(file)).find((one) => one.parts !== undefined)!;
+    const store = new LabStore(scratch());
+    const files = modelDownloads(model, store);
+    expect(files.map((one) => path.basename(one.target))).toEqual([1, 2, 3].map((part) => `${model.sha256}-0000${part}-of-00003.gguf`));
+    expect(files.map((one) => one.item.sha256)).toEqual(model.parts!.map((part) => part.sha256));
+    const installed = (): boolean | undefined => listModels([model], store)[0]!.installed;
+    files.slice(1).forEach((one) => writeFileSync(one.target, "x"));
+    expect(installed()).toBe(false);
+    writeFileSync(files[0]!.target, "x");
+    expect(installed()).toBe(true);
+  });
+  test("parts that do not agree with their entry are refused", () => {
+    const entry = json(file).models.find((one: { parts?: unknown }) => one.parts !== undefined);
+    const [first, second, third] = entry.parts;
+    for (const parts of [[], [first], [second, first, third], [first, second], [first, second, { ...third, url: third.url.replace(entry.revision, "main") }], [first, second, { ...third, sha256: "x" }]]) {
+      expect(() => parseCatalog({ schemaVersion: 1, models: [{ ...entry, parts }] })).toThrow("broken entry");
     }
   });
   test("says what fits", () => {

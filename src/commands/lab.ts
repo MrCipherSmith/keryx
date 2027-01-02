@@ -19,7 +19,7 @@ import { ENGINE_IMAGE, ENGINE_IMAGE_BYTES, ENGINE_MAC, MODEL_PORT, newModelKey, 
 import { LAB_EXIT, LabError } from "../lab/errors";
 import { hostEngineReady, hostVariantProblem, relayLog, runRelay, startRelayProcess, stopRelay, unpackHostEngine } from "../lab/host-engine";
 import { buildImage, describeImage, hasImage, labAsset, type LabImage } from "../lab/image";
-import { addLocalModel, download, removeDownloads, gigabytes, listModels, MIN_CONTEXT, modelMemory, parseCatalog, requireSpace, sha256File, type LabModel } from "../lab/models";
+import { addLocalModel, download, removeDownloads, gigabytes, listModels, MIN_CONTEXT, modelDownloads, modelMemory, parseCatalog, requireSpace, sha256File, type LabModel } from "../lab/models";
 import { startGate } from "../lab/mux";
 import { Git, importProject, landWork, readProject, readWork, summarizeWork, takeWork } from "../lab/project";
 import { LAB_NAME, LabStore, type LabState } from "../lab/state";
@@ -231,7 +231,8 @@ async function missingParts(context: Context, image: LabImage, model: LabModel, 
 
 async function fetchParts(context: Context, image: LabImage, model: LabModel, missing: Missing): Promise<void> {
   const { docker, store } = context;
-  if (missing.model) requireSpace(store.dir("models"), model.sizeBytes, `the model ${model.id}`);
+  const wanted = missing.model ? modelDownloads(model, store).filter((one) => !existsSync(one.target)) : [];
+  if (missing.model) requireSpace(store.dir("models"), wanted.reduce((sum, one) => sum + one.item.sizeBytes, 0), `the model ${model.id}`);
   await withLabsStopped(context, async () => {
     if (missing.keryxImage) await ensureImage(context, image);
     if (missing.engineImage) {
@@ -243,7 +244,7 @@ async function fetchParts(context: Context, image: LabImage, model: LabModel, mi
       await download(docker, store, image.tag, ENGINE_MAC, archive);
       try { await unpackHostEngine(store, archive); } finally { rmSync(archive, { force: true }); }
     }
-    if (missing.model) await download(docker, store, image.tag, { label: model.id, url: model.url!, sizeBytes: model.sizeBytes, sha256: model.sha256 }, store.modelFile(model.sha256));
+    for (const one of wanted) await download(docker, store, image.tag, one.item, one.target);
   });
 }
 
@@ -400,7 +401,7 @@ async function up(context: Context, args: string[]): Promise<number> {
   const state: LabState = {
     schemaVersion: 1, name, project: project.root, base: fresh ? project.head : before!.base,
     ...(fresh || before?.taken === undefined ? {} : { taken: before.taken }),
-    model: { id: model.id, sha256: model.sha256, contextTokens: model.contextTokens ?? MIN_CONTEXT }, modelOn,
+    model: { id: model.id, sha256: model.sha256, ...(model.parts === undefined ? {} : { files: model.parts.length }), contextTokens: model.contextTokens ?? MIN_CONTEXT }, modelOn,
     cacheMib: promptCacheMib(memoryBudget(modelOn, engine, totalmem()) - (await memoryInUse(context, modelOn)), modelMemory(model)),
   };
   store.write(state);
@@ -630,7 +631,7 @@ async function deleteModels(context: Context): Promise<number> {
   const files = readdirSync(dir).filter((file) => file.endsWith(".gguf"));
   const size = files.reduce((sum, file) => sum + statSync(path.join(dir, file)).size, 0);
   if (files.length === 0) { say("There are no downloaded models."); return LAB_EXIT.ok; }
-  if (!(await context.confirm(`Delete ${files.length} downloaded models, ${gigabytes(size)}?`))) return LAB_EXIT.refused;
+  if (!(await context.confirm(`Delete ${files.filter((file) => !/-of-\d{5}\.gguf$/.test(file) || file.includes("-00001-of-")).length} downloaded models, ${gigabytes(size)}?`))) return LAB_EXIT.refused;
   for (const part of ["models", "incoming"]) rmSync(store.dir(part), { recursive: true, force: true });
   say("The models are deleted.");
   return LAB_EXIT.ok;

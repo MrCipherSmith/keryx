@@ -68,15 +68,16 @@ export async function startModelContainer(docker: Docker, store: LabStore, optio
   const { name, model } = options;
   const names = labNames(name);
   const user = hostUser();
-  const file = store.modelFile(model.sha256);
-  chmodSync(file, 0o444);
+  const files = store.modelFiles(model.sha256, model.parts?.length);
+  files.forEach((file) => chmodSync(file, 0o444));
+  const inside = (file: string): string => `/models/${path.basename(file)}`;
   await docker.ok([
     "run", "--detach", "--name", names.model, ...labels(name, "model"),
     "--network", names.network, "--network-alias", "model", "--restart", "on-failure:3",
     ...hardening({ user: `${user.uid}:${user.gid}`, memoryBytes: Math.round(modelMemory(model) * 1.1) + options.cacheMib * 1024 * 1024 }), ...NO_PROXY_ENV,
-    "-v", `${file}:/model.gguf:ro`, "-v", `${modelKey(store, name).file}:/model.key:ro`,
+    ...files.flatMap((file) => ["-v", `${file}:${inside(file)}:ro`]), "-v", `${modelKey(store, name).file}:/model.key:ro`,
     options.image ?? ENGINE_IMAGE,
-    ...serverArgs({ model: "/model.gguf", id: model.id, contextTokens: options.contextTokens, host: "0.0.0.0", port: MODEL_PORT, keyFile: "/model.key", cacheMib: options.cacheMib }),
+    ...serverArgs({ model: inside(files[0]!), id: model.id, contextTokens: options.contextTokens, host: "0.0.0.0", port: MODEL_PORT, keyFile: "/model.key", cacheMib: options.cacheMib }),
     "-t", String(modelThreads(options.cpus)),
   ], {}, "Starting the model");
 }

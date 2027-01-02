@@ -67,6 +67,33 @@
               "catalog",
               "local"
             ]
+          },
+          "parts": {
+            "type": "array",
+            "minItems": 2,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "url",
+                "sizeBytes",
+                "sha256"
+              ],
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "pattern": "^https://"
+                },
+                "sizeBytes": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              }
+            }
           }
         },
         "if": {
@@ -96,6 +123,11 @@
               {
                 "required": [
                   "revision"
+                ]
+              },
+              {
+                "required": [
+                  "parts"
                 ]
               }
             ]

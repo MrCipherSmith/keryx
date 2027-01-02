@@ -209,7 +209,7 @@ export async function runCheck(docker: Docker, store: LabStore, state: LabState,
       // The lab is closed by Docker alone until keryx has its own closed mode.
       closedMode: false,
       checks,
-      model: state.model,
+      model: { id: state.model.id, sha256: state.model.sha256, contextTokens: state.model.contextTokens },
       engine: { name: "llama.cpp", version: ENGINE_VERSION, location: state.modelOn, accelerator: gate ? "metal" : "cpu", ...(tool.tokensPerSecond === undefined ? {} : { tokensPerSecond: tool.tokensPerSecond }) },
       docker: engine.version,
     };
