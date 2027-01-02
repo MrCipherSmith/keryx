@@ -231,7 +231,26 @@ works with that figure:
 - The conversation is shortened only when the window fills up, not every few steps. A
   local model reads everything again after each such change, and that takes time.
 
-This works for the built-in `ollama` provider on your computer. For a server you
+### Small models
+
+A small model works better with few tools and a short instruction, and it reads its first
+request several times faster. keryx does this by itself when Ollama says that the model
+has at most 15 billion parameters or is loaded with a window of at most 49,152 tokens:
+
+- The model starts with the basic tools: read, list and search files, edit a file, run
+  commands, ask you. It sees the names of all other tools and adds one when it needs it.
+  Your `--allow-tools` list is used as it is when it has up to 12 tools.
+- The general instruction is about six times shorter. Your project's own rules stay.
+- A reply may take at most a quarter of the window, and a model that only thinks, without
+  taking a step, is stopped and asked to act.
+
+keryx says `[small model]` when it starts such a session. Set `KERYX_SMALL_MODEL=off` to
+work with everything from the start, or `KERYX_SMALL_MODEL=on` for a small model on
+another server, where keryx cannot see the size.
+
+### Ollama on another machine
+
+What keryx reads from Ollama works for the built-in `ollama` provider on your computer. For a server you
 connected as a custom provider, including Ollama on another machine, keryx may not know
 the window. Set it yourself: `keryx routing profile set <provider>/<model> --context 32768`.
 

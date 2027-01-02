@@ -7,9 +7,11 @@ import {
   MAX_UNFINISHED_REPLY_NUDGES,
   normalizeToolArguments,
   readToolArguments,
+  isWaitingCommand,
   LOOP_NUDGE,
   LoopWatch,
   MAX_STALE_STEPS,
+  MAX_WAITING_ATTEMPTS,
   RepeatLedger,
   STALE_STEPS_PER_NUDGE,
   StaleSteps,
@@ -87,6 +89,20 @@ import { IMPACT_EVIDENCE_HOOK_ID } from "../harness/hooks/builtins";
 import { extractFilePathsFromToolInput } from "../harness/hooks/runtime";
 import type { HookFireResult } from "../harness/hooks/runtime";
 import type { PolicyOutcome } from "../harness/policy/types";
+import {
+  ENV_SMALL_MODEL,
+  GENERAL_INSTRUCTION_END,
+  GENERAL_INSTRUCTION_START,
+  isSmallModel,
+  isSmallSet,
+  MORE_TOOLS,
+  OfferedTools,
+  type ServedModel,
+  shortInstruction,
+  SMALL_MODEL_THINKING_CHARS,
+  smallModelOutputTokens,
+  THINKING_NUDGE,
+} from "./small-model";
 import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
 import type { ToolRisk } from "../harness/tool/types";
 import {
@@ -2536,7 +2552,7 @@ export function buildAgentSystemInstruction(orient?: string, ctx: AgentInstructi
       "definition pattern — it returns file:line — then read_file near that line.\n";
 
   const base =
-    "You are the keryx interactive agent (project harness). You have read-only tools to " +
+    GENERAL_INSTRUCTION_START + "You have read-only tools to " +
     "inspect the real project: get_cwd, list_dir, read_file (filesystem), and " +
     `${metaprojectTools}, workspace_overview, workspace_read, workspace_list, workspace_show, ` +
     "slate_read, slate_write_seed " +
@@ -2678,7 +2694,7 @@ export function buildAgentSystemInstruction(orient?: string, ctx: AgentInstructi
     "result is the answer." +
     " A `keryx …` command that answers `index-incomplete` or nothing is not a finding about this " +
     "project — that is what an unbuilt or uninitialized workspace looks like, and `keryx init` (or " +
-    "`keryx update`) is what creates the workspace those tools read." +
+    GENERAL_INSTRUCTION_END +
     (ctx.busJoined === true ? buildBusConductBlock() : "") +
     (ctx.herdrCore !== undefined && ctx.herdrCore.length > 0 ? `\n\n${ctx.herdrCore}` : "");
 
@@ -2789,7 +2805,7 @@ export function reserveToolAttempt(
   input: string,
 ): { ok: true; hash: string; attempt: number } | { ok: false; hash: string; reason: string } {
   const hash = toolCallHash(name, input);
-  const maxAttempts = state.maxAttempts ?? MAX_ATTEMPTS_PER_HASH;
+  const maxAttempts = isWaitingCommand(name, input) ? MAX_WAITING_ATTEMPTS : (state.maxAttempts ?? MAX_ATTEMPTS_PER_HASH);
   const prev = state.attempts.get(hash) ?? 0;
   // F-006: a repeatable tool (see REPEATABLE_TOOL_NAMES) is never refused for
   // repeating the same hash — its whole purpose is polling the same input.
@@ -2909,6 +2925,26 @@ type AgentCapabilityDeps = Pick<AgentDeps, "contextWindow" | "getContextWindow">
 /** The window the server running the model loaded it with; `undefined` for a cloud model or a server that does not say. */
 function servedContextWindow(deps: AgentCapabilityDeps): number | undefined {
   return deps.modelId === undefined ? undefined : deps.provider?.servedWindow?.current(deps.modelId);
+}
+
+/** The same server's word on the model itself; `undefined` when no local server reports on it. */
+function servedModel(deps: AgentCapabilityDeps): ServedModel | undefined {
+  const { modelId } = deps;
+  const served = deps.provider?.servedWindow;
+  const window = modelId === undefined ? undefined : served?.current(modelId);
+  return modelId === undefined || window === undefined ? undefined : { window, parameters: served?.parameters?.(modelId) };
+}
+
+const sessionOfferedTools = new WeakMap<NormalizedMessage[], OfferedTools>();
+
+/** What this session's small model has been given so far; the operator is told once why it is not everything. */
+function offeredToolsOf(history: NormalizedMessage[], system: (text: string) => void): OfferedTools {
+  const known = sessionOfferedTools.get(history);
+  if (known !== undefined) return known;
+  const created = new OfferedTools();
+  sessionOfferedTools.set(history, created);
+  system(`\n[small model] Starting with the basic tools and a short instruction; the model adds other tools when it needs them. ${ENV_SMALL_MODEL}=off turns this off.\n`);
+  return created;
 }
 
 /** What the model's profile says for these deps; without a model to resolve, the live figure and the default. */
@@ -3924,7 +3960,7 @@ async function runAgentTurnCore(
     subagentBudget === undefined
       ? undefined
       : validateDirectBudget("subagentBudget.advisoryToolCalls", subagentBudget.advisoryToolCalls, 0);
-  const maxOutputTokens =
+  let maxOutputTokens =
     validateDirectBudget("maxOutputTokens", deps.maxOutputTokens, 1) ?? resolveAgentMaxOutputTokens();
   // flow 268 T16: `deps.reasoningEffort` is already resolved by the caller (see
   // its doc comment) — "off"/absent both mean "not requested", and only then is
@@ -4103,7 +4139,9 @@ async function runAgentTurnCore(
     workingMemoryHost ? deps.tools : deps.tools.filter((t) => !WORKING_MEMORY_TOOL_NAMES.includes(t.definition.name)),
   );
   const toolByName = new Map(turnTools.map((t) => [t.definition.name, t]));
-  const toolDefs = turnTools.map((t) => t.definition);
+  let toolDefs = turnTools.map((t) => t.definition);
+  // Set at the first round, once a local server has said which model it runs: see `small-model.ts`.
+  let offeredTools: OfferedTools | undefined;
   const maxAttempts = resolveAgentMaxAttemptsPerHash();
   const parentRunId = deps.idSeq();
   const actionRequest = isActionRequest(userLine);
@@ -4286,9 +4324,12 @@ async function runAgentTurnCore(
     // A failed shell command may still have changed files (`sed … && bun test`); a failed patch writes nothing.
     const mayHaveChanged =
       risk === "write" ? result.isError !== true : risk === "shell" && !readOnlyShellCommand(call.input, deps.cwd ?? process.cwd());
-    const firstChange = mayHaveChanged && repeats.recordPossibleChange(hash);
+    // While a command waits, something outside may change: what was asked before may be asked again.
+    const waited = isWaitingCommand(call.name, call.input);
+    const firstChange = (mayHaveChanged && repeats.recordPossibleChange(hash)) || waited;
     // A new command that may write and succeeded did something, whatever it printed; a failed one is judged by its error.
-    if (firstChange && result.isError !== true) staleSteps.recordProgress();
+    if (waited) staleSteps.recordWait();
+    else if (firstChange && result.isError !== true) staleSteps.recordProgress();
     else if (!REPEATABLE_TOOL_NAMES.has(call.name)) staleSteps.recordLook(call.name, call.input, result.output, result.isError === true);
     if (!firstChange) return;
     for (const other of [...budget.attempts.keys()]) {
@@ -4484,6 +4525,9 @@ async function runAgentTurnCore(
   let roundOutputLimitReached: boolean;
   // That reply was cut by keryx, because it repeated the same text over and over.
   let replyLooped = false;
+  // The same for a small model that went on thinking without acting.
+  let thoughtTooLong = false;
+  let smallModel = false;
   let outputLimitNudges = 0;
   let planFollowThroughCount = 0;
   let lastFollowThroughSignature: string | undefined;
@@ -4645,6 +4689,18 @@ async function runAgentTurnCore(
         system(turnStoppedLine(signal));
         return recovery === undefined ? {} : { finishReason: "interrupted" };
       }
+      smallModel = isSmallModel(servedModel(deps));
+      if (smallModel) {
+        deps = { ...deps, systemInstruction: shortInstruction(deps.systemInstruction, [CLIENT_RUNS_TERMINAL_RULE]) };
+        maxOutputTokens = smallModelOutputTokens(maxOutputTokens, DEFAULT_MAX_OUTPUT_TOKENS, agentContextWindow(deps));
+        // A child has the tools its parent chose, and has to end with one of them.
+        if (subagentBudget === undefined && !isSmallSet(turnTools)) offeredTools = offeredToolsOf(history, system);
+      }
+    }
+    if (offeredTools !== undefined) {
+      const offered = offeredTools.select(turnTools);
+      toolDefs = offered.map((t) => t.definition);
+      for (const tool of offered) if (tool.definition.name === MORE_TOOLS) toolByName.set(MORE_TOOLS, tool);
     }
     if (roundState.round >= roundState.maxRounds) {
       if (subagentBudget !== undefined) {
@@ -4865,6 +4921,7 @@ async function runAgentTurnCore(
       calls.length = 0;
       errored = false;
       replyLooped = false;
+      thoughtTooLong = false;
       const textLoop = new LoopWatch();
       const reasoningLoop = new LoopWatch();
       const attemptStartedAt = performance.now();
@@ -4911,6 +4968,8 @@ async function runAgentTurnCore(
             if (event.redacted !== true && reasoningLoop.push(event.text ?? "")) {
               reasoningText = withoutLoop(reasoningText);
               replyLooped = true;
+            } else if (smallModel && assistantText.length === 0 && calls.length === 0 && reasoningText.length > SMALL_MODEL_THINKING_CHARS) {
+              thoughtTooLong = true;
             }
           } else if (event.kind === "reasoning_replay") {
             if (reasoningStartedAt === undefined) reasoningStartedAt = now();
@@ -4971,7 +5030,7 @@ async function runAgentTurnCore(
             roundOutputLimitReached = event.outputLimitReached === true;
             break;
           }
-          if (replyLooped) {
+          if (replyLooped || thoughtTooLong) {
             // Leaving the stream closes the connection, so the server stops generating. From here the reply is handled as
             // one cut at the output limit: that is where it was heading.
             terminalSeen = true;
@@ -5231,6 +5290,8 @@ async function runAgentTurnCore(
     // it is dropped, so the cut reply is answered as cut (one small step) instead of as invalid input for the model to
     // resend whole.
     if (roundOutputLimitReached && calls.some((call) => !parsesAsJson(call.input)) && (await readReviewOnce()).runSeen) calls.length = 0;
+    // A small model may call a tool it only knows by name: the call runs, and the tool goes with the requests from now on.
+    if (offeredTools !== undefined) for (const call of calls) if (toolByName.has(call.name)) offeredTools.add(call.name);
     // Before the repeat guard, the hooks and the approval read the arguments, so all of them see the call that runs.
     for (const call of calls) call.input = normalizeToolArguments(call.name, call.input, toolByName.get(call.name)?.definition.inputSchema);
     if (calls.length === 0 && roundOutputLimitReached) {
@@ -5239,7 +5300,8 @@ async function runAgentTurnCore(
       // files now" and no files. Ask the model to carry on in smaller steps, a bounded number of times.
       const warnOutputLimit = (): void =>
         system(
-          replyLooped ? "\n[stopped] The model keeps repeating the same text. The task may not be finished; rephrase the request, or use another model.\n" : `\n[warning] The model's reply was cut off at the output-token limit and was not completed. ` +
+          thoughtTooLong ? "\n[stopped] The model keeps thinking without taking a step. Ask for a smaller step, or use another model.\n"
+          : replyLooped ? "\n[stopped] The model keeps repeating the same text. The task may not be finished; rephrase the request, or use another model.\n" : `\n[warning] The model's reply was cut off at the output-token limit and was not completed. ` +
             `Ask for the step in smaller parts, or raise the limit with ${ENV_AGENT_MAX_OUTPUT_TOKENS} or the ` +
             `maxOutputTokens setting (a value above the model's own output maximum is rejected by the provider).\n`,
         );
@@ -5247,7 +5309,9 @@ async function runAgentTurnCore(
       // ends the turn there with the warning.
       if (outputLimitNudges < MAX_OUTPUT_LIMIT_NUDGES && roundState.round < roundState.maxRounds) {
         outputLimitNudges += 1;
-        system(replyLooped
+        system(thoughtTooLong
+          ? "\n[thinking] The model thought for too long without acting; stopped it and asking for the next step.\n"
+          : replyLooped
           ? "\n[repeat] The model's reply repeated the same text over and over; stopped it and asking for a concrete step.\n"
           : "\n[output limit] The model's reply was cut off at the output-token limit; asking it to continue in smaller steps.\n");
         // In a managed review the generic advice is not enough: name the one command the package state asks for.
@@ -5256,7 +5320,7 @@ async function runAgentTurnCore(
         if (isAborted() || deps.hasPendingUserInput?.() === true) return {};
         history.push({
           role: "user",
-          content: replyLooped ? wrapHarnessNudge(LOOP_NUDGE, controlNonce) : reviewStep === undefined ? buildOutputLimitNudge(controlNonce) : buildEmptyRoundNote(true, maxOutputTokens, controlNonce, reviewStep),
+          content: thoughtTooLong ? wrapHarnessNudge(THINKING_NUDGE, controlNonce) : replyLooped ? wrapHarnessNudge(LOOP_NUDGE, controlNonce) : reviewStep === undefined ? buildOutputLimitNudge(controlNonce) : buildEmptyRoundNote(true, maxOutputTokens, controlNonce, reviewStep),
           provenance: "harness",
           ts: now(),
         });

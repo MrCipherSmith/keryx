@@ -11,6 +11,7 @@ All notable changes to `keryx` are documented here. The format follows
 - `keryx lab up` starts a working environment without internet in Docker: keryx, a copy of the project's last commit and a local model it downloads for you. It looks for a way out before it lets you in. `keryx lab changes` brings the agent's commits back as a separate branch. On a Mac with Apple silicon the model runs beside Docker on the GPU, in a sandbox without internet; elsewhere it runs on the CPU, which is slow for real work. Docker Engine 28 or newer is needed.
 - `keryx lab` knows Qwen4-35B-A3B, a strong model for a computer with a lot of memory, and can download a model published in several files.
 - `keryx lab up --with-deps` prepares the packages of an npm, pnpm or Bun project, so that the agent can run its tests without internet. The download sees only the manifests and the lock file, reaches only the servers you were shown, and runs no scripts; install scripts run later, without a network. The lab now has Node, npm and pnpm.
+- A small model in Ollama starts with the ten basic tools and a short instruction, and adds other tools by name when it needs them. keryx decides by the model's size and window; `KERYX_SMALL_MODEL=on` or `off` decides for it. A small model that only thinks without acting is stopped and asked for a step.
 
 ### Fixed
 
@@ -31,6 +32,7 @@ All notable changes to `keryx` are documented here. The format follows
 - A reply that repeats the same text over and over is stopped early, and the model is asked for a concrete step. Until now it ran to the output limit and stayed in the conversation whole.
 - keryx notices when the model goes in circles with slightly different calls: after 4 steps in a row with nothing new it asks for another approach, after 12 it ends the turn. Until now this went on to the round limit, up to 200 requests.
 - When keryx stops reading a reply, the connection to an OpenAI-compatible or Ollama server is closed at once, so a local server does not go on generating.
+- An agent that waits for something slow with `sleep 30 && ...` may ask the same again and get the same answer. Until now the fourth such command was refused and the turn could end.
 
 ### Security
 

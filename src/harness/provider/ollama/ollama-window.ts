@@ -36,23 +36,40 @@ function canonicalName(name: string): string {
   return lastSegment.includes(":") ? trimmed : `${trimmed}:latest`;
 }
 
-/** The window `/api/ps` reports for `modelId`; `undefined` when the model is not loaded or the server does not say. */
-export function loadedOllamaWindow(body: unknown, modelId: string): number | undefined {
+export type LoadedOllamaModel = { readonly window: number; readonly parameters: number | undefined };
+
+/** What `/api/ps` reports about `modelId`; `undefined` when the model is not loaded or the server does not say its window. */
+export function loadedOllamaModel(body: unknown, modelId: string): LoadedOllamaModel | undefined {
   const models = (body as { models?: unknown } | null)?.models;
   if (!Array.isArray(models)) return undefined;
   const wanted = canonicalName(modelId);
   for (const entry of models as unknown[]) {
     if (typeof entry !== "object" || entry === null) continue;
-    const { name, model, context_length: window } = entry as Record<string, unknown>;
+    const { name, model, context_length: window, details } = entry as Record<string, unknown>;
     if (![name, model].some((n) => typeof n === "string" && canonicalName(n) === wanted)) continue;
-    if (typeof window === "number" && Number.isSafeInteger(window) && window > 0) return window;
+    if (typeof window === "number" && Number.isSafeInteger(window) && window > 0) {
+      return { window, parameters: parameterCount((details as { parameter_size?: unknown } | null | undefined)?.parameter_size) };
+    }
   }
   return undefined;
 }
 
+/** The window alone. */
+export function loadedOllamaWindow(body: unknown, modelId: string): number | undefined {
+  return loadedOllamaModel(body, modelId)?.window;
+}
+
+const PARAMETER_UNITS: Record<string, number> = { K: 1e3, M: 1e6, B: 1e9, T: 1e12 };
+
+/** Ollama writes the size as "4.2B" or "752.39M". */
+function parameterCount(size: unknown): number | undefined {
+  const match = typeof size === "string" ? /^(\d+(?:\.\d+)?)\s*([KMBT])$/i.exec(size.trim()) : null;
+  return match === null ? undefined : Number(match[1]) * PARAMETER_UNITS[match[2]!.toUpperCase()]!;
+}
+
 /** {@link ServedWindow} over Ollama's own API. Every failure leaves the window unknown: the request itself then reports it. */
 export class OllamaServedWindow implements ServedWindow {
-  private readonly windows = new Map<string, number>();
+  private readonly models = new Map<string, LoadedOllamaModel>();
 
   constructor(
     private readonly fetchFn: typeof fetch,
@@ -60,32 +77,36 @@ export class OllamaServedWindow implements ServedWindow {
   ) {}
 
   current(modelId: string): number | undefined {
-    return this.windows.get(canonicalName(modelId));
+    return this.models.get(canonicalName(modelId))?.window;
+  }
+
+  parameters(modelId: string): number | undefined {
+    return this.models.get(canonicalName(modelId))?.parameters;
   }
 
   async refresh(modelId: string, options: { readonly signal?: AbortSignal | undefined; readonly onLoad?: () => void } = {}): Promise<void> {
     if (isOllamaCloudModel(modelId)) return;
     const key = canonicalName(modelId);
-    let window = await this.loaded(modelId, options.signal);
-    if (window === undefined) {
-      this.windows.delete(key);
+    let model = await this.loaded(modelId, options.signal);
+    if (model === undefined) {
+      this.models.delete(key);
       if (options.signal?.aborted === true || !this.reachable) return;
       // The request would load the model anyway, so loading it here costs no extra time.
       options.onLoad?.();
       const response = await this.ask("/api/generate", LOAD_TIMEOUT_MS, options.signal, { model: modelId, stream: false });
       if (response === undefined) return;
-      window = await this.loaded(modelId, options.signal);
+      model = await this.loaded(modelId, options.signal);
     }
-    if (window !== undefined) this.windows.set(key, window);
+    if (model !== undefined) this.models.set(key, model);
   }
 
   /** Whether the last `/api/ps` answered: a server without it is not asked to load anything. */
   private reachable = false;
 
-  private async loaded(modelId: string, signal: AbortSignal | undefined): Promise<number | undefined> {
+  private async loaded(modelId: string, signal: AbortSignal | undefined): Promise<LoadedOllamaModel | undefined> {
     const body = await this.ask("/api/ps", PS_TIMEOUT_MS, signal);
     this.reachable = Array.isArray((body as { models?: unknown } | undefined)?.models);
-    return loadedOllamaWindow(body, modelId);
+    return loadedOllamaModel(body, modelId);
   }
 
   private async ask(path: string, timeoutMs: number, signal: AbortSignal | undefined, body?: object): Promise<unknown> {

@@ -29,6 +29,7 @@ export function wrapProvider(
     ...(served === undefined ? {} : {
       servedWindow: target === undefined ? served : {
         current: () => served.current(target),
+        parameters: () => served.parameters?.(target),
         refresh: (_modelId, refreshOptions) => served.refresh(target, refreshOptions),
       } satisfies ServedWindow,
     }),

@@ -17,6 +17,7 @@ import {
   RepeatLedger,
   resultFingerprint,
   STALE_STEPS_PER_NUDGE,
+  isWaitingCommand,
   StaleSteps,
   unfinishedReply,
   unknownToolMessage,
@@ -411,4 +412,12 @@ describe("a model server that stays silent", () => {
     expect(result.providerError).toBeUndefined();
     expect(text()).not.toContain("KERYX_MODEL_SILENCE_TIMEOUT");
   });
+});
+
+test("isWaitingCommand: a command that sleeps first, for at least five seconds", () => {
+  const waits = (command: string): boolean => isWaitingCommand("shell_exec", JSON.stringify({ command }));
+  for (const yes of ["sleep 30 && gh run view 1", "sleep 60", " sleep 1m; cat log", "sleep 5\ncat log"]) expect(waits(yes)).toBe(true);
+  for (const no of ["sleep 1 && ls", "bun test", "echo sleep 30", "sleep 30x", "sleep $N"]) expect(waits(no)).toBe(false);
+  expect(isWaitingCommand("read_file", JSON.stringify({ command: "sleep 30" }))).toBe(false);
+  expect(isWaitingCommand("shell_exec", "not json")).toBe(false);
 });
