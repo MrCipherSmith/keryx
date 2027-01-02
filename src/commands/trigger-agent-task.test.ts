@@ -316,6 +316,7 @@ describe("AC2: one unattended turn, and a report the dispatcher writes", () => {
 
   test("flow 429 (M1): an unattended run keeps the 40-round limit under trust, however its prompt reads", async () => {
     await addConfirmedSchedule(root, entry({ mode: "trust" }));
+    let probed = 0;
     const probe: InteractiveTool = {
       definition: {
         name: "probe_test_tool",
@@ -323,7 +324,7 @@ describe("AC2: one unattended turn, and a report the dispatcher writes", () => {
         inputSchema: { type: "object", properties: { n: { type: "number" } } },
         risk: "read",
       },
-      invoke: async () => ({ output: "ok", isError: false }),
+      invoke: async (input) => ({ output: `probe ${JSON.stringify(input)} at ${probed++}`, isError: false }),
     };
     const provider = scripted(Array.from({ length: 130 }, (_unused, index) => toolCall("probe_test_tool", { n: index }, `c${index}`)));
     await run(provider, "check-github", { extraTools: [probe] });
