@@ -226,7 +226,11 @@ export function isContextOverflowError(error: { kind: string; message?: string }
     // the raw `invalid_request_error` JSON body) and Gemini ("The input token count (N) exceeds
     // the maximum number of tokens allowed (M)").
     /prompt is too long/i.test(message) ||
-    /input token count[^.]*exceeds/i.test(message)
+    /input token count[^.]*exceeds/i.test(message) ||
+    // Ollama ("the prompt is longer than the context length currently available to the model") and
+    // llama.cpp ("request (N tokens) exceeds the available context size (M tokens)").
+    /prompt is longer than the context length/i.test(message) ||
+    /exceeds? the available context size/i.test(message)
   );
 }
 
@@ -264,12 +268,14 @@ export function parseOverflowLimits(message: string | undefined): OverflowLimits
     />\s*([\d,_]+)\s*maximum/i,
     /maximum number of tokens allowed \(([\d,_]+)\)/i,
     /context (?:window|limit) (?:of|is) ([\d,_]+)/i,
+    /available context size \(([\d,_]+) tokens\)/i,
   ]);
   const actual = firstNumber(text, [
     /resulted in ([\d,_]+) tokens/i,
     /prompt is too long: ([\d,_]+) tokens/i,
     /input token count \(([\d,_]+)\)/i,
     /contains at least ([\d,_]+) input tokens/i,
+    /request \(([\d,_]+) tokens\) exceeds/i,
   ]);
   return { ...(actual !== undefined ? { actual } : {}), ...(limit !== undefined ? { limit } : {}) };
 }

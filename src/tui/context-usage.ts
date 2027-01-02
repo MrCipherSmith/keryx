@@ -1,5 +1,5 @@
 // Honest context-window view for /status. A window is shown only when the
-// provider reported one (live `/models` / Ollama `/api/show`). Missing stays
+// provider reported one (live `/models` / Ollama `/api/ps`). Missing stays
 // missing — never a guessed 128k.
 
 export type ContextSegment = {

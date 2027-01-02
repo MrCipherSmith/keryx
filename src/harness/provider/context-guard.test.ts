@@ -147,6 +147,16 @@ describe("isContextOverflowError per provider shape (flow 387 review r1 F-005)",
     ).toBe(true);
   });
 
+  test("Ollama and llama.cpp: a prompt over the loaded window", () => {
+    const ollama =
+      "Ollama API returned HTTP 400: the prompt is longer than the context length currently available to the model; shorten the prompt, adjust the context length in settings, or use a model with a longer context length";
+    const llama = "HTTP 400: request (5432 tokens) exceeds the available context size (4096 tokens), try increasing it";
+    expect(isContextOverflowError({ kind: "invalid_request", message: ollama })).toBe(true);
+    expect(isContextOverflowError({ kind: "invalid_request", message: llama })).toBe(true);
+    expect(parseOverflowLimits(llama)).toEqual({ actual: 5432, limit: 4096 });
+    expect(parseOverflowLimits(ollama)).toEqual({});
+  });
+
   test("auth, rate-limit and 5xx errors are never matched, even with overflow wording", () => {
     const message = "prompt is too long: input token count (9) exceeds the context window";
     for (const kind of ["auth", "rate_limit", "server_error", "unavailable"]) {

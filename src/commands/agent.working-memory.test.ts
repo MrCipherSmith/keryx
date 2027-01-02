@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { estimateRequestTokens } from "../harness/provider/context-guard";
 import { builtinReadOnlyTools, type InteractiveTool } from "../harness/tool/builtin/interactive-tools";
 import { runAgentTurn } from "./agent";
 import { callRound, collectingIo, makeDeps, okReply, scriptedProvider } from "./agent.test-helpers";
@@ -44,6 +45,8 @@ async function run(
   extra: {
     history?: NormalizedMessage[];
     contextWindow?: number;
+    /** The window of a local server that runs the model itself. */
+    servedWindow?: number;
     opened?: boolean;
     /** Replace the read_file call of this 0-based round with a slate_note call. */
     noteAtRound?: number;
@@ -60,6 +63,8 @@ async function run(
   );
   const { provider, requests } = scriptedProvider([...scripts, okReply]);
   const { io, system } = collectingIo();
+  const served = extra.servedWindow;
+  if (served !== undefined) Object.assign(provider, { servedWindow: { current: () => served, refresh: async () => {} } });
   const history: NormalizedMessage[] = extra.history ?? [];
   let readCalls = 0;
   const slateNote: InteractiveTool = {
@@ -92,6 +97,36 @@ async function run(
   );
   return { requests, system, history };
 }
+
+// A local server re-reads everything after the first changed message, so there the window decides, not the round count.
+const firstRewrite = (requests: readonly NormalizedRequest[]): number =>
+  requests.findIndex((r, i) => i > 0 && r.messages[0]?.content !== requests[0]!.messages[0]?.content);
+const isPrefix = (a: NormalizedRequest, b: NormalizedRequest): boolean => a.messages.every((m, i) => b.messages[i]?.content === m.content);
+
+test("a local server with room: nothing is rewritten or announced, every request extends the last one", async () => {
+  const { requests, system } = await run(true, { servedWindow: 200_000 });
+  expect(requests).toHaveLength(ROUNDS + 1);
+  for (let i = 1; i < requests.length; i += 1) expect(isPrefix(requests[i - 1]!, requests[i]!)).toBe(true);
+  expect(system.join("")).not.toContain("[working memory]");
+  const cloud = await run(true, { contextWindow: 200_000 });
+  expect(cloud.system.join("")).toContain("[working memory]");
+});
+
+test("a local server filling up: the steps are announced first, then the request is bounded under the window", async () => {
+  const window = 24_000;
+  const { requests, system } = await run(true, { servedWindow: window });
+  const text = system.join("");
+  expect(text).toContain("leave the request at the next rewrite");
+  expect(text).toContain("older rounds");
+  expect(text.indexOf("leave the request at the next rewrite")).toBeLessThan(text.indexOf("older rounds"));
+  expect(firstRewrite(requests)).toBeGreaterThan(8);
+  for (const r of requests) expect(estimateRequestTokens(r.messages, r.systemInstruction ?? "", r.tools ?? [])).toBeLessThan(window);
+});
+
+test("a local server and a host without working memory: old results stay until the window fills", async () => {
+  const { requests } = await run(false, { servedWindow: 200_000 });
+  for (let i = 1; i < requests.length; i += 1) expect(isPrefix(requests[i - 1]!, requests[i]!)).toBe(true);
+});
 
 function pairingValid(messages: readonly NormalizedMessage[]): boolean {
   const calls = new Set<string>();

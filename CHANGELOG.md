@@ -21,6 +21,9 @@ All notable changes to `keryx` are documented here. The format follows
 - A turn no longer ends silently when the model sends an empty reply, only reasoning, a tool call typed as text, or "now I will run the tests:" without a call. keryx asks it to go on, at most twice a turn, and then says that the task may not be finished.
 - A tool call with broken JSON does not run, and the model is told that the JSON is broken. Until now it could run with empty arguments. An extra comma, a raw line break inside a string, and a number or `true`/`false` sent as text are corrected.
 - A wrong tool name is answered with the closest one. In a session with a short tool list, keryx no longer tells the model to call tools it does not have.
+- With Ollama, keryx uses the context window the model is loaded with, usually 4096 tokens, and not the largest one the model supports. A request that cannot fit is not sent: keryx says how much it needs and how to give Ollama a larger window. Until now Ollama refused it with an error that pointed at your account, or cut it without a word, and the model answered without having seen the task. This also works in Keryx Desktop and for subagents.
+- A conversation with a model in Ollama is shortened when its window fills up, not every few steps, so the model does not read everything again each time.
+- keryx recognises a request that is too long for Ollama or llama.cpp, shortens the conversation and tries once more.
 
 ### Security
 

@@ -2,10 +2,10 @@
 //
 // Keryx talks to many providers, so this module NEVER invents a window
 // (no hardcoded 128k). It only surfaces numbers the provider actually
-// reported: live `/models` fields, Ollama `/api/show`, optional balance,
+// reported: live `/models` fields, Ollama `/api/ps` and `/api/show`, optional balance,
 // and rate-limit response headers when present.
 
-import { isLoopbackHost, isPrivateEgressHost } from "../harness/mutation/guard";
+import { DEFAULT_OLLAMA_BASE_URL, isOllamaCloudModel, loadedOllamaWindow, ollamaHostAllowed } from "../harness/provider/ollama/ollama-window";
 import { envWithSavedApiKeys } from "../lib/shell-config";
 import { OPENAI_CODEX_TYPE } from "../lib/codex-type";
 import { accountCredentialEnv, codexAccountOption, providerTypeOf } from "../lib/provider-accounts";
@@ -22,10 +22,9 @@ import {
 } from "./providers";
 
 export const MODEL_LIMITS_TIMEOUT_MS = 8_000;
-const DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434";
 
 /** How a context-window figure was obtained. Absent = unknown, not guessed. */
-export type ContextWindowSource = "live-models" | "ollama-show";
+export type ContextWindowSource = "live-models" | "ollama-ps" | "ollama-show";
 
 /** Rate-limit counters copied from response headers when the provider sent them. */
 export interface RateLimitSnapshot {
@@ -210,20 +209,21 @@ export function formatRateLimit(limit: RateLimitSnapshot | undefined): string | 
   return parts.length === 0 ? undefined : parts.join(" · ");
 }
 
+/** `num_ctx` in an Ollama `/api/show` answer: the window the model's own file asks the server for. */
+function configuredOllamaWindow(body: unknown): number | undefined {
+  const parameters = (body as { parameters?: unknown } | null)?.parameters;
+  return typeof parameters === "string" ? asPositiveInt(/\bnum_ctx\s+(\d+)/.exec(parameters)?.[1]) : undefined;
+}
+
 /** Ollama `/api/show`: prefer configured `num_ctx`, else architecture `*.context_length`. */
 export function extractOllamaContextWindow(body: unknown): number | undefined {
   if (typeof body !== "object" || body === null) {
     return undefined;
   }
   const rec = body as Record<string, unknown>;
-  if (typeof rec.parameters === "string") {
-    const match = /\bnum_ctx\s+(\d+)/.exec(rec.parameters);
-    if (match?.[1] !== undefined) {
-      const n = asPositiveInt(match[1]);
-      if (n !== undefined) {
-        return n;
-      }
-    }
+  const configured = configuredOllamaWindow(body);
+  if (configured !== undefined) {
+    return configured;
   }
   const info = rec.model_info;
   if (typeof info === "object" && info !== null) {
@@ -267,19 +267,6 @@ async function timedFetch(
   }
 }
 
-function ollamaShowAllowed(baseUrl: string): boolean {
-  let host: string;
-  try {
-    host = new URL(baseUrl).hostname;
-  } catch {
-    return false;
-  }
-  if (isPrivateEgressHost(host) && !isLoopbackHost(host)) {
-    return false;
-  }
-  return true;
-}
-
 async function fetchCompatLimits(
   fetchFn: typeof fetch,
   compat: OpenAiCompatProvider,
@@ -319,6 +306,11 @@ async function fetchCompatLimits(
   };
 }
 
+/**
+ * The window Ollama gives the model: of the loaded model, else the one its file asks for. The maximum
+ * in `/api/show` is not it (a server loads 4096 by default), so an unloaded local model stays unknown
+ * here; the turn loads it and asks again. A cloud model runs elsewhere with its full window.
+ */
 async function fetchOllamaLimits(
   fetchFn: typeof fetch,
   model: string,
@@ -326,8 +318,14 @@ async function fetchOllamaLimits(
   timeoutMs: number,
 ): Promise<Pick<ModelLimits, "contextWindow" | "contextSource">> {
   const resolved = (baseUrl ?? DEFAULT_OLLAMA_BASE_URL).replace(/\/+$/, "");
-  if (!ollamaShowAllowed(resolved)) {
+  if (!ollamaHostAllowed(resolved)) {
     return {};
+  }
+  const cloud = isOllamaCloudModel(model);
+  if (!cloud) {
+    const ps = await timedFetch(fetchFn, `${resolved}/api/ps`, {}, timeoutMs);
+    const loaded = ps?.ok === true ? loadedOllamaWindow(await ps.json().catch(() => undefined), model) : undefined;
+    if (loaded !== undefined) return { contextWindow: loaded, contextSource: "ollama-ps" };
   }
   const res = await timedFetch(
     fetchFn,
@@ -348,7 +346,7 @@ async function fetchOllamaLimits(
   } catch {
     return {};
   }
-  const contextWindow = extractOllamaContextWindow(body);
+  const contextWindow = cloud ? extractOllamaContextWindow(body) : configuredOllamaWindow(body);
   return contextWindow === undefined ? {} : { contextWindow, contextSource: "ollama-show" };
 }
 

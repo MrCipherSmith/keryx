@@ -1891,7 +1891,7 @@ export const REPEAT_FAILURE_HINT_THRESHOLD = 2;
  */
 function formatProviderErrorMessage(error: NormalizedError | undefined): string {
   const base = error?.message ?? error?.kind ?? "provider error";
-  const hint = error?.kind === "context_overflow" ? " Run /compact to shrink the context and try again." : "";
+  const hint = isContextOverflowError(error) ? " Run /compact to shrink the context and try again." : "";
   return `\n[error] ${base}${hint}\n`;
 }
 
@@ -2892,17 +2892,26 @@ export function asksForAutomaticReview(deps: Pick<AgentDeps, "subagentBudget">, 
  * naturally covers all of them.
  */
 type AgentCapabilityDeps = Pick<AgentDeps, "contextWindow" | "getContextWindow"> &
-  Partial<Pick<AgentDeps, "providerId" | "modelId" | "modelProfileDir">>;
+  Partial<Pick<AgentDeps, "providerId" | "modelId" | "modelProfileDir" | "provider">>;
+
+/** The window the server running the model loaded it with; `undefined` for a cloud model or a server that does not say. */
+function servedContextWindow(deps: AgentCapabilityDeps): number | undefined {
+  return deps.modelId === undefined ? undefined : deps.provider?.servedWindow?.current(deps.modelId);
+}
 
 /** What the model's profile says for these deps; without a model to resolve, the live figure and the default. */
 function agentCapability(deps: AgentCapabilityDeps): SessionCapability {
   // A live probe takes precedence over `contextWindow`, including its still-unknown value.
-  const liveWindow = deps.getContextWindow !== undefined ? deps.getContextWindow() : deps.contextWindow;
+  // The server's own answer about the loaded model is newer than either.
+  const served = servedContextWindow(deps);
+  const liveWindow = served ?? (deps.getContextWindow !== undefined ? deps.getContextWindow() : deps.contextWindow);
   const { providerId, modelId, modelProfileDir } = deps;
   if (providerId === undefined || modelId === undefined) {
     return { contextWindow: liveWindow, compactAt: DEFAULT_COMPACT_AT, profile: undefined };
   }
-  return resolveSessionCapability(deps, { providerId, modelId, liveWindow, dir: modelProfileDir });
+  const resolved = resolveSessionCapability(deps, { providerId, modelId, liveWindow, dir: modelProfileDir });
+  // A profile may ask for less than the server gives, never for more.
+  return served === undefined || (resolved.contextWindow ?? Infinity) <= served ? resolved : { ...resolved, contextWindow: served };
 }
 
 /** The context window the agent loop uses: the resolved one, `undefined` when unknown. */
@@ -3574,11 +3583,72 @@ interface RoundRewriteInput {
   maxRounds: number;
   systemInstruction: string;
   toolDefs: Parameters<typeof estimateRequestTokens>[2];
+  /** The request's size counted from the provider's own last report, when there is one. */
+  reportedEstimate: number | undefined;
   /** The history as the request would carry it, plan notes included. */
   sentWith: (messages: readonly NormalizedMessage[]) => NormalizedMessage[];
   controlNonce: string;
   now: () => string;
   system: (text: string) => void;
+}
+
+/** With a served window, the share of the compaction point from which the model hears which steps leave next. */
+const SERVED_LEAVING_NOTICE_SHARE = 0.8;
+
+/**
+ * Nothing was rewritten this round: tell the model which steps leave at the next rewrite, on every
+ * request until a Note written after them covers them, so it can save what it still needs (AC5).
+ * Notices are appended, never replaced: the archive syncs by index, and the request prefix stays put.
+ */
+function announceLeaving(input: RoundRewriteInput): void {
+  const { io, deps, history } = input;
+  const notice = leavingNotice(history, new Set(deps.tools.map((t) => t.definition.name)));
+  if (notice === undefined) return;
+  history.push({
+    role: "user",
+    content: `${harnessEnvelopePrefix(input.controlNonce)} ${scrubControlNonce(notice.text, input.controlNonce)}`,
+    provenance: "harness",
+    ts: input.now(),
+  });
+  io.onHistoryChange?.("tool");
+  input.system(`\n[working memory] Steps ${formatStepRanges(notice.steps)} leave the request at the next rewrite.\n`);
+}
+
+/** Sessions told already that the instruction and the tools take most of the served window. */
+const tightWindowTold = new WeakSet<NormalizedMessage[]>();
+
+/**
+ * Whether a request fits the window of the local server it goes to. A server that is sent more may cut
+ * the prompt without a word, and the model then answers without having seen the task, so a request
+ * that cannot fit is not sent. `blocked` ends the turn; `warning` is said once a session.
+ */
+function servedWindowProblem(input: {
+  deps: AgentDeps;
+  history: NormalizedMessage[];
+  requestTokens: number;
+  toolDefs: readonly NormalizedToolDefinition[];
+}): { blocked: string } | { warning: string } | undefined {
+  const { deps, toolDefs } = input;
+  const served = servedContextWindow(deps);
+  const window = agentContextWindow(deps);
+  if (served === undefined || window === undefined) return undefined;
+  const fixed = estimateRequestTokens([], deps.systemInstruction, toolDefs);
+  const tools = toolDefs.length === 0 ? "the instructions" : `the instructions and ${toolDefs.length} tool${toolDefs.length === 1 ? "" : "s"}`;
+  const limit = window < served
+    ? `this model's profile limits the context to ${window} tokens`
+    : `the server loaded ${deps.modelId} with a context of ${served} tokens`;
+  const wanted = Math.max(32_768, 2 ** Math.ceil(Math.log2(Math.max(1, fixed) * 2)));
+  const advice =
+    (window < served ? "Raise the context in the model's profile" : `Give Ollama a larger context: restart it with OLLAMA_CONTEXT_LENGTH=${wanted}, or raise the context length in the Ollama app's settings`) +
+    (toolDefs.length > 1 ? "; or give the session fewer tools with --allow-tools" : "") + ".";
+  if (input.requestTokens >= window) {
+    return { blocked: `The request does not fit: it needs about ${input.requestTokens} tokens (${tools} take about ${fixed}), but ${limit}. It was not sent. ${advice}` };
+  }
+  if (fixed >= agentCompactAt(deps) * window / 2 && !tightWindowTold.has(input.history)) {
+    tightWindowTold.add(input.history);
+    return { warning: `Little room for work: ${tools} take about ${fixed} tokens, and ${limit}. Long tasks will lose earlier steps often. ${advice}` };
+  }
+  return undefined;
 }
 
 /**
@@ -3587,13 +3657,28 @@ interface RoundRewriteInput {
  * A host in working-memory mode (`workingMemoryDir`) gets the bounded request: older rounds leave
  * in batches behind a rebuilt slate frame, large results become packs, and every one of those
  * rewrites passes the cache-cost gate (AC14), which logs its decision. A host without
- * working memory gets the flow-394 prune, unchanged. `announced` is true when this call already
+ * working memory gets the flow-394 prune, unchanged. A model on a local server (`servedWindow`) gets
+ * either only once its window fills up. `announced` is true when this call already
  * told the host what it did.
  */
 async function pruneOrRewriteHistory(input: RoundRewriteInput): Promise<PruneResult & { announced: boolean }> {
   const { io, deps, options, history, system } = input;
   const sessionDir = pruneSessionDir(io, deps, options);
   const wmDir = workingMemoryDir(io, deps, options);
+  const served = servedContextWindow(deps);
+  const fillEstimate = Math.max(
+    estimateRequestTokens(input.sentWith(history), input.systemInstruction, input.toolDefs),
+    served === undefined ? 0 : (input.reportedEstimate ?? 0),
+  );
+  const forced = agentNeedsCompaction(deps, fillEstimate);
+  if (served !== undefined && !forced) {
+    // The machine running this model re-reads everything after the first changed message, and tokens
+    // that stay cost nothing: rewrite when the window fills up, not every few rounds.
+    if (wmDir !== undefined && options.slateSession !== undefined && fillEstimate >= SERVED_LEAVING_NOTICE_SHARE * agentCompactAt(deps) * (agentContextWindow(deps) ?? served)) {
+      announceLeaving(input);
+    }
+    return { pruned: 0, collapsed: 0, reasoningStripped: 0, savedTokens: 0, announced: false };
+  }
   if (wmDir === undefined || options.slateSession === undefined) {
     return { ...(await pruneHistory(io, deps, history, sessionDir)), announced: false };
   }
@@ -3606,10 +3691,6 @@ async function pruneOrRewriteHistory(input: RoundRewriteInput): Promise<PruneRes
     round: input.round,
     maxRounds: input.maxRounds,
   });
-  const forced = agentNeedsCompaction(
-    deps,
-    estimateRequestTokens(input.sentWith(history), input.systemInstruction, input.toolDefs),
-  );
   const logDecision = (d: RewriteDecision): void => {
     const key = `${d.kind}:${d.reason}`;
     if (d.apply) {
@@ -3693,20 +3774,7 @@ async function pruneOrRewriteHistory(input: RoundRewriteInput): Promise<PruneRes
       announced: true,
     };
   }
-  // Nothing was rewritten this round: tell the model which steps leave at the next rewrite, on every
-  // request until a Note written after them covers them, so it can save what it still needs (AC5).
-  // Notices are appended, never replaced: the archive syncs by index, and the request prefix stays put.
-  const notice = leavingNotice(history, new Set(deps.tools.map((t) => t.definition.name)));
-  if (notice !== undefined) {
-    history.push({
-      role: "user",
-      content: `${harnessEnvelopePrefix(input.controlNonce)} ${scrub(notice.text)}`,
-      provenance: "harness",
-      ts: input.now(),
-    });
-    io.onHistoryChange?.("tool");
-    system(`\n[working memory] Steps ${formatStepRanges(notice.steps)} leave the request at the next rewrite.\n`);
-  }
+  announceLeaving(input);
   // The flow-394 prune still runs on its own thresholds, behind the same cache-cost gate.
   const gate = (plan: Parameters<NonNullable<PruneOptions["shouldApply"]>>[0], h: readonly NormalizedMessage[]): boolean => {
     const decision = decideRewrite({
@@ -4543,6 +4611,17 @@ async function runAgentTurnCore(
       return true;
     };
     if (haltedBeforeCall(first)) return {};
+    if (first) {
+      // Once a turn: the server may have been restarted, or may have loaded the model anew, since the last one.
+      await deps.provider.servedWindow?.refresh(deps.modelId, {
+        signal,
+        onLoad: () => system(`\n[model] Loading ${deps.modelId} on the local server.\n`),
+      });
+      if (isAborted()) {
+        system(turnStoppedLine(signal));
+        return recovery === undefined ? {} : { finishReason: "interrupted" };
+      }
+    }
     if (roundState.round >= roundState.maxRounds) {
       if (subagentBudget !== undefined) {
         return finishSubagentWithSubmitResult("budget", {
@@ -4597,6 +4676,7 @@ async function runAgentTurnCore(
       maxRounds: roundState.maxRounds,
       systemInstruction: deps.systemInstruction,
       toolDefs,
+      reportedEstimate: liveAnchor === undefined ? undefined : estimateWithUsageAnchor(sentWith(history), deps.systemInstruction, toolDefs, liveAnchor),
       sentWith,
       controlNonce,
       now,
@@ -4637,6 +4717,17 @@ async function runAgentTurnCore(
         });
       }
     }
+    const problem = servedWindowProblem({
+      deps,
+      history,
+      requestTokens: estimateRequestTokens(sentWith(history), deps.systemInstruction, toolDefs),
+      toolDefs,
+    });
+    if (problem !== undefined && "blocked" in problem) {
+      system(`\n[error] ${problem.blocked}\n`);
+      return { finishReason: "interrupted", ...providerErrorResult({ kind: "context_overflow", retryable: false, message: problem.blocked }) };
+    }
+    if (problem !== undefined) system(`\n[context] ${problem.warning}\n`);
     // Appended only now, after every rewrite of the history, so the plan is not cut away with what was compacted.
     history.push(...planDue(history));
     planReminded ||= reminder !== undefined;
@@ -4943,7 +5034,7 @@ async function runAgentTurnCore(
               ? `\n[error] ${redactSensitiveText(transportCause instanceof Error ? transportCause.message : String(transportCause))}\n`
               : formatProviderErrorMessage(attemptError);
             system(message);
-            if (["authentication", "invalid_request"].includes(attemptError?.kind ?? "") || /\b403\b/.test(attemptError?.message ?? "")) {
+            if (!isContextOverflowError(attemptError) && (["authentication", "invalid_request"].includes(attemptError?.kind ?? "") || /\b403\b/.test(attemptError?.message ?? ""))) {
               system("Check /connect and your provider account, model entitlement and access policy; reconnect after correcting access. This error is not retried automatically.\n");
             }
             return { finishReason: "interrupted", ...providerErrorResult(attemptError, transportCause) };

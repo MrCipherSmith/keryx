@@ -5231,7 +5231,6 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           });
         };
         let turnUsage: TokenTally = NO_TOKENS;
-        const contextWindow = agentContextWindow(deps) ?? 0;
         io.onUsage = (usage) => {
           chatTurn?.usage(usage.outputTokens ?? 0);
           turnUsage = addUsage(turnUsage, usage);
@@ -5241,7 +5240,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
             sessionUpdate: "usage_update",
             // ACP's own pair: the context this model call occupied, and the window (0 = unknown).
             used: (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0),
-            size: contextWindow,
+            // Read per call: a local server says its window only once the turn has asked it.
+            size: agentContextWindow(deps) ?? 0,
             _meta: {
               keryx: {
                 call: addUsage(NO_TOKENS, usage),

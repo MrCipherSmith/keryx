@@ -26,7 +26,8 @@ import {
   type OpenAiCompatCapabilityGrant,
   type OpenAiCompatProviderDeps,
 } from "../compat/openai-compat-provider";
-import type { NormalizedEvent, NormalizedRequest, ProviderDescription, ProviderPort, StreamOptions } from "../types";
+import type { NormalizedEvent, NormalizedRequest, ProviderDescription, ProviderPort, ServedWindow, StreamOptions } from "../types";
+import { DEFAULT_OLLAMA_BASE_URL, OllamaServedWindow, ollamaHostAllowed } from "./ollama-window";
 
 /** Explicit capability grant authorizing this adapter to reach the network. */
 export type OllamaCapabilityGrant = OpenAiCompatCapabilityGrant;
@@ -34,8 +35,6 @@ export type OllamaCapabilityGrant = OpenAiCompatCapabilityGrant;
 /** Injected dependencies. `fetch` is mandatory (never the global); `grant` gates egress. */
 export type OllamaProviderDeps = OpenAiCompatProviderDeps;
 
-/** Default local Ollama base URL used when the grant supplies none. */
-const DEFAULT_BASE_URL = "http://localhost:11434";
 /** Stable provider revision advertised by `describe()`. */
 const PROVIDER_REVISION = "ollama-2024-10-22";
 
@@ -48,14 +47,20 @@ const PROVIDER_REVISION = "ollama-2024-10-22";
  */
 export class OllamaProvider implements ProviderPort {
   private readonly engine: OpenAiCompatEngine;
+  /** Absent without a grant that lets this adapter reach the host: the same gate the requests pass. */
+  readonly servedWindow?: ServedWindow;
 
   constructor(deps: OllamaProviderDeps) {
     this.engine = new OpenAiCompatEngine(deps, {
-      defaultBaseUrl: DEFAULT_BASE_URL,
+      defaultBaseUrl: DEFAULT_OLLAMA_BASE_URL,
       providerRevision: PROVIDER_REVISION,
       providerId: "ollama",
       providerLabel: "Ollama",
     });
+    const baseUrl = deps.grant?.baseUrl ?? DEFAULT_OLLAMA_BASE_URL;
+    if (deps.grant?.network === true && ollamaHostAllowed(baseUrl, deps.grant.allowLoopback === true)) {
+      this.servedWindow = new OllamaServedWindow(deps.fetch, baseUrl);
+    }
   }
 
   describe(): ProviderDescription {
