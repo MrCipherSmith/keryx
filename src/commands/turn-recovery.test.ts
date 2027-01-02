@@ -231,6 +231,16 @@ describe("a reply that stops before the work does", () => {
     expect(r.system).toContain("[stopped] The model's last reply was empty");
   });
 
+  test("a reply that waits for a command still running in the background is left alone", async () => {
+    const jobRegistry = {
+      list: () => [{ jobId: "job-1", status: "running", phase: "background" }],
+      drainUndelivered: () => [],
+    } as unknown as NonNullable<AgentDeps["jobRegistry"]>;
+    const r = await run([callRound("a", "edit", "{}"), [{ kind: "model_end" }]], [edit], { jobRegistry, completionDelivery: "wake" });
+    expect(r.requests).toHaveLength(2);
+    expect(r.nudges).toHaveLength(0);
+  });
+
   test("a finished answer after tool work ends the turn in one request, without a nudge", async () => {
     const r = await run([callRound("a", "edit", "{}"), say("All tests pass. Let me know if you need more.")], [edit]);
     expect(r.requests).toHaveLength(2);

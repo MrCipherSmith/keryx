@@ -5345,9 +5345,9 @@ async function runAgentTurnCore(
       const unfinished =
         !roundOutputLimitReached && !approvalStop && toolDefs.length > 0 ? unfinishedReply(assistantText) : undefined;
       const unfinishedKind = turnExecutedToolCall || unfinished === "call-as-text" ? unfinished : undefined;
-      const waitsForTask = taskRegistry?.list().some((t) => t.status === "running" && t.phase === "background") === true;
+      const waitsForTask = (): boolean => taskRegistry?.list().some((t) => t.status === "running" && t.phase === "background") === true;
       const stoppedEarly =
-        unfinishedKind !== undefined && !waitsForTask && !isAborted() && (await readReviewOnce()).open === null ? unfinishedKind : undefined;
+        unfinishedKind !== undefined && !waitsForTask() && !isAborted() && (await readReviewOnce()).open === null ? unfinishedKind : undefined;
       if (stoppedEarly !== undefined) {
         const sameAgain = repeatedVerbatim && stoppedEarly !== "empty";
         if (!sameAgain && unfinishedReplyNudges < MAX_UNFINISHED_REPLY_NUDGES && roundState.round < roundState.maxRounds) {
