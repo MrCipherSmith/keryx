@@ -88,6 +88,7 @@ A command the agent runs does not receive the keys you saved with `/connect`.
 |---|---|---|
 | `KERYX_REASONING_EFFORT` | `off` | Reasoning effort when neither the session nor the model profile sets one. |
 | `KERYX_MAX_OUTPUT_TOKENS` | `8192` | Longest answer of one request. Wins over saved settings. |
+| `KERYX_SMALL_MODEL` | `auto` | `on` gives the model only the basic tools and a short instruction at the start, `off` gives everything, `auto` decides by the size and window Ollama reports. See [Small models](../shell/models-and-routing.md#small-models). |
 | `KERYX_MODEL_SILENCE_TIMEOUT` | 1200 for a local server | Seconds an Ollama or OpenAI-compatible server may send nothing before keryx gives up on the request. For a remote server the default is 600 for the start of the answer and 120 inside it. |
 | `KERYX_AGENT_MAX_ROUNDS` | by mode | Rounds per turn, at most 200. |
 | `KERYX_SHELL_YIELD_MS` | `10000` | How long a command runs in the foreground before it becomes a background job. |

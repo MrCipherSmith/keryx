@@ -13,6 +13,7 @@ to every problem it finds.
 | The model list is empty | `keryx providers status --refresh` prints the reason for each provider. |
 | An error about an unknown field or parameter | Run `keryx model probe <provider>/<model>`. |
 | `[output limit]` | The answer hit the output budget. The agent continues in smaller steps. Raise `KERYX_MAX_OUTPUT_TOKENS` if the model allows more. |
+| `[thinking]` | A small model thought for a long time without taking a step. keryx stopped it and asked for the next step. If it happens often, give it a smaller task or use a stronger model. |
 | `[repeat]` | The model goes in circles: one reply repeats the same text, or several steps in a row bring nothing new. keryx stops the reply or asks for another approach. After 12 such steps the turn ends. Say more exactly what to do, or use a stronger model. |
 | `timed out waiting` twice, then `The model server took the request but did not answer` | Check that the server runs and is not busy. A slow computer may only need more time: set `KERYX_MODEL_SILENCE_TIMEOUT` to more seconds. |
 

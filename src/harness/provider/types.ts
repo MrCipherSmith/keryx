@@ -530,6 +530,8 @@ export interface StreamOptions {
  */
 export interface ServedWindow {
   current(modelId: string): number | undefined;
+  /** How many parameters the loaded model has, when the server says so. */
+  parameters?(modelId: string): number | undefined;
   /** Ask the server; loads the model when it is not loaded yet (`onLoad` is called first). Never throws. */
   refresh(modelId: string, options?: { readonly signal?: AbortSignal | undefined; readonly onLoad?: () => void }): Promise<void>;
 }

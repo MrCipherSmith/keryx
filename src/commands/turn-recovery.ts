@@ -344,6 +344,11 @@ export class StaleSteps {
     this.news = true;
   }
 
+  /** This step waited for something outside. The answer may be the same as before, and that is no circle. */
+  recordWait(): void {
+    this.news = true;
+  }
+
   /** Ends the step and says how many in a row, this one included, brought nothing new. */
   endStep(): number {
     if (this.looked || this.news) this.count = this.news ? 0 : this.count + 1;
@@ -351,6 +356,21 @@ export class StaleSteps {
     this.news = false;
     return this.count;
   }
+}
+
+// --- waiting for something slow -----------------------------------------------
+
+const MIN_WAIT_SECONDS = 5;
+/** How often one waiting command may run in a turn: an hour and a half of one-minute waits. */
+export const MAX_WAITING_ATTEMPTS = 90;
+
+/** A command that starts by sleeping, as in `sleep 30 && gh run view 1`: asking again is how one waits for a slow job. */
+export function isWaitingCommand(toolName: string, input: string): boolean {
+  if (toolName !== "shell_exec") return false;
+  const read = readToolArguments(input);
+  const command = read.ok ? read.value["command"] : undefined;
+  const sleep = typeof command === "string" ? /^\s*sleep\s+(\d+(?:\.\d+)?)([smh]?)\s*(?:$|&&|;|\n)/.exec(command) : null;
+  return sleep !== null && Number(sleep[1]) * { "": 1, s: 1, m: 60, h: 3600 }[sleep[2] as "" | "s" | "m" | "h"] >= MIN_WAIT_SECONDS;
 }
 
 /** The nudge after several such steps, without the control envelope. */
