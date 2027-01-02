@@ -2,7 +2,8 @@
 // the network built here: an `internal` bridge with the `isolated` gateway mode. `internal` alone still lets a container
 // reach services of the computer through the gateway address.
 
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { LabError } from "./errors";
 
 export const LAB_LABEL = "dev.keryx.lab";
@@ -46,19 +47,31 @@ export function toolEnv(env: Readonly<Record<string, string | undefined>> = proc
   return out;
 }
 
+/** Stop a command and everything it started: `git` leaves helpers behind that hold its pipes open. */
+function killGroup(child: ChildProcess): void {
+  try { process.kill(-child.pid!, "SIGKILL"); } catch { child.kill("SIGKILL"); }
+}
+
+const active = new Set<ChildProcess>();
+/** Stop every command that runs now. For Ctrl-C: the commands are not in the terminal's own group. */
+export function killActive(): void { for (const child of active) killGroup(child); }
+
 export const exec: Exec = async (command, args, options = {}) => {
   const { createReadStream, createWriteStream } = await import("node:fs");
   return await new Promise<ExecResult>((resolve, reject) => {
     const child = spawn(command, [...args], {
       env: toolEnv(),
       stdio: options.inherit ? "inherit" : ["pipe", "pipe", "pipe"],
+      detached: !options.inherit,
     });
+    if (!options.inherit) active.add(child);
     let stdout = "";
     let stderr = "";
     let failure: string | undefined;
     const stop = (why: string): void => {
       failure ??= why;
-      child.kill("SIGKILL");
+      if (options.inherit) child.kill("SIGKILL");
+      else killGroup(child);
     };
     const timer = options.timeoutMs === undefined ? undefined : setTimeout(() => stop(`${command} ${args[0] ?? ""} ran out of time`), options.timeoutMs);
     let fileDone: Promise<void> = Promise.resolve();
@@ -79,15 +92,20 @@ export const exec: Exec = async (command, args, options = {}) => {
         child.stdout!.on("close", () => file.end());
       } else {
         child.stdout!.setEncoding("utf8");
-        child.stdout!.on("data", (chunk: string) => { if (stdout.length < MAX_CAPTURE) stdout += chunk; });
+        child.stdout!.on("data", (chunk: string) => {
+          // Cut output would look like a complete answer.
+          if (stdout.length + chunk.length > MAX_CAPTURE) stop(`${command} ${args[0] ?? ""} answered with more than ${MAX_CAPTURE} characters`);
+          else stdout += chunk;
+        });
       }
       child.stdin!.on("error", () => { /* The command may end without reading all of its input. */ });
       if (options.stdinFile !== undefined) createReadStream(options.stdinFile).on("error", (e) => stop(e.message)).pipe(child.stdin!);
       else child.stdin!.end(options.stdin ?? "");
     }
-    child.on("error", (error) => { clearTimeout(timer); reject(error); });
+    child.on("error", (error) => { clearTimeout(timer); active.delete(child); reject(error); });
     child.on("close", (code) => {
       clearTimeout(timer);
+      active.delete(child);
       void fileDone.then(() => resolve({ code: failure === undefined ? (code ?? 1) : 1, stdout, stderr: failure ?? stderr }));
     });
   });
@@ -157,6 +175,23 @@ export class Docker {
   /** Run and fail with Docker's own words. */
   async ok(args: readonly string[], options?: ExecOptions, what = `docker ${args[0] ?? ""}`): Promise<string> {
     const result = await this.raw(args, options);
+    if (result.code !== 0) throw new LabError(`${what} failed: ${lastLines(result.stderr) || `exit code ${result.code}`}`, 1);
+    return result.stdout;
+  }
+
+  /**
+   * A container for one command, gone afterwards whatever happens: killing the `docker` command alone would leave it
+   * running with the volumes of the lab. `args` is what follows `docker run`.
+   */
+  async once(args: readonly string[], options?: ExecOptions): Promise<ExecResult> {
+    const container = `keryx-lab-once-${randomUUID()}`;
+    const result = await this.raw(["run", "--rm", "--name", container, ...args], options);
+    if (result.code !== 0) await this.raw(["rm", "--force", container], { timeoutMs: 30_000 });
+    return result;
+  }
+
+  async onceOk(args: readonly string[], options: ExecOptions, what: string): Promise<string> {
+    const result = await this.once(args, options);
     if (result.code !== 0) throw new LabError(`${what} failed: ${lastLines(result.stderr) || `exit code ${result.code}`}`, 1);
     return result.stdout;
   }

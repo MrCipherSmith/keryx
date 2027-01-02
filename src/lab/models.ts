@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, chownSync, constants, copyFileSync, createReadStream, existsSync, lstatSync, renameSync, rmSync, statfsSync } from "node:fs";
 import path from "node:path";
 import { writeOwnerOnlyFileAtomic } from "../lib/config-dir";
-import { Docker, LAB_UID, hardening } from "./docker";
+import { Docker, LAB_ROLE_LABEL, LAB_UID, hardening } from "./docker";
 import { LAB_EXIT, LabError } from "./errors";
 import { LabStore, readJsonFile } from "./state";
 
@@ -98,11 +98,18 @@ export function giveToContainer(target: string): void {
   if (process.getuid?.() === 0) chownSync(target, LAB_UID, LAB_UID);
 }
 
+/** Download containers of an interrupted command: one of them could still write to a file that is being checked. */
+export async function removeDownloads(docker: Docker): Promise<void> {
+  const ids = (await docker.ok(["ps", "--all", "--quiet", "--filter", `label=${LAB_ROLE_LABEL}=model-pull`])).split("\n").filter((id) => id.trim() !== "");
+  if (ids.length > 0) await docker.ok(["rm", "--force", ...ids]);
+}
+
 /**
  * Fetch one file into `target`. `image` is the keryx image (it has curl). The container joins Docker's ordinary network
  * and is given nothing but the incoming folder of this file.
  */
 export async function download(docker: Docker, store: LabStore, image: string, item: Download, target: string): Promise<void> {
+  await removeDownloads(docker);
   const dir = store.incoming(item.sha256);
   const part = path.join(dir, "file.part");
   const have = existsSync(part) ? lstatSync(part) : undefined;
@@ -114,7 +121,7 @@ export async function download(docker: Docker, store: LabStore, image: string, i
   if (left > 0) {
     const result = await docker.raw([
       "run", "--rm", ...hardening({ user: `${user.uid}:${user.gid}`, memoryBytes: 512 * 1024 * 1024, pids: 64 }),
-      "--label", "dev.keryx.lab.role=model-pull",
+      "--label", `${LAB_ROLE_LABEL}=model-pull`,
       "-v", `${dir}:/incoming`, image,
       "curl", "--fail", "--location", "--proto", "=https", "--proto-redir", "=https", "--continue-at", "-",
       "--retry", "5", "--max-filesize", String(item.sizeBytes), "--progress-bar", "--output", "/incoming/file.part", "--", item.url,

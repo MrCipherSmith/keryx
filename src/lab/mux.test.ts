@@ -32,6 +32,18 @@ describe("frames", () => {
   });
 });
 
+test("a gate that opens connections without end is cut off", async () => {
+  const server = net.createServer(() => {});
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const input = new PassThrough();
+  const ended = new Promise<Error | undefined>((done) => {
+    const relay = startRelay({ port: (server.address() as net.AddressInfo).port, input, output: new PassThrough(), onEnd: done });
+    cleanup.push(() => { relay.close(); server.close(); });
+  });
+  for (let id = 1; id <= 300; id++) input.write(encodeFrame(FRAME.open, id));
+  expect((await ended)?.message).toBe("too many connections");
+});
+
 describe("gate and relay", () => {
   test("carry several requests at once, each to its own answer", async () => {
     const port = await joined(net.createServer({ allowHalfOpen: true }, (socket) => {

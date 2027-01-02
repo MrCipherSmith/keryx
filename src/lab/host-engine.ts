@@ -84,7 +84,7 @@ const recordFile = (store: LabStore, name: string): string => path.join(store.en
 export const relayLog = (store: LabStore, name: string): string => path.join(store.envDir(name), "relay.log");
 
 async function processMark(pid: number, run: Exec = exec): Promise<string | undefined> {
-  const out = await run("ps", ["-ww", "-o", "lstart=,command=", "-p", String(pid)], { timeoutMs: 10_000 });
+  const out = await run("/usr/bin/env", ["TZ=UTC", "LC_ALL=C", "ps", "-ww", "-o", "lstart=,command=", "-p", String(pid)], { timeoutMs: 10_000 });
   return out.code === 0 && out.stdout.trim() !== "" ? out.stdout.trim() : undefined;
 }
 
@@ -151,7 +151,7 @@ export async function runRelay(store: LabStore, state: LabState, image: string):
     if (!over) {
       if (!(await ownsPort(server.pid!, port))) throw new Error("another program listens on the port of the model");
       write({ schemaVersion: 1, port, relay, server: { pid: server.pid!, mark: (await processMark(server.pid!)) ?? "" } });
-      const child = spawn("docker", gateArgs(state.name, image), { env: toolEnv(), stdio: ["pipe", "pipe", "inherit"] });
+      const child = spawn("docker", gateArgs(state.name, image), { env: toolEnv(), stdio: ["pipe", "pipe", "ignore"] });
       gate = child;
       const gateEnded = new Promise<string>((resolve) => {
         child.on("error", (error) => resolve(`model-gate did not start: ${error.message}`));

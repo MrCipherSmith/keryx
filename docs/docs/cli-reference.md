@@ -9690,7 +9690,7 @@ asks once, and then:
 | `models` | The models keryx knows, their size, the memory they need, and whether they are downloaded. |
 | `shell` | Open keryx shell in a running lab. |
 | `check` | Try internet names, IPv4, IPv6, UDP, DNS and this computer from inside the lab. The same attempts run first in an ordinary container, so a path that was closed there as well is reported as `not proven`. |
-| `changes` | Bring the commits of the lab to the branch `lab/<name>` of your project. Your folder and current branch do not change. |
+| `changes` | Bring the commits of the branch that is checked out in the lab to the branch `lab/<name>` of your project. Your folder and current branch do not change. |
 | `down` | Stop the lab. The copy and the models stay; `--delete-work` and `--delete-models` delete them after a question. |
 
 | Option | Meaning |
@@ -9698,7 +9698,7 @@ asks once, and then:
 | `--model-on host` | Default on a Mac with Apple silicon. Docker gives containers no GPU there, so the model runs beside Docker, in a macOS sandbox that cannot open connections, write files or start programs. |
 | `--model-on container` | Default elsewhere. The model runs in Docker on the CPU. It works for a check, and it is slow for real work: on 4 cores the first request of keryx took six minutes to read. |
 | `--name` | Several labs at once, each with its own network, copy and key. The default is the name of the project folder. |
-| `--yes` | Answer yes to the questions of `up`. The terminal is still required. |
+| `--yes` | Answer yes to the questions of `up`, except one: a running lab is not stopped for a download without asking. The terminal is still required. |
 
 Exit codes: `0` the lab works, `1` the isolation or the model did not pass, `2`
 wrong arguments, or Docker, memory or disk space is missing, `3` a person said

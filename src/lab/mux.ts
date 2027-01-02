@@ -13,6 +13,8 @@ export const FRAME = { open: 1, data: 2, end: 3, close: 4 } as const;
 const HEADER = 9;
 const MAX_PAYLOAD = 1024 * 1024;
 const MAX_CONNECTIONS = 64;
+/** Far above what paused connections can still add. */
+const MAX_WAITING = 64 * 1024 * 1024;
 
 export interface Frame {
   readonly type: number;
@@ -76,10 +78,12 @@ class Side {
     });
   }
 
-  get size(): number { return this.sockets.size; }
+  /** Sockets that are not closed yet, also those whose connection is already over for the other side. */
+  open = 0;
 
   attach(id: number, socket: net.Socket): void {
     this.sockets.set(id, socket);
+    this.open += 1;
     socket.on("data", (chunk: Buffer) => {
       for (let at = 0; at < chunk.length; at += MAX_PAYLOAD) this.send(FRAME.data, id, chunk.subarray(at, at + MAX_PAYLOAD));
     });
@@ -87,6 +91,7 @@ class Side {
     socket.on("drain", () => this.release(socket));
     socket.on("error", () => { /* `close` follows. */ });
     socket.on("close", () => {
+      this.open -= 1;
       this.release(socket);
       if (this.sockets.delete(id)) this.send(FRAME.close, id);
     });
@@ -101,6 +106,7 @@ class Side {
     if (this.output.write(encodeFrame(type, id, payload))) return;
     this.outputFull = true;
     for (const socket of this.sockets.values()) socket.pause();
+    if (this.output.writableLength > MAX_WAITING) this.fail(new Error("the other side does not read"));
   }
 
   private release(socket: net.Socket): void {
@@ -113,8 +119,9 @@ class Side {
     for (const frame of frames) {
       if (frame.type === FRAME.open) {
         if (this.onOpen === undefined || this.sockets.has(frame.id)) { this.fail(new Error("unexpected open frame")); return; }
-        if (this.sockets.size >= MAX_CONNECTIONS) this.send(FRAME.close, frame.id);
-        else this.attach(frame.id, this.onOpen(frame.id));
+        // The gate keeps to its limit itself. Ours is wider, because a connection can close here later than there.
+        if (this.open >= 4 * MAX_CONNECTIONS) { this.fail(new Error("too many connections")); return; }
+        this.attach(frame.id, this.onOpen(frame.id));
         continue;
       }
       const socket = this.sockets.get(frame.id);
@@ -134,7 +141,7 @@ export function startGate(options: { readonly port: number; readonly host: strin
     let finish: () => void = () => {};
     const closed = new Promise<void>((done) => { finish = done; });
     const server = net.createServer({ allowHalfOpen: true }, (socket) => {
-      if (side.size >= MAX_CONNECTIONS) { socket.destroy(); return; }
+      if (side.open >= MAX_CONNECTIONS) { socket.destroy(); return; }
       const id = next++;
       side.send(FRAME.open, id);
       side.attach(id, socket);

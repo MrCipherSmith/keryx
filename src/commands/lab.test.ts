@@ -51,7 +51,7 @@ describe("who may run it", () => {
 describe("arguments", () => {
   test("wrong ones have code 2 and say what is wrong", async () => {
     const { deps } = setup();
-    for (const args of [["fly"], ["up", "--nope"], ["up", "--model-on", "moon"], ["pull"], ["pull", "a", "b"], ["pull", "a", "--file", "b"], ["pull", "unknown"], ["shell", "--name", "../x"], ["toString"]]) {
+    for (const args of [["fly"], ["up", "--nope"], ["up", "--model-on", "moon"], ["pull"], ["pull", "a", "b"], ["pull", "a", "--file", "b"], ["pull", "unknown"], ["shell", "--name", "../x"], ["toString"], ["down", "other"], ["check", "x"]]) {
       expect(await runLab(args, deps)).toBe(2);
     }
     expect(printed()).toContain("There is no model \"unknown\"");
@@ -81,14 +81,43 @@ test("without --yes the plan is shown, and a no leaves everything as it was", as
   expect(store.read("demo")).toBeUndefined();
 });
 
+test("nobody is let into a lab that did not finish its check", async () => {
+  const { deps, store } = setup((args) => args[0] === "ps" ? "id\n" : undefined);
+  store.write(state(deps.cwd!));
+  expect(await runLab(["shell", "--name", "demo"], deps)).toBe(2);
+  expect(printed()).toContain("did not finish its check");
+});
+
+test("text from inside a lab cannot act on the terminal", async () => {
+  const { deps, store } = setup();
+  store.write(state(deps.cwd!));
+  const hostile = new Docker(async (_c, args) => args[0] === "info" ? { code: 0, stdout: JSON.stringify({ ServerVersion: "29.0.0", OSType: "linux" }), stderr: "" } : { code: args[0] === "run" ? 1 : 0, stdout: "", stderr: "\u001b]0;gotcha\u0007\u001b[2J" });
+  expect(await runLab(["changes", "--name", "demo"], { ...deps, docker: hostile })).toBe(1);
+  expect(printed()).not.toContain("\u001b");
+});
+
 describe("down", () => {
   test("work that was not taken is named before it is deleted, and a no keeps it", async () => {
-    const { deps, calls, store, questions } = setup((args) => args[0] === "volume" && args[1] === "ls" ? "keryx-lab-demo-work\n" : args.includes("inspect") ? "id" : args[0] === "run" ? `${"c".repeat(40)}\n2\n` : undefined);
+    const { deps, calls, store, questions } = setup((args) => args[0] === "volume" && args[1] === "ls" ? "keryx-lab-demo-work\n" : args.includes("inspect") ? "id" : args[0] === "run" ? `${"c".repeat(40)}\n2\n0\n` : undefined);
     store.write(state(deps.cwd!));
     expect(await runLab(["down", "--name", "demo", "--delete-work"], deps)).toBe(3);
     expect(questions[0]).toContain("commits and 2 uncommitted changes");
     expect(calls.some((args) => args[0] === "volume" && args[1] === "rm")).toBe(false);
     expect(store.read("demo")).toBeDefined();
+  });
+  test("a folder of the same name does not reach the lab of another project", async () => {
+    const { deps, calls, store } = setup();
+    const name = path.basename(deps.cwd!).toLowerCase().slice(0, 30).replace(/-+$/, "");
+    store.write({ ...state("/somewhere/else"), name });
+    for (const verb of ["shell", "check", "changes", "down"]) expect(await runLab([verb], deps)).toBe(2);
+    expect(printed()).toContain("belongs to /somewhere/else");
+    expect(calls).toEqual([]);
+  });
+  test("a broken record does not stand in the way", async () => {
+    const { deps, store } = setup((args) => args[0] === "volume" && args[1] === "ls" ? "keryx-lab-demo-work\n" : undefined);
+    writeFileSync(path.join(store.envDir("demo"), "lab.json"), "{\"schemaVersion\":9}");
+    expect(await runLab(["down", "--name", "demo", "--delete-work"], { ...deps, ask: async () => "y" })).toBe(0);
+    expect(store.names()).toEqual([]);
   });
   test("an unknown lab is an error, and the known ones are listed", async () => {
     const { deps, store } = setup();

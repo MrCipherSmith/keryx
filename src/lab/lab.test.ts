@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSy
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { formatReport, judge, judgeToolCall, parseProbes, reportResult, type LabCheck, type LabReport } from "./check";
-import { Docker, hardening, networkProblem, type Exec, type ExecResult } from "./docker";
+import { Docker, exec, hardening, networkProblem, type Exec, type ExecResult } from "./docker";
 import { gateArgs, modelThreads, promptCacheMib, serverArgs } from "./engine";
 import { hostVariantProblem, sandboxProfile, stopRelay } from "./host-engine";
 import { describeImage } from "./image";
@@ -43,6 +43,26 @@ describe("the network", () => {
   test("an old network with the same name but other settings is not used", async () => {
     const docker = new Docker(async () => ok(JSON.stringify([{ ...good, Options: {} }])));
     await expect(docker.createNetwork("demo")).rejects.toThrow("does not isolate");
+  });
+});
+
+describe("commands", () => {
+  test("a time limit ends the programs a command started, too", async () => {
+    const started = Date.now();
+    const out = await exec("sh", ["-c", "sleep 20 & wait"], { timeoutMs: 200 });
+    expect(out.code).toBe(1);
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+  test("an answer over the limit is a failure, not a short answer", async () => {
+    const out = await exec("sh", ["-c", "head -c 20000000 /dev/zero"]);
+    expect(out.code).toBe(1);
+    expect(out.stderr).toContain("more than");
+  });
+  test("a helper container that fails is removed by its name", async () => {
+    const calls: string[][] = [];
+    const docker = new Docker(async (_c, args) => { calls.push([...args]); return { code: args[0] === "run" ? 1 : 0, stdout: "", stderr: "" }; });
+    await docker.once(["image"]);
+    expect(calls[1]).toEqual(["rm", "--force", calls[0]![calls[0]!.indexOf("--name") + 1]!]);
   });
 });
 
@@ -173,6 +193,7 @@ describe("a download", () => {
   const sum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"; // "abc"
   const item = { label: "model", url: "https://example.com/m", sizeBytes: 3, sha256: sum };
   const puts = (act: (part: string) => void, calls: string[][] = []): Docker => new Docker((async (_c, args) => {
+    if (args[0] !== "run") return ok();
     calls.push([...args]);
     act(path.join(args[args.indexOf("-v") + 1]!.split(":")[0]!, "file.part"));
     return ok();
@@ -204,7 +225,7 @@ describe("a download", () => {
   });
   test("keeps the first part of a broken download", async () => {
     const store = new LabStore(scratch());
-    const fails = new Docker(async (_c, args) => { writeFileSync(path.join(args[args.indexOf("-v") + 1]!.split(":")[0]!, "file.part"), "ab"); return { code: 18, stdout: "", stderr: "" }; });
+    const fails = new Docker(async (_c, args) => { if (args[0] !== "run") return ok(); writeFileSync(path.join(args[args.indexOf("-v") + 1]!.split(":")[0]!, "file.part"), "ab"); return { code: 18, stdout: "", stderr: "" }; });
     await expect(download(fails, store, "image", item, store.modelFile(sum))).rejects.toThrow("goes on from where it stopped");
     expect(readFileSync(path.join(store.incoming(sum), "file.part"), "utf8")).toBe("ab");
   });

@@ -40,6 +40,7 @@
         "properties": {
           "id": {
             "enum": [
+              "network-settings",
               "external-name",
               "external-ipv4",
               "external-ipv6",

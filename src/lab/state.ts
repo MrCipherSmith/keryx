@@ -26,6 +26,8 @@ export interface LabState {
   readonly taken?: string;
   readonly model: LabModelRef;
   readonly modelOn: "container" | "host";
+  /** The isolation and the model passed their check at this start. Without it nobody is let in. */
+  readonly checked?: boolean;
   /** Memory of the model server for prompts it has read before. */
   readonly cacheMib: number;
 }
@@ -59,6 +61,11 @@ export class LabStore {
 
   remove(name: string): void {
     rmSync(path.join(this.dataDir, "lab", "envs", name), { recursive: true, force: true });
+  }
+
+  /** Drop the record of a lab and keep its folder. */
+  forget(name: string): void {
+    rmSync(path.join(this.dataDir, "lab", "envs", name, "lab.json"), { force: true });
   }
 
   /** A folder of its own for one download, kept between attempts so that a broken one goes on. */

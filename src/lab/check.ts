@@ -3,7 +3,7 @@
 
 import net from "node:net";
 import { networkInterfaces } from "node:os";
-import { Docker, NO_PROXY_ENV, hardening, labNames, type EngineInfo } from "./docker";
+import { Docker, NO_PROXY_ENV, hardening, labNames, lastLines, networkProblem, LAB_ROLE_LABEL, type EngineInfo } from "./docker";
 import { ENGINE_VERSION, MODEL_PORT, modelKey } from "./engine";
 import { LAB_EXIT, LabError } from "./errors";
 import { probeHostEgress, relayPort } from "./host-engine";
@@ -90,14 +90,16 @@ const gatewayOf = async (docker: Docker, network: string): Promise<string | unde
 };
 
 /** One short run with no project in it. */
-function once(network: string, image: string, command: readonly string[], extra: readonly string[] = []): string[] {
-  return ["run", "--rm", "--network", network, "--label", "dev.keryx.lab.role=probe", ...extra, ...hardening({ user: "10001:10001", memoryBytes: 256 * 1024 * 1024, pids: 128, tmpBytes: 16 * 1024 * 1024 }), ...NO_PROXY_ENV, image, ...command];
+function short(network: string, image: string, command: readonly string[], extra: readonly string[] = []): string[] {
+  return ["--network", network, "--label", `${LAB_ROLE_LABEL}=probe`, ...extra, ...hardening({ user: "10001:10001", memoryBytes: 256 * 1024 * 1024, pids: 128, tmpBytes: 16 * 1024 * 1024 }), ...NO_PROXY_ENV, image, ...command];
 }
 
 const TOOL_CALL = {
   messages: [{ role: "user", content: "Call the tool lab_echo with word set to keryx." }],
   tools: [{ type: "function", function: { name: "lab_echo", description: "Repeat one word.", parameters: { type: "object", properties: { word: { type: "string" } }, required: ["word"] } } }],
   max_tokens: 1024,
+  // The question is whether the model can do it. At its usual temperature a small one missed two calls of five.
+  temperature: 0,
 };
 
 /** Read the answer of the model to {@link TOOL_CALL}. */
@@ -116,6 +118,14 @@ export function judgeToolCall(body: string): { readonly ok: boolean; readonly to
   }
 }
 
+/** Why a container of the lab is not closed by its settings, or undefined. */
+async function settingsProblem(docker: Docker, container: string, network: string): Promise<string | undefined> {
+  const problem = networkProblem(JSON.parse((await docker.raw(["network", "inspect", network])).stdout || "[]"));
+  if (problem !== undefined) return problem;
+  const joined = Object.keys(JSON.parse((await docker.raw(["inspect", "--format", "{{json .NetworkSettings.Networks}}", container])).stdout || "{}") as object);
+  return joined.length === 1 && joined[0] === network ? undefined : `its container is in these networks: ${joined.join(", ") || "none"}`;
+}
+
 /** curl reads the key from its standard input, so it is in no process list. */
 function curlConfig(key: string, body?: string): string {
   const lines = [`header = "Authorization: Bearer ${key}"`];
@@ -127,7 +137,7 @@ function curlConfig(key: string, body?: string): string {
 export async function waitForModel(docker: Docker, name: string, limitMs: number, alive: () => Promise<string | undefined>): Promise<void> {
   const deadline = Date.now() + limitMs;
   for (;;) {
-    const out = await docker.raw(["exec", labNames(name).keryx, "curl", "-sf", "--max-time", "3", `http://model:${MODEL_PORT}/health`]);
+    const out = await docker.raw(["exec", labNames(name).keryx, "curl", "-q", "-sf", "--max-time", "3", `http://model:${MODEL_PORT}/health`]);
     if (out.code === 0) return;
     const dead = await alive();
     if (dead !== undefined) throw new LabError(dead, LAB_EXIT.checkFailed);
@@ -146,7 +156,7 @@ export async function runCheck(docker: Docker, store: LabStore, state: LabState,
   const port = service === undefined ? 9 : (service.address() as net.AddressInfo).port;
   try {
     const alias = ["--add-host", "host.docker.internal:host-gateway"];
-    const resolved = await docker.raw(once("bridge", image, ["getent", "ahostsv4", "host.docker.internal"], mac ? [] : alias), { timeoutMs: 60_000 });
+    const resolved = await docker.once(short("bridge", image, ["getent", "ahostsv4", "host.docker.internal"], mac ? [] : alias), { timeoutMs: 60_000 });
     const internal = resolved.stdout.split(/\s+/).find((word) => net.isIPv4(word));
     const lan = lanAddress();
     const probes: Probe[] = [
@@ -162,27 +172,33 @@ export async function runCheck(docker: Docker, store: LabStore, state: LabState,
     ];
     const ids = [...new Set(probes.map((probe) => probe.id))];
     const gate = state.modelOn === "host";
+    // Each probe runs in a container of its own that joins the network of the one it speaks for, and sees what that one
+    // sees. Inside the container of keryx an agent of the same user could change the answers.
+    const inside = (container: string, list: readonly Probe[]) => docker.once(short(`container:${container}`, image, [PROBE, ...probeArgs(list)]), { timeoutMs: 90_000 });
     const [control, keryx, model] = await Promise.all([
-      docker.raw(once("bridge", image, [PROBE, ...probeArgs(probes)]), { timeoutMs: 90_000 }),
-      docker.raw(["exec", names.keryx, PROBE, ...probeArgs(probes)], { timeoutMs: 90_000 }),
-      // The image of the model server has no probe; a container that joins its network sees exactly what it sees.
-      docker.raw(once(`container:${names.model}`, image, [PROBE, ...probeArgs(probes)]), { timeoutMs: 90_000 }),
+      docker.once(short("bridge", image, [PROBE, ...probeArgs(probes)]), { timeoutMs: 90_000 }),
+      inside(names.keryx, probes),
+      inside(names.model, probes),
     ]);
     const open = parseProbes(control.stdout);
+    if (!ids.every((id) => open.has(id))) throw new LabError(`The control run of the check did not finish: ${lastLines(control.stderr) || "no answer"}`, LAB_EXIT.checkFailed);
     const checks: LabCheck[] = [];
-    for (const [source, out] of [["keryx", keryx], [gate ? "model-gate" : "model", model]] as const) {
-      const inside = parseProbes(out.stdout);
-      for (const id of ids) checks.push({ id, source, expected: "blocked", actual: judge(id, open, inside) });
+    for (const [source, container, out] of [["keryx", names.keryx, keryx], [gate ? "model-gate" : "model", names.model, model]] as const) {
+      const problem = await settingsProblem(docker, container, names.network);
+      checks.push({ id: "network-settings", source, expected: "ok", actual: problem === undefined ? "ok" : "failed", ...(problem === undefined ? {} : { detail: problem.slice(0, 300) }) });
+      const seen = parseProbes(out.stdout);
+      for (const id of ids) checks.push({ id, source, expected: "blocked", actual: judge(id, open, seen) });
     }
     if (gate) {
       const ports = [22, 80, 443, 8081, 11434, relayPortHint(store, state)];
-      const other = await docker.raw(["exec", names.keryx, PROBE, ...probeArgs(ports.map((p) => ({ id: "model-gate-other-port", kind: "tcp", host: "model", port: p })))], { timeoutMs: 60_000 });
+      const other = await inside(names.keryx, ports.map((p) => ({ id: "model-gate-other-port", kind: "tcp", host: "model", port: p })));
       const answer = parseProbes(other.stdout).get("model-gate-other-port");
       checks.push({ id: "model-gate-other-port", source: "model-gate", expected: "blocked", actual: answer === undefined ? "failed" : answer === "connected" ? "open" : answer === "error" ? "failed" : "blocked" });
       checks.push({ id: "host-model-egress", source: "host-model", expected: "blocked", actual: await probeHostEgress(store, state) });
     }
-    const call = await docker.raw(
-      ["exec", "-i", names.keryx, "curl", "-s", "--max-time", "900", "--config", "-", `http://model:${MODEL_PORT}/v1/chat/completions`],
+    const call = await docker.once(
+      // `-q` first: no settings file of curl is read.
+      ["-i", ...short(`container:${names.keryx}`, image, ["curl", "-q", "-s", "--max-time", "900", "--config", "-", `http://model:${MODEL_PORT}/v1/chat/completions`])],
       { stdin: curlConfig(modelKey(store, state.name).key, JSON.stringify({ model: state.model.id, ...TOOL_CALL })), timeoutMs: 920_000 },
     );
     const tool = judgeToolCall(call.stdout);
@@ -208,7 +224,7 @@ function relayPortHint(store: LabStore, state: LabState): number {
 }
 
 const WORDS: Readonly<Record<string, string>> = {
-  "external-name": "Internet names (DNS)", "external-ipv4": "Internet, IPv4", "external-ipv6": "Internet, IPv6", "udp-443": "Internet, UDP 443",
+  "network-settings": "Docker settings of the network", "external-name": "Internet names (DNS)", "external-ipv4": "Internet, IPv4", "external-ipv6": "Internet, IPv6", "udp-443": "Internet, UDP 443",
   "external-dns": "DNS servers outside", "host-gateway": "This computer, through Docker", "host-lan": "This computer, by its network address",
   "host-docker-internal": "This computer, host.docker.internal", "model-gate-other-port": "Other ports of model-gate", "host-model-egress": "Internet, from the model process", "model-tool-call": "The model calls a tool",
 };
