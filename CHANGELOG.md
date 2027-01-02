@@ -10,6 +10,10 @@ All notable changes to `keryx` are documented here. The format follows
 - `keryx shell` and `keryx acp` with `--provider` and `--model` call the provider at the server address you saved for it, also with `--print`. Until now the saved address was ignored, and your key went to the provider's default address. `--base-url` still wins.
 - `keryx shell --no-tui` calls a provider you pick from the list, at the start or with `/connect` and `/models` in a chat, at the server address you saved for it, as the full-screen shell does. Its model list comes from there too.
 - In Keryx Desktop, a scheduled task opened from a chat starts with the 30-minute limit of a project session or of work on code, not with 10 minutes.
+- The agent can run the same command again after it changed something. Until now the fourth run of the same test command in one turn was refused and ended the turn, even with edits in between and fewer failing tests each time. A call that returns the same result with no change in between is still refused after three runs, and the model now gets one message to change course before the turn ends.
+- A turn no longer ends silently when the model sends an empty reply, only reasoning, a tool call typed as text, or "now I will run the tests:" without a call. keryx asks it to go on, at most twice a turn, and then says that the task may not be finished.
+- A tool call with broken JSON does not run, and the model is told that the JSON is broken. Until now it could run with empty arguments. An extra comma, a raw line break inside a string, and a number or `true`/`false` sent as text are corrected.
+- A wrong tool name is answered with the closest one. In a session with a short tool list, keryx no longer tells the model to call tools it does not have.
 
 ## [1.3.0] - 2026-12-31
 

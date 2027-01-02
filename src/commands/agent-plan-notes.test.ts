@@ -165,12 +165,12 @@ test("a no-progress wrap-up shows the revision the plan reached during the stall
     await writeFile(path.join(dir, "a.txt"), "alpha\n");
     await setExecutionPlan(dir, onePlan);
     const same = (id: string) => callRound(id, "read_file", JSON.stringify({ path: "a.txt" }));
-    const scripted = scriptedProvider([same("s1"), same("s2"), same("s3"), same("s4"), okReply], { exhausted: "empty" });
-    // The plan moves while the fourth round streams (its call is then refused as a repeat), as an operator's edit would.
+    const scripted = scriptedProvider([same("s1"), same("s2"), same("s3"), same("s4"), same("s5"), okReply], { exhausted: "empty" });
+    // The plan moves while the fifth round streams (its call is then refused as a repeat), as an operator's edit would.
     const provider: typeof scripted.provider = {
       describe: () => scripted.provider.describe(),
       stream: (request, options) => {
-        const stalled = scripted.requests.length === 3;
+        const stalled = scripted.requests.length === 4;
         const events = scripted.provider.stream(request, options);
         return (async function* () {
           if (stalled) await updateExecutionPlanItems(dir, { expectedRevision: 1, updates: [{ itemId: "implement", status: "completed" }] });
