@@ -36,8 +36,8 @@ mod imp {
     use super::*;
     use block2::RcBlock;
     use objc2::rc::Retained;
-    use objc2::runtime::AnyObject;
-    use objc2::MainThreadMarker;
+    use objc2::runtime::{AnyObject, NSObjectProtocol};
+    use objc2::{msg_send, sel, MainThreadMarker};
     use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
     use objc2_foundation::{NSDictionary, NSError, NSPoint, NSRect, NSSize, NSString};
     use objc2_web_kit::{WKContentWorld, WKSnapshotConfiguration, WKWebView};
@@ -180,6 +180,27 @@ mod imp {
         })
     }
 
+    /// Switch WebRTC off for every page and frame that `webview` loads from now on. Returns once it
+    /// is off. WebKit has no public switch for it, and no content policy stops it there.
+    pub fn disable_webrtc(webview: &Webview) -> Result<(), String> {
+        on_webview(webview, JS_TIMEOUT, move |wk, _mtm, tx| {
+            // SAFETY: plain calls on the main thread. The two private accessors (a BOOL property of
+            // WKPreferences since macOS 10.13.4) are only sent when this WebKit has them.
+            let off = unsafe {
+                // The configuration is a copy, but its preferences are the view's own object.
+                let preferences = wk.configuration().preferences();
+                preferences.respondsToSelector(sel!(_setPeerConnectionEnabled:))
+                    && preferences.respondsToSelector(sel!(_peerConnectionEnabled))
+                    && {
+                        let _: () = msg_send![&*preferences, _setPeerConnectionEnabled: false];
+                        let on: bool = msg_send![&*preferences, _peerConnectionEnabled];
+                        !on
+                    }
+            };
+            let _ = tx.send(off.then_some(()).ok_or_else(|| "This version of macOS has no switch for WebRTC".to_string()));
+        })
+    }
+
     pub fn go(webview: &Webview, forward: bool) -> Result<(), String> {
         on_webview(webview, JS_TIMEOUT, move |wk, _mtm, tx| {
             // SAFETY: plain WebKit calls on the main thread.
@@ -196,7 +217,7 @@ mod imp {
 }
 
 #[cfg(target_os = "macos")]
-pub use imp::{call_js, call_js_within, go, show_in_content, snapshot_png, snapshot_png_rect};
+pub use imp::{call_js, call_js_within, disable_webrtc, go, show_in_content, snapshot_png, snapshot_png_rect};
 
 #[cfg(not(target_os = "macos"))]
 pub fn show_in_content(webview: &Webview, bounds: Bounds) -> tauri::Result<()> {
@@ -205,6 +226,12 @@ pub fn show_in_content(webview: &Webview, bounds: Bounds) -> tauri::Result<()> {
         size: tauri::LogicalSize::new(bounds.width, bounds.height).into(),
     })?;
     webview.show()
+}
+
+/// WebKitGTK keeps WebRTC off unless an app turns it on, and nothing here does.
+#[cfg(not(target_os = "macos"))]
+pub fn disable_webrtc(_: &Webview) -> Result<(), String> {
+    Ok(())
 }
 
 #[cfg(not(target_os = "macos"))]
