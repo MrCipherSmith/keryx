@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { AgentDeps, AgentIO, CheckCommandResult, RunAgentTurnResult } from "./agent";
@@ -298,3 +298,39 @@ test("the command of a plan goes through the approval of the shell", async () =>
   expect((await runCheckCommand(io, deps, "echo hi > made.txt")).status).toBe("refused");
   expect(asked).toHaveLength(1);
 });
+
+test("a check whose end nobody can wait for stops the run and is not a failed try", async () => {
+  const { io, deps } = await shell("auto", 50);
+  const lone = { ...deps, jobRegistry: undefined } as unknown as AgentDeps;
+  expect((await runCheckCommand(io, lone, "sleep 1")).status).toBe("refused");
+});
+
+test("keryx shell --no-tui waits for a slow check", async () => {
+  const at = await plan(["Make a.txt"], "sleep 1 && test -f a.txt");
+  const home = await mkdtemp(path.join(tmpdir(), "goal-home-"));
+  dirs.push(home);
+  let requests = 0;
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request) => {
+    if (!request.url.endsWith("/chat/completions")) return Response.json({ data: [{ id: "m" }] });
+    requests += 1;
+    const delta = requests === 1
+      ? { role: "assistant", tool_calls: [{ index: 0, id: "c1", type: "function", function: { name: "shell_exec", arguments: JSON.stringify({ command: "touch a.txt" }) } }] }
+      : { role: "assistant", content: "Made it." };
+    const chunk = (body: object, finish: string | null) => `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", choices: [{ index: 0, delta: body, finish_reason: finish }] })}\n\n`;
+    return new Response(`${chunk(delta, null)}${chunk({}, requests === 1 ? "tool_calls" : "stop")}data: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+  } });
+  try {
+    const data = path.join(home, ".local/share/keryx");
+    await mkdir(data, { recursive: true });
+    await writeFile(path.join(data, "llm-providers.json"), JSON.stringify({ schemaVersion: 1, providers: { local: { name: "local", label: "Local", baseUrl: `http://127.0.0.1:${server.port}`, requiresApiKey: false, models: ["m"] } } }));
+    const shellRun = Bun.spawn([process.execPath, path.join(import.meta.dir, "../cli.ts"), "shell", "--no-tui", "--permission-mode", "auto", "--provider", "local", "--model", "m"], {
+      cwd: at.cwd, stdin: new Blob([`/goal --flow ${at.id}\n`]), stdout: "pipe", stderr: "pipe",
+      env: { PATH: process.env.PATH, HOME: home, XDG_DATA_HOME: path.join(home, ".local/share"), KERYX_SHELL_YIELD_MS: "50" },
+    });
+    const [out, err] = await Promise.all([new Response(shellRun.stdout).text(), new Response(shellRun.stderr).text()]);
+    expect(out + err).toContain("done, the check passed.");
+    expect(out + err).not.toContain("the check failed");
+  } finally {
+    await server.stop(true);
+  }
+}, 60_000);
