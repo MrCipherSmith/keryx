@@ -129,6 +129,21 @@ export async function settle(setup: { flush: () => Promise<void> }, rounds = 3):
   await setup.flush();
 }
 
+/**
+ * Render rounds until `cond` holds, bounded by time rather than by a round count:
+ * the actions behind some conditions (delete, pause, opening the governance
+ * report) do real file I/O, which a loaded CI runner can stretch past any fixed
+ * number of rounds.
+ */
+export async function until(h: MountedChrome, cond: () => boolean, timeoutMs = 5000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!cond() && Date.now() < deadline) {
+    await settle(h, 1);
+    if (!cond()) await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  if (!cond()) throw new Error(`condition did not hold within ${timeoutMs} ms`);
+}
+
 export async function makeProject(prefix = "keryx-ops-"): Promise<string> {
   const root = await mkdtemp(path.join(tmpdir(), prefix));
   await mkdir(path.join(root, ".metaproject"), { recursive: true });
