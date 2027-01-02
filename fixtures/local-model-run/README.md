@@ -9,3 +9,12 @@
 `specs` and `checks` go into the project, so the model sees them. `judge` and `ref` do not: the planted faults of `review/utils`, the true answers of the data, the reference engine and the original tests of keryx. Do not copy them into the lab.
 
 The code in `review/lab` and `review/deps` is keryx before the fixes of its own reviews (pull requests 1933 and 1938), with faults that were real. Do not use it.
+
+## Scoring a finished run
+
+Unpack `work.tgz` from the log folder into an empty directory. The code in it was written by the model: run it only where that is acceptable, such as a throwaway container.
+
+- `bun judge/hidden.ts <project> <downloads>` checks the repaired modules, the other half of the source changes, mixed Markdown texts against markdown-it, and answers copied from the examples. It writes `judge-result.json` beside the project.
+- `node judge/pages.cjs <project> <screenshots>` drives the app and the game in a real browser. It needs Playwright.
+
+Review findings and the written analysis are read by a person; the scripts only put them beside the known faults and events.
