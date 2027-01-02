@@ -31,6 +31,24 @@ pub fn macos_major() -> isize {
     0
 }
 
+/// WebKit content rules that stop every http(s) and ws(s) connection except to `origin` (`http://host:port`).
+/// The app's own pages use other schemes, save for the dev server of a debug build.
+#[cfg(any(target_os = "macos", test))]
+fn isolation_rules(origin: &str) -> String {
+    let rule = |filter: &str, action: &str| serde_json::json!({ "trigger": { "url-filter": filter }, "action": { "type": action } });
+    let mut rules = vec![
+        rule("^https?://", "block"),
+        rule("^wss?://", "block"),
+        // The slash ends the port, so `http://127.0.0.1:1@other.host/` does not match.
+        rule(&format!("^{}/", origin.replace('.', "\\.")), "ignore-previous-rules"),
+    ];
+    if cfg!(debug_assertions) {
+        rules.push(rule("^http://localhost:1420/", "ignore-previous-rules"));
+        rules.push(rule("^ws://localhost:1420/", "ignore-previous-rules"));
+    }
+    serde_json::Value::from(rules).to_string()
+}
+
 #[cfg(target_os = "macos")]
 mod imp {
     use super::*;
@@ -40,7 +58,7 @@ mod imp {
     use objc2::{msg_send, sel, MainThreadMarker};
     use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
     use objc2_foundation::{NSDictionary, NSError, NSPoint, NSRect, NSSize, NSString};
-    use objc2_web_kit::{WKContentWorld, WKSnapshotConfiguration, WKWebView};
+    use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKSnapshotConfiguration, WKWebView};
     use std::sync::Mutex;
 
     fn content_frame(content: NSRect, bounds: Bounds) -> NSRect {
@@ -180,24 +198,47 @@ mod imp {
         })
     }
 
-    /// Switch WebRTC off for every page and frame that `webview` loads from now on. Returns once it
-    /// is off. WebKit has no public switch for it, and no content policy stops it there.
-    pub fn disable_webrtc(webview: &Webview) -> Result<(), String> {
-        on_webview(webview, JS_TIMEOUT, move |wk, _mtm, tx| {
-            // SAFETY: plain calls on the main thread. The two private accessors (a BOOL property of
-            // WKPreferences since macOS 10.13.4) are only sent when this WebKit has them.
-            let off = unsafe {
-                // The configuration is a copy, but its preferences are the view's own object.
-                let preferences = wk.configuration().preferences();
-                preferences.respondsToSelector(sel!(_setPeerConnectionEnabled:))
-                    && preferences.respondsToSelector(sel!(_peerConnectionEnabled))
-                    && {
-                        let _: () = msg_send![&*preferences, _setPeerConnectionEnabled: false];
-                        let on: bool = msg_send![&*preferences, _peerConnectionEnabled];
-                        !on
-                    }
-            };
-            let _ = tx.send(off.then_some(()).ok_or_else(|| "This version of macOS has no switch for WebRTC".to_string()));
+    /// Keep the pages and frames that `webview` loads from now on off the network, apart from
+    /// `origin`. Returns once that is in place. A content policy does not do it in WebKit: WebRTC
+    /// and `<link rel=preconnect>` ignore it.
+    pub fn isolate(webview: &Webview, origin: &str) -> Result<(), String> {
+        let rules = isolation_rules(origin);
+        on_webview(webview, JS_TIMEOUT, move |wk, mtm, tx| {
+            // SAFETY: plain calls on the main thread. A private accessor (WKPreferences has the
+            // WebRTC one since macOS 10.13.4) is only sent when this WebKit has it. The
+            // configuration is a copy, but its preferences and controller are the view's own.
+            unsafe {
+                let configuration = wk.configuration();
+                let preferences = configuration.preferences();
+                let has_switch = preferences.respondsToSelector(sel!(_setPeerConnectionEnabled:))
+                    && preferences.respondsToSelector(sel!(_peerConnectionEnabled));
+                if has_switch {
+                    let _: () = msg_send![&*preferences, _setPeerConnectionEnabled: false];
+                }
+                if !has_switch || msg_send![&*preferences, _peerConnectionEnabled] {
+                    let _ = tx.send(Err("WebRTC cannot be switched off in this version of macOS".into()));
+                    return;
+                }
+                // Newer versions apply the rules below to DNS prefetching and drop this switch.
+                if preferences.respondsToSelector(sel!(_setDNSPrefetchingEnabled:)) {
+                    let _: () = msg_send![&*preferences, _setDNSPrefetchingEnabled: false];
+                }
+                let Some(store) = WKContentRuleListStore::defaultStore(mtm) else {
+                    let _ = tx.send(Err("WebKit has no store for content rules".into()));
+                    return;
+                };
+                let controller = configuration.userContentController();
+                let block = RcBlock::new(move |list: *mut WKContentRuleList, error: *mut NSError| {
+                    // A non-null list is valid for the block's duration. Adding it again replaces it.
+                    let added = list.as_ref().map(|list| controller.addContentRuleList(list));
+                    let _ = tx.send(added.ok_or_else(|| error_text(error)));
+                });
+                store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
+                    Some(&NSString::from_str("keryx-folio-isolation")),
+                    Some(&NSString::from_str(&rules)),
+                    Some(&block),
+                );
+            }
         })
     }
 
@@ -217,7 +258,7 @@ mod imp {
 }
 
 #[cfg(target_os = "macos")]
-pub use imp::{call_js, call_js_within, disable_webrtc, go, show_in_content, snapshot_png, snapshot_png_rect};
+pub use imp::{call_js, call_js_within, go, isolate, show_in_content, snapshot_png, snapshot_png_rect};
 
 #[cfg(not(target_os = "macos"))]
 pub fn show_in_content(webview: &Webview, bounds: Bounds) -> tauri::Result<()> {
@@ -228,9 +269,10 @@ pub fn show_in_content(webview: &Webview, bounds: Bounds) -> tauri::Result<()> {
     webview.show()
 }
 
-/// WebKitGTK keeps WebRTC off unless an app turns it on, and nothing here does.
+/// Not done off macOS, where Keryx Desktop is not released. WebKitGTK keeps WebRTC off by default,
+/// but it does open the connections a page's `preconnect` links ask for.
 #[cfg(not(target_os = "macos"))]
-pub fn disable_webrtc(_: &Webview) -> Result<(), String> {
+pub fn isolate(_: &Webview, _: &str) -> Result<(), String> {
     Ok(())
 }
 
@@ -257,4 +299,17 @@ pub fn snapshot_png(_: &Webview) -> Result<Vec<u8>, String> {
 #[cfg(not(target_os = "macos"))]
 pub fn go(webview: &Webview, forward: bool) -> Result<(), String> {
     webview.eval(if forward { "history.forward()" } else { "history.back()" }).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn isolation_blocks_the_network_first_and_then_lets_one_origin_through() {
+        let rules: Vec<serde_json::Value> = serde_json::from_str(&isolation_rules("http://127.0.0.1:4100")).unwrap();
+        let seen: Vec<(&str, &str)> = rules.iter().map(|r| (r["trigger"]["url-filter"].as_str().unwrap(), r["action"]["type"].as_str().unwrap())).collect();
+        assert_eq!(seen[..3], [("^https?://", "block"), ("^wss?://", "block"), (r"^http://127\.0\.0\.1:4100/", "ignore-previous-rules")]);
+        assert!(seen[3..].iter().all(|(filter, _)| filter.contains("://localhost:1420/")), "{seen:?}");
+    }
 }
