@@ -1,3 +1,4 @@
+import { toPatchCall, withEditFileTool } from "../harness/tool/builtin/edit-file-tool";
 import {
   brokenArgumentsMessage,
   ctxGuardHint,
@@ -2535,8 +2536,9 @@ export function buildAgentSystemInstruction(orient?: string, ctx: AgentInstructi
     "approval before it executes. For editing project files, prefer **apply_patch** over " +
     "shell_exec: it takes a unified diff (the same format `git diff` produces) and can create/" +
     "modify/delete several files in ONE call — one call is one budget slot regardless of how " +
-    "many files/hunks it contains, unlike a separate shell_exec per edit. It also requires the " +
-    "user's explicit approval before it writes anything.\n\n" +
+    "many files/hunks it contains, unlike a separate shell_exec per edit. For one small change, " +
+    "**edit_file** is simpler: it takes the old text and the new text. Both require the " +
+    "user's explicit approval before they write anything.\n\n" +
     "Tool-calling rules (critical):\n" +
     "- Persistence: when you say what you're about to do (\"Проверю ...\", \"Checking ...\"), " +
     "call the tool for it in the SAME reply, right after that sentence — never end a turn on a " +
@@ -4017,9 +4019,9 @@ async function runAgentTurnCore(
   // (pruneArchive + handler + a live session dir). Every other host is offered exactly the
   // roster it had after flow 394, so its request does not change by a byte.
   const workingMemoryHost = isWorkingMemoryHost(deps, options);
-  const turnTools = workingMemoryHost
-    ? deps.tools
-    : deps.tools.filter((t) => !WORKING_MEMORY_TOOL_NAMES.includes(t.definition.name));
+  const turnTools = withEditFileTool(
+    workingMemoryHost ? deps.tools : deps.tools.filter((t) => !WORKING_MEMORY_TOOL_NAMES.includes(t.definition.name)),
+  );
   const toolByName = new Map(turnTools.map((t) => [t.definition.name, t]));
   const toolDefs = turnTools.map((t) => t.definition);
   const maxAttempts = resolveAgentMaxAttemptsPerHash();
@@ -5588,7 +5590,8 @@ async function runAgentTurnCore(
     // END the turn on the spot.
     let gateBlockedAny = false;
 
-    for (const call of calls) {
+    for (const modelCall of calls) {
+      let call = modelCall;
       if (isAborted()) {
         turnPhase("batch.aborted", { batchId, callId: call.id });
         // Losing the lease also cancels the turn, so results that settled in the parallel batch never
@@ -5633,6 +5636,11 @@ async function runAgentTurnCore(
         await emitTerminalState(io, deps, options, "ask_user_unanswerable");
         return {};
       }
+      // From here on an edit is the patch it stands for, for the display, every gate and the tool alike. Built now and not
+      // with the batch, so an edit sees the ones before it. The repeat guard and the history keep the model's own call.
+      const asPatch = await toPatchCall(modelCall, toolByName);
+      const editProblem = "problem" in asPatch ? asPatch.problem : undefined;
+      if ("call" in asPatch) call = asPatch.call;
       const risk = toolByName.get(call.name)?.definition.risk;
       // Only a non-`read` tool (write/shell/network/credential/delegate/
       // destructive) can carry out a side effect an injected instruction
@@ -5702,10 +5710,10 @@ async function runAgentTurnCore(
       // array in full), so a defensive gap here can never silently skip
       // attempt accounting.
       let reservation =
-        reservationByCallId.get(call.id) ?? reserveToolAttempt(budget, call.name, call.input);
+        reservationByCallId.get(call.id) ?? reserveToolAttempt(budget, modelCall.name, modelCall.input);
       // Refused before the batch ran, but an edit earlier in the same batch may have made it worth running again.
       if (!reservation.ok) {
-        reservation = reserveToolAttempt(budget, call.name, call.input);
+        reservation = reserveToolAttempt(budget, modelCall.name, modelCall.input);
         if (reservation.ok) hashByCallId.set(call.id, reservation.hash);
       }
       if (!reservation.ok) {
@@ -5754,6 +5762,8 @@ async function runAgentTurnCore(
           : undefined;
       if (precomputedResult !== undefined) {
         result = precomputedResult;
+      } else if (editProblem !== undefined) {
+        result = { output: editProblem, isError: true };
       } else if (storedAnswer !== undefined) {
         result = { output: storedAnswer, isError: false };
       } else if (selfAnswered !== undefined) {
@@ -5814,7 +5824,7 @@ async function runAgentTurnCore(
       }
       turnPhase("call.result", { batchId, callId: call.id });
       if (result.isError) result = { ...result, output: ctxGuardHint(result.output, [...toolByName.keys()]) };
-      noteRepeatProgress(call, reservation.hash, result);
+      noteRepeatProgress(modelCall, reservation.hash, result);
       if (result.unconfirmedCard !== undefined) unconfirmedCards.push(result.unconfirmedCard);
       io.onToolResult?.(call.name, result);
       tracePhase(`tool ${call.name} result shown`);
@@ -5856,7 +5866,7 @@ async function runAgentTurnCore(
           }
           const entry = await recordSlateSessionTrail(
             options.slateSession,
-            trailEntryFor(call, result.isError === true, outputPath, now()),
+            trailEntryFor(modelCall, result.isError === true, outputPath, now()),
           );
           trailStep = entry?.step;
         } catch (err) {
@@ -5929,7 +5939,7 @@ async function runAgentTurnCore(
         // turn's real outcome. The Anchors block itself is NOT pushed here —
         // see `anchorsToAnnounce` above the loop — only recorded on disk.
         try {
-          const touchedPaths = extractTouchedFromToolInput(call.name, parseToolInput(call.input));
+          const touchedPaths = extractTouchedFromToolInput(modelCall.name, parseToolInput(modelCall.input));
           // Through the ref (flow 271 R3-1): once the lease is lost the ref is
           // detached and this writes nothing, even mid-turn.
           const touch = await recordSlateSessionTouch(options.slateSession, touchedPaths, {
@@ -5942,9 +5952,9 @@ async function runAgentTurnCore(
           io.onSystem?.(`slate touch update failed (ignored): ${err instanceof Error ? err.message : String(err)}\n`);
         }
       }
-      const shortIn = call.input.length > 80 ? `${call.input.slice(0, 77)}…` : call.input;
+      const shortIn = modelCall.input.length > 80 ? `${modelCall.input.slice(0, 77)}…` : modelCall.input;
       toolLog.push(
-        `${call.name}(${shortIn}) → ${result.isError ? "error" : "ok"} [attempt ${reservation.attempt}/${maxAttempts}, round ${roundState.round}/${roundState.maxRounds}]`,
+        `${modelCall.name}(${shortIn}) → ${result.isError ? "error" : "ok"} [attempt ${reservation.attempt}/${maxAttempts}, round ${roundState.round}/${roundState.maxRounds}]`,
       );
 
       // Preventive hint: a tool failing identically N× in a row is almost never
@@ -5960,7 +5970,7 @@ async function runAgentTurnCore(
         errorStreakByHash.set(reservation.hash, streak);
         if (streak >= REPEAT_FAILURE_HINT_THRESHOLD && !warnedFailingHashes.has(reservation.hash)) {
           warnedFailingHashes.add(reservation.hash);
-          const hint = buildRepeatedFailureHint(call.name, controlNonce);
+          const hint = buildRepeatedFailureHint(modelCall.name, controlNonce);
           system(`\n${hint}\n`);
           repeatedFailureHint = hint;
         }

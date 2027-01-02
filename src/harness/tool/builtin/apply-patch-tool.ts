@@ -13,6 +13,7 @@
 // gate. No custom hunk-matching code lives here: `git apply`'s own
 // context-matching (fails closed on ambiguity) is the correctness boundary.
 
+import { existsSync } from "node:fs";
 import { confineToRoot, type InteractiveTool, type InteractiveToolResult } from "./interactive-tools";
 import { parsePatchTargets, type PatchTarget } from "../../../lib/patch-risk";
 import { withoutGitDiscoveryOverrides } from "../../../lib/git-env";
@@ -99,6 +100,26 @@ export interface ApplyPatchFileResult {
 export interface ApplyPatchOutput {
   applied: boolean;
   results: ApplyPatchFileResult[];
+  /** What to do about a patch that was rejected. */
+  hint?: string;
+}
+
+/** What went wrong, in terms of the patch the model wrote rather than of git's own message. */
+function rejectionHint(root: string, targets: readonly PatchTarget[], error: string): string {
+  const exists = (path: string): boolean => {
+    const real = confineToRoot(root, path);
+    return real !== null && existsSync(real);
+  };
+  const created = targets.find((t) => t.action === "create" && exists(t.path));
+  if (created !== undefined) {
+    return `${created.path} already exists, but the patch creates it. Start its section with \`--- a/${created.path}\`, or use edit_file.`;
+  }
+  const missing = targets.find((t) => t.action !== "create" && !exists(t.path));
+  if (missing !== undefined) return `There is no file ${missing.path}. Check the path; to create it, start its section with \`--- /dev/null\`.`;
+  if (/does not apply|patch failed|while searching for/.test(error)) {
+    return "The unchanged and removed lines of the patch do not match the file. Read the file again and copy them exactly, or use edit_file with the old and the new text.";
+  }
+  return "The patch is not a valid unified diff: every line of a hunk starts with a space, `+` or `-`. For a small change use edit_file with the old and the new text.";
 }
 
 /**
@@ -174,6 +195,7 @@ export function applyPatchTool(root: string, run: GitApplyRunner = makeGitApplyR
           ok: applied.ok,
           ...(applied.ok ? {} : { error: applied.error ?? "git apply failed" }),
         })),
+        ...(applied.ok ? {} : { hint: rejectionHint(root, targets, applied.error ?? "") }),
       };
       return { output: JSON.stringify(output), isError: !applied.ok };
     },
