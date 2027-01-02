@@ -46,7 +46,7 @@ export class LabStore {
     const file = path.join(this.dataDir, "lab", "envs", name, "lab.json");
     const state = readJsonFile(file) as LabState | undefined;
     if (state === undefined) return undefined;
-    if (state.schemaVersion !== 1 || state.name !== name || typeof state.project !== "string") throw new LabError(`${file} is not readable; remove the lab with \`keryx lab down --name ${name}\`.`);
+    if (state.schemaVersion !== 1 || state.name !== name || typeof state.project !== "string" || !/^[0-9a-f]{40,64}$/.test(String(state.base))) throw new LabError(`${file} is not readable; remove the lab with \`keryx lab down --name ${name}\`.`);
     return state;
   }
 
