@@ -45,6 +45,8 @@ A model writes the page, so Desktop and the Team Hub run it isolated:
 - It loads nothing from the network and sends no requests. Styles, scripts, pictures and fonts have to be inside the file.
 - It keeps nothing between visits: storage and cookies are off, and so are dialogs, popups, downloads and links to other pages.
 
+Keryx Desktop enforces the second point in the browser engine as well, for a folio on screen and for one it prints to PDF. On the Team Hub the page is shown by the visitor's own browser, which applies the page's rules but leaves two ways out: WebRTC, and in Safari also `preconnect` links. Do not open a page on the Hub if you suspect that it was written to send its content away.
+
 These limits belong to the viewer. A saved HTML file opened in a browser is an ordinary web page, so open one from someone else with the same care as any other file.
 
 ## Limits

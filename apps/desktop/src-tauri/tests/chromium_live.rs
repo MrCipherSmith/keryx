@@ -293,11 +293,22 @@ fn a_folio_prints_to_pdf_without_touching_the_network() {
             seen.store(true, Ordering::SeqCst);
         }
     });
+    // WebRTC goes past the proxy and the page's policy unless Chrome is told otherwise. Its packets
+    // never go to a loopback address, so the listener needs one of this machine's own.
+    let route = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    // Sends nothing: it only picks the address that leads out.
+    route.connect("192.0.2.1:9").expect("this test needs a network interface");
+    let stun = std::net::UdpSocket::bind((route.local_addr().unwrap().ip(), 0)).unwrap();
+    stun.set_nonblocking(true).unwrap();
+    let stun_at = stun.local_addr().unwrap();
     let html = format!(
         r#"<!doctype html><html><head><title>Print</title><link rel="stylesheet" href="http://127.0.0.1:{port}/a.css">
 <style>@page {{ size: A5; margin: 10mm }} section {{ break-after: page }} body {{ background: #fff }} @media (prefers-color-scheme: dark) {{ section {{ height: 5000px }} }}</style></head>
 <body><img src="http://127.0.0.1:{port}/a.png"><section>One</section><script>
 fetch("http://127.0.0.1:{port}/x").catch(() => {{}});
+const peer = new RTCPeerConnection({{ iceServers: [{{ urls: "stun:{stun_at}" }}] }});
+peer.createDataChannel("x");
+peer.createOffer().then((offer) => peer.setLocalDescription(offer));
 location = "http://127.0.0.1:{port}/leave";
 document.body.insertAdjacentHTML("beforeend", "<section>Two</section><p>Три</p>");
 </script></body></html>"#
@@ -314,4 +325,5 @@ document.body.insertAdjacentHTML("beforeend", "<section>Two</section><p>Три</
     let size: Vec<f64> = media.split_whitespace().map(|n| n.parse().unwrap()).collect();
     assert!((size[2] - 419.5).abs() < 2.0 && (size[3] - 595.3).abs() < 2.0, "{media}");
     assert!(!reached.load(Ordering::SeqCst), "the page reached the network");
+    assert!(stun.recv_from(&mut [0; 64]).is_err(), "the page sent a WebRTC packet");
 }
