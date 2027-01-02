@@ -173,7 +173,7 @@ PR 2 и PR 3 идут параллельно после PR 1. PR 6 и PR 7 ид�
 
 - [ ] **T7.1 Проверка V-1** (M) — зависит от T0.1
   - Готово, когда: на macOS записано, что уходит из Chromium через местный прокси с флагами раздела 11: картинка, `fetch`, WebSocket, WebRTC, worker, другой порт, фоновые запросы самого Chrome, политика Chrome на компьютере.
-  - Сделано 2027-01-02 на macOS с обычным Chrome без интерфейса: картинка, `fetch`, worker, WebSocket, другой порт и WebRTC мимо прокси не ушли. WebRTC из WebKit при строгой политике содержимого **ушёл**. Осталось: то же в самом Keryx Desktop и на компьютере с политикой Chrome.
+  - Сделано 2027-01-02 на macOS с обычным Chrome без интерфейса: картинка, `fetch`, worker, WebSocket, другой порт и WebRTC мимо прокси не ушли. WebRTC из WebKit при строгой политике содержимого **ушёл**. В самом Keryx Desktop folio отправлял WebRTC, а ссылка `preconnect` открывала соединение и запрашивала имя в DNS; оба пути закрыты для всех режимов (`webkit::isolate`, проверено на macOS 26.5.1). Осталось: компьютер с политикой Chrome.
 - [ ] **T7.2 Режим, обновления, голос, `gh` и `git`** (L) — зависит от T4.2, T5.1, T5.2
   - Требования: R14.
   - Файлы: `appupdate.rs`, `voice.rs`, `voice_mirror.rs`, `pullrequest.rs`, `review.rs`, `gitinfo.rs`, `gitcompare/`, `assistant.rs`, `telegram_serve.rs`, `locator.rs`, `bridge.rs`, `flows/actions.rs`, `schedules.rs`, `metaproject.rs`, настройки.

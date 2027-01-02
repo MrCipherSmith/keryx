@@ -11,6 +11,10 @@ All notable changes to `keryx` are documented here. The format follows
 - `keryx shell --no-tui` calls a provider you pick from the list, at the start or with `/connect` and `/models` in a chat, at the server address you saved for it, as the full-screen shell does. Its model list comes from there too.
 - In Keryx Desktop, a scheduled task opened from a chat starts with the 30-minute limit of a project session or of work on code, not with 10 minutes.
 
+### Security
+
+- In Keryx Desktop, a folio can no longer send its content out of the app. Its rules already refused ordinary requests, but a page written for it could still use WebRTC, also while it was printed to PDF, or open a connection with a `preconnect` link. Pages on the Team Hub open in your own browser, where these two ways stay open.
+
 ## [1.3.0] - 2026-12-31
 
 CLI 1.3.0 with Keryx Desktop 0.9.0. Sessions started from the Hub follow the model you choose on the machine and use the server address you saved for its provider, and the Hub says why a checkout cannot be used.
