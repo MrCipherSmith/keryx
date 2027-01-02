@@ -412,6 +412,8 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
       "  keryx flow check-complete <id> [--merged <commit>] [--confirm-token <token>] [--json]   (every completion gate plus the PR's merge state; writes nothing)\n",
       // Flow 571: the delivery mode, the flow's own branch and a task's plan.
       '  keryx flow task plan <id> <taskId> --files <a,b,…> [--ac AC1,AC2] [--security] [--tier light|standard|deep|auto --reason "<why>"]   (record the task\'s files and compute its tier; --tier overrides it, `auto` drops the override)\n',
+      // The command that proves a task is done.
+      '  keryx flow task check <id> <taskId> --command "<command>" | --clear   (the command that proves the task is done; /goal --flow runs it)\n',
       '  keryx flow delivery set <id> single-pr|task-prs --reason "<why>"   (how code tasks land; `flow init --delivery task-prs` sets it at creation; refused once a task has an attempt or a lane, or a code task is done)\n',
       '  keryx flow branch set <id> --branch <branch> --reason "<why>"   (record or repair the flow branch of a task-prs flow; never the base or the default branch)\n',
       // Flow 571: a task's lane.
@@ -465,6 +467,7 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
         for (const [oldUse, newUse] of [
           ["  keryx flow list\n", "  keryx flow list [--json]   (a closed flow shows [closed:<kind>] and its reason)\n"],
           ["  keryx flow status <id>\n", "  keryx flow status <id> [--json]\n"],
+          ["verify|review|docs] [--depends T1,T2]\n", 'verify|review|docs] [--depends T1,T2] [--check "<command>"]\n'],
           ["(first task not done whose dependsOn are all done)\n", "(first task not done whose dependsOn are all done; a closed flow answers `closed`)\n"],
         ] as const) {
           expect(reconstructed).toContain(newUse);

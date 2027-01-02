@@ -9,6 +9,7 @@
 // `--auto` is refused: its continuation loop and verifier run inside `runGoalCommand`, as turns
 // the shell drives itself; here every turn is the client's `session/prompt`.
 
+import { parseFlowRunArgs } from "../commands/goal-flow-run";
 import { parseGoalArgs, prepareGoalRun } from "../commands/goal-command";
 import type { AgentIO } from "../commands/agent";
 import type { NormalizedMessage } from "../harness/provider/types";
@@ -36,7 +37,11 @@ export interface AcpGoalAnswer {
 export const GOAL_AUTO_REFUSAL =
   "/goal --auto drives its own continuation rounds and verifier turn, which only keryx shell runs; send the goal without --auto and continue from the transcript.";
 
+export const GOAL_FLOW_REFUSAL =
+  "/goal --flow carries out the tasks of a flow in turns of its own, which only keryx shell runs; start it there.";
+
 export async function runAcpGoal(host: AcpGoalHost, args: string): Promise<AcpGoalAnswer> {
+  if (parseFlowRunArgs(args) !== undefined) return { text: `${GOAL_FLOW_REFUSAL}\n`, refused: true };
   const parsed = parseGoalArgs(args);
   if ("error" in parsed) return { text: `/goal: ${parsed.error}\n`, refused: true };
   if (parsed.auto !== undefined) return { text: `${GOAL_AUTO_REFUSAL}\n`, refused: true };

@@ -12,6 +12,7 @@ All notable changes to `keryx` are documented here. The format follows
 - `keryx lab` knows Qwen4-35B-A3B, a strong model for a computer with a lot of memory, and can download a model published in several files.
 - `keryx lab up --with-deps` prepares the packages of an npm, pnpm or Bun project, so that the agent can run its tests without internet. The download sees only the manifests and the lock file, reaches only the servers you were shown, and runs no scripts; install scripts run later, without a network. The lab now has Node, npm and pnpm.
 - A small model in Ollama starts with the ten basic tools and a short instruction, and adds other tools by name when it needs them. keryx decides by the model's size and window; `KERYX_SMALL_MODEL=on` or `off` decides for it. A small model that only thinks without acting is stopped and asked for a step.
+- `/goal --flow <id>` carries out the plan of a flow for hours, one task at a time. Each task starts with an empty context that holds the goal, the plan and short results of the earlier tasks, and is closed only when its check command passes. After a stop, a crash or a restart the same command goes on from the first open task. Set the check with `keryx flow task add --check` or `keryx flow task check`. Guide: `docs/docs/guides/goal.md`.
 
 ### Fixed
 

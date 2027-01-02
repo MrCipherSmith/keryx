@@ -252,6 +252,19 @@ async function lastTask(dir: string): Promise<Stored> {
   return flow.tasks.at(-1) as Stored;
 }
 
+test("flow task check sets, shows and clears the command of a task", async () => {
+  const { root, id, dir } = await started();
+  const check = async () => ((await lastTask(dir)) as { check?: string }).check;
+  expect((await keryx(root, "flow", "task", "add", id, "--title", "more", "--check", "bun test a")).code).toBe(0);
+  expect(await check()).toBe("bun test a");
+  const task = (await lastTask(dir)).id;
+  expect((await keryx(root, "flow", "task", "check", id, task, "--command", "bun test b")).code).toBe(0);
+  expect((await keryx(root, "flow", "status", id)).out).toContain("check: bun test b");
+  expect((await keryx(root, "flow", "task", "check", id, task)).code).not.toBe(0);
+  expect((await keryx(root, "flow", "task", "check", id, task, "--clear")).code).toBe(0);
+  expect(await check()).toBeUndefined();
+}, 60_000);
+
 describe("flow task plan", () => {
   test(
     "records files and tier, reads dependants from a fresh graph, and `flow status` shows them",

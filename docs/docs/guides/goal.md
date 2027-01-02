@@ -8,6 +8,7 @@ turn on your behalf instead of stopping after one.
 
 ```text
 /goal <text> [--workspace <id>] [--auto [N]]
+/goal --flow <id> [--check "<command>"]
 ```
 
 Agent-mode only (`keryx shell`, TUI, `harness run --goal ...`). Chat mode has
@@ -86,10 +87,79 @@ Every tool call inside every round still goes through the exact same
 `resolveApprovalDecision` gate as a manual turn. Nothing about approval
 mode changes.
 
+## Carry out a plan, task by task
+
+```text
+/goal --flow 012
+```
+
+For a large task with a clear plan, and for a small local model above all.
+`--auto` keeps one conversation for the whole goal and ends when the model says
+it is done. `--flow` takes the open tasks of a [flow](../modules.md) in order
+and does this for each one:
+
+1. **Starts with an empty context.** The model sees the goal, the plan, short
+   results of the tasks before, the acceptance criteria and its own task. The
+   earlier messages stay in the session's archive.
+2. **Runs the task's check.** Each open task needs a command that proves it is
+   done. The task is closed only when the command exits with 0, whatever the
+   model says. A failed check goes back to the model with the end of its output.
+   There are three tries; the last one starts with an empty context again.
+3. **Saves the result in the flow**, with the check as evidence, and goes on.
+
+### Prepare the plan
+
+```bash
+keryx flow task add 012 --title "Write the CSV exporter in src/export.ts" --check "bun test src/export.test.ts"
+keryx flow task check 012 T6 --command "bun test src/button.test.ts"
+keryx flow task done 012 T1 --disposition skipped --reason "not part of this plan"
+```
+
+The flow must be started (`keryx flow freeze`, `keryx flow start`). Every open
+task needs a check, or the run does not begin and names the tasks without one;
+`--check "<command>"` at the end of the line covers those. Skip the generated
+tasks T1 to T4 if your plan does not use them.
+
+Small tasks work best: one or two files, and a check that fails before the work
+and passes after it. A wide check, such as the whole test suite, says little
+about one task.
+
+### Stop and go on
+
+Press Esc in the full-screen shell; in `--no-tui` press Ctrl-C, which also
+closes the shell. The same command
+goes on from the first open task, also after a crash or a restart. It also stops
+by itself when a task still fails after three tries, and when the model's server
+does not answer for about eight minutes.
+
+If a task is too hard for the model, start keryx with a stronger one and run the
+same command: it begins with that task.
+
+### Unattended for hours
+
+Commands and edits still go through the permission mode, and the checks do too.
+In `ask` mode the run waits for you at each of them. In `auto` mode it asks only
+about risky ones. Without a terminal:
+
+```bash
+echo '/goal --flow 012' | keryx shell --no-tui --permission-mode auto
+```
+
+### What it does not do
+
+- It does not confirm the acceptance criteria, commit, or open a pull request.
+  That stays with you.
+- It does not know whether a check is good. A model can still change a test to
+  make it pass, so read the diff. The model cannot close its own task or change
+  its check through `keryx flow`; the checks are read once, when the run starts.
+- It runs in `keryx shell`. Keryx Desktop and other ACP clients answer that the
+  command works only there.
+
 ## Limits
 
-- No cross-session autonomous resumption — an armed `--auto` loop does not
-  survive a process restart, `keryx sessions fork`, or `/resume`.
+- No cross-session autonomous resumption of `--auto` — an armed loop does not
+  survive a process restart, `keryx sessions fork`, or `/resume`. A `--flow` run
+  is started again with the same command.
 - Not a general adversarial multi-skeptic committee — one verifier call per
   stop attempt, not several running in parallel.
 - No persistent goal-state file or event log: the Flow (`flow.json`)

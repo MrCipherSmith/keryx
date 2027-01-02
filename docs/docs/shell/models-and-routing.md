@@ -248,6 +248,9 @@ keryx says `[small model]` when it starts such a session. Set `KERYX_SMALL_MODEL
 work with everything from the start, or `KERYX_SMALL_MODEL=on` for a small model on
 another server, where keryx cannot see the size.
 
+For a large task, write a plan as a flow and let keryx carry it out one small task at a
+time: [`/goal --flow`](../guides/goal.md#carry-out-a-plan-task-by-task).
+
 ### Ollama on another machine
 
 What keryx reads from Ollama works for the built-in `ollama` provider on your computer. For a server you

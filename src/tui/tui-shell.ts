@@ -84,6 +84,7 @@ import {
   type SlateSessionRef,
 } from "../session/slate-lifecycle";
 import { runGoalCommand } from "../commands/goal-command";
+import { parseFlowRunArgs } from "../commands/goal-flow-run";
 import { spawnSync } from "node:child_process";
 import { join as joinPath } from "node:path";
 import { createMetaprojectAdapter } from "../harness/tool/metaproject-adapter";
@@ -9618,6 +9619,39 @@ export async function launchTuiAgentShell(opts: {
     // A slash command whose work outlives its handler (it returns before the work ends) holds the
     // queue until the work ends, then drains what waited behind it.
     const detachSlashWork = (work: Promise<unknown>): void => drainSites.detach(work);
+    // `/goal --flow` runs for hours, so it owns the foreground like a turn does: Esc stops it, the shell shows
+    // it is busy, and a line typed meanwhile waits in the queue instead of starting a turn in the same history.
+    const runFlowGoal = async (raw: string, fromTelegram: boolean): Promise<void> => {
+      if (foregroundOperation.isActive || chrome.isBusy()) {
+        io.onSystem?.("/goal --flow: the shell is busy. Start it when the current work ends.\n");
+        return;
+      }
+      const operation = foregroundOperation.begin();
+      const { signal } = foregroundOperation;
+      startBusy("carrying out the plan");
+      turnMark.open(liveSession.dir);
+      try {
+        await runGoalCommand({
+          raw,
+          cwd: sessionCwd,
+          io: createForegroundAgentIoFacade(foregroundOperation, operation, io, fromTelegram ? telegramTurnIo : {}),
+          deps: { ...deps, onContextCompaction: (result) => {
+            if (foregroundOperation.accepts(operation)) onContextCompaction(result);
+          } },
+          history,
+          slateSession,
+          mintAttemptId: mintTimestampAttemptId,
+          turnOptions: { signal },
+        });
+      } finally {
+        turnMark.close();
+        settleForegroundOperation(foregroundOperation, operation);
+        if (!foregroundOperation.isDisposed) {
+          stopBusy();
+          focusComposer();
+        }
+      }
+    };
     // The text subcommands the modals' keys also have (`/schedules pause <name>`, `/routing set ...`,
     // `/review accept ...`): the same vocabulary the desktop sends. A destructive or costly one asks on the
     // operator-card dialog first and never runs unasked; a bare command or an unknown word is not matched
@@ -10497,9 +10531,10 @@ export async function launchTuiAgentShell(opts: {
         }
         if (command.name === "/goal") {
           // SLATE-15 (flow 161, AC1/AC2): deterministic slate-open entry point.
-          detachSlashWork((async () => {
+          const raw = line.slice(command.name.length).trim();
+          detachSlashWork(parseFlowRunArgs(raw) !== undefined ? runFlowGoal(raw, source === TG_SOURCE) : (async () => {
             await runGoalCommand({
-              raw: line.slice(command.name.length).trim(),
+              raw,
               cwd: sessionCwd,
               // A goal typed in the topic starts a model turn Telegram started: it is judged and asked like one.
               io: source === TG_SOURCE ? withTurnScopedIo(io, telegramTurnIo) : io,
