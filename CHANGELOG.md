@@ -16,6 +16,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Fixed
 
+- `keryx shell --no-tui` picks up the result of a command that runs longer than ten seconds, as the full-screen shell does. Until now only the model could ask for it, and a slow check of `/goal --flow` always counted as failed.
 - `apply_patch` accepts a patch whose `@@` headers state the wrong number of lines: keryx corrects the numbers before you approve it. A rejected patch says what to do next, for example that the file it creates already exists.
 - keryx tells the model the git branch as `git branch: <name>`, not `tree: <name>`. A small model read the old line as a folder and looked for files in `lab/demo/` on the branch `lab/demo`.
 - `keryx shell` and `keryx acp` with `--provider` and `--model` call the provider at the server address you saved for it, also with `--print`. Until now the saved address was ignored, and your key went to the provider's default address. `--base-url` still wins.
