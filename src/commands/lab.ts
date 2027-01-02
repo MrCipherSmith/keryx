@@ -17,7 +17,7 @@ import { isAutonomousEnv } from "../review/run-profile";
 import { formatReport, runCheck, waitForModel, type LabReport } from "../lab/check";
 import { DEPS_ENV, OFFLINE_ENV, REFUSED, depsMount, depsVolume, installDeps, planDeps, pullDeps, type DepsPlan } from "../lab/deps";
 import { startDepsGate } from "../lab/deps-gate";
-import { Docker, LAB_UID, NO_PROXY_ENV, exec, hardening, killActive, labNames, labels, lastLines, type EngineInfo, type Exec } from "../lab/docker";
+import { Docker, LAB_UID, NO_PROXY_ENV, WORK_PIDS, exec, hardening, killActive, labNames, labels, lastLines, type EngineInfo, type Exec } from "../lab/docker";
 import { ENGINE_IMAGE, ENGINE_IMAGE_BYTES, ENGINE_MAC, MODEL_PORT, newModelKey, promptCacheMib, startModelContainer } from "../lab/engine";
 import { LAB_EXIT, LabError } from "../lab/errors";
 import { hostEngineReady, hostVariantProblem, relayLog, runRelay, startRelayProcess, stopRelay, unpackHostEngine } from "../lab/host-engine";
@@ -309,7 +309,7 @@ async function startKeryx(context: Context, image: string, name: string, engine:
   await context.docker.ok([
     "run", "--detach", "--name", names.keryx, "--hostname", "keryx-lab", ...labels(name, "keryx"),
     "--network", names.network,
-    ...hardening({ user: `${LAB_UID}:${LAB_UID}`, memoryBytes: workMemory(engine), pids: 1024, tmpBytes: 1024 ** 3, runTmp: true }), ...NO_PROXY_ENV,
+    ...hardening({ user: `${LAB_UID}:${LAB_UID}`, memoryBytes: workMemory(engine), pids: WORK_PIDS, tmpBytes: 1024 ** 3, runTmp: true }), ...NO_PROXY_ENV,
     "-v", `${names.work}:/work`, "-v", `${names.home}:/home/lab`, ...(deps ? [...depsMount(name), ...DEPS_ENV, ...OFFLINE_ENV] : []), "-w", "/work/project", image,
   ], {}, "Starting keryx");
 }
@@ -458,8 +458,7 @@ async function up(context: Context, args: string[]): Promise<number> {
       if (done.scripts) rmSync(log, { force: true });
       else {
         writeOwnerOnlyFileAtomic(log, done.output);
-        say(`The packages are installed, but not their install scripts: one of them failed. Maybe it needs something the lab does not have, such as the internet. ${safe(lastLines(done.output, 8))}`);
-        say(`All it said: ${safe(log)}`);
+        say(`The packages are installed, but not their install scripts: one of them failed. Maybe it needs something the lab does not have, such as the internet. The full output: ${safe(log)}`);
       }
     }
     await docker.createNetwork(name);

@@ -5,7 +5,7 @@
 import path from "node:path";
 import { GATE_PORT } from "./deps-gate";
 import { LabError } from "./errors";
-import { Docker, LAB_UID, NO_PROXY_ENV, hardening, labNames, labels, lastLines } from "./docker";
+import { Docker, LAB_UID, NO_PROXY_ENV, WORK_PIDS, hardening, labNames, labels, lastLines } from "./docker";
 import type { Git } from "./project";
 
 export type Manager = "npm" | "pnpm" | "bun";
@@ -221,7 +221,7 @@ export async function pullDeps(docker: Docker, image: string, name: string, plan
     const began = Date.now();
     const ticker = setInterval(() => console.log(`  still downloading, ${Math.round((Date.now() - began) / 1000)} s`), 15_000);
     const pulled = await docker.once([
-      "--network", network, ...hardening({ user, memoryBytes, pids: 1024, tmpBytes: 1024 ** 3 }), ...labels(name, "deps-pull"), ...NO_PROXY_ENV,
+      "--network", network, ...hardening({ user, memoryBytes, pids: WORK_PIDS, tmpBytes: 1024 ** 3 }), ...labels(name, "deps-pull"), ...NO_PROXY_ENV,
       ...["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"].flatMap((variable) => ["-e", `${variable}=${proxy}`]),
       // No git, in the package manager and in git itself.
       "-e", "npm_config_allow_git=none", "-e", "npm_config_git=/bin/false", "-e", "GIT_ALLOW_PROTOCOL=none",
@@ -243,7 +243,7 @@ export async function pullDeps(docker: Docker, image: string, name: string, plan
 /** Install from the downloaded packages, without any network. When only the scripts did not run, `output` is what the failed attempt said. */
 export async function installDeps(docker: Docker, image: string, name: string, manager: Manager, memoryBytes: number): Promise<{ readonly scripts: boolean; readonly output: string }> {
   const run = async (flags: string) => await docker.once([
-    "--network", "none", ...hardening({ user: `${LAB_UID}:${LAB_UID}`, memoryBytes, pids: 1024, tmpBytes: 1024 ** 3, runTmp: true }), ...NO_PROXY_ENV, ...labels(name, "deps-install"),
+    "--network", "none", ...hardening({ user: `${LAB_UID}:${LAB_UID}`, memoryBytes, pids: WORK_PIDS, tmpBytes: 1024 ** 3, runTmp: true }), ...NO_PROXY_ENV, ...labels(name, "deps-install"),
     "-v", `${labNames(name).work}:/work`, ...depsMount(name), ...DEPS_ENV, ...OFFLINE_ENV, "-e", "HOME=/tmp/home", "-e", "CI=true", "-w", "/work/project", image,
     // Packages are not work to bring back, also where the project forgot to say so to git.
     "sh", "-c", `mkdir -p /tmp/home && { grep -qxF node_modules .git/info/exclude 2>/dev/null || echo node_modules >> .git/info/exclude; } && ${INSTALL[manager]}${flags}`,

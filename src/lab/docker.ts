@@ -111,6 +111,9 @@ export const exec: Exec = async (command, args, options = {}) => {
   });
 };
 
+/** Processes and threads for the work on the project: with 20 tasks side by side, nx alone needs more than 1000 (measured). */
+export const WORK_PIDS = 4096;
+
 /**
  * Flags for every container of the lab, whatever it runs. `runTmp` is for the ones that hold the project: tools put
  * programs and native modules in `/tmp` and start them there, and Docker forbids that unless asked.
