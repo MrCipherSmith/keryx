@@ -58,6 +58,8 @@ function startLoopbackProvider(){
  const calls:ProviderCall[]=[],unexpected:string[]=[];
  const server=Bun.serve({hostname:'127.0.0.1',port:0,async fetch(request){
   const route=new URL(request.url).pathname,match=/^\/(m\d+)\/v1\/chat\/completions$/.exec(route);
+  // The window of the loaded model, which every turn asks Ollama first. This endpoint does not know it, so the turn goes on without one.
+  if(request.method==='GET'&&/^\/m\d+\/api\/ps$/.test(route))return new Response(null,{status:404});
   if(request.method!=='POST'||!match){unexpected.push(`${request.method} ${route}`);return Response.json({error:{message:'not found'}},{status:404});}
   const body=await request.json() as Parameters<typeof wireReply>[1]&{model?:string};const reply=wireReply(match[1]!,body);calls.push(reply.call);
   const frames=reply.chunks.map(c=>{const{delta,finish}=c as {delta:object;finish:string|null};return`data: ${JSON.stringify({id:'keryx-trial',object:'chat.completion.chunk',created:0,model:body.model??TRIAL_MODEL,choices:[{index:0,delta,finish_reason:finish}]})}\n\n`;});
