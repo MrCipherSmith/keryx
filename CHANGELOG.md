@@ -7,10 +7,12 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Added
 
+- The agent has an `edit_file` tool: it replaces an old text with a new text in one file, without line numbers. Small models get this right far more often than a diff. It is approved, shown and limited exactly as `apply_patch`, and a session without `apply_patch` does not have it.
 - `keryx lab up` starts a working environment without internet in Docker: keryx, a copy of the project's last commit and a local model it downloads for you. It looks for a way out before it lets you in. `keryx lab changes` brings the agent's commits back as a separate branch. On a Mac with Apple silicon the model runs beside Docker on the GPU, in a sandbox without internet; elsewhere it runs on the CPU, which is slow for real work. Docker Engine 28 or newer is needed.
 
 ### Fixed
 
+- `apply_patch` accepts a patch whose `@@` headers state the wrong number of lines: keryx corrects the numbers before you approve it. A rejected patch says what to do next, for example that the file it creates already exists.
 - keryx tells the model the git branch as `git branch: <name>`, not `tree: <name>`. A small model read the old line as a folder and looked for files in `lab/demo/` on the branch `lab/demo`.
 - `keryx shell` and `keryx acp` with `--provider` and `--model` call the provider at the server address you saved for it, also with `--print`. Until now the saved address was ignored, and your key went to the provider's default address. `--base-url` still wins.
 - `keryx shell --no-tui` calls a provider you pick from the list, at the start or with `/connect` and `/models` in a chat, at the server address you saved for it, as the full-screen shell does. Its model list comes from there too.

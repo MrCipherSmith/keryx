@@ -68,6 +68,14 @@ credential/permission files (`auth.json`, `permissions.json`,
 a compromised or confused turn cannot use `auto` mode to grant itself new
 authority.
 
+## `edit_file` is `apply_patch`
+
+The agent can write an edit as an old text and a new text (`edit_file`) instead
+of a diff. keryx turns it into the `apply_patch` call that makes the same change
+before it checks anything, so the prompt, the mode, the hooks and every limit
+described for `apply_patch` apply to it. A session that has no `apply_patch`, or
+denies it, has no `edit_file`.
+
 ## Subagents run under your mode
 
 A `read_only` subagent (the default) has no shell and no writes, so starting

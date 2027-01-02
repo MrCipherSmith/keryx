@@ -849,7 +849,10 @@ A turn in an ACP session is offered:
   modules share is refused with the paths to choose from.
 - `get_cwd`, `list_dir`, `read_file` (through the client's `fs/read_text_file`
   when it advertises it, see below), `shell_exec` and `apply_patch` — the last
-  two always asked through `session/request_permission`.
+  two always asked through `session/request_permission`. With `apply_patch`
+  comes `edit_file`, the same write in another form: an old text and a new
+  text for one file. keryx turns it into an `apply_patch` call first, so the
+  client is asked about, and shown, an `apply_patch`.
 - `search_tool`/`use_tool`, only when the client sent MCP servers (above).
 
 Each is reported to the client with an ACP tool `kind`: the search tools as

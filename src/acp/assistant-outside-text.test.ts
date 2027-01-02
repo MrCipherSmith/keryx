@@ -157,7 +157,9 @@ describe("the list the server really offers", () => {
   test("whatever the server adds after the roster is marked too, and a tool nobody classified is", async () => {
     const calls = [...Object.entries(ADDED), ["some_future_tool", {}], ["list_dir", { path: "." }]] as [string, Record<string, unknown>][];
     const { offered, built, read } = await run("assistant", calls);
-    expect(offered.filter((name) => !built.includes(name)).sort()).toEqual(Object.keys(ADDED).sort());
+    // `edit_file` comes with `apply_patch` and runs as one. What it says itself is keryx's own sentence, at most with the
+    // lines the model just wrote, as the file has them: the same text apart from spaces.
+    expect(offered.filter((name) => !built.includes(name)).sort()).toEqual([...Object.keys(ADDED), "edit_file"].sort());
     expect(read).toHaveLength(calls.length);
     for (const [index, [name]] of calls.entries()) expect({ name, marked: read[index]?.includes(BANNER) }).toEqual({ name, marked: true });
   }, 60_000);

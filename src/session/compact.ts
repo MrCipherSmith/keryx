@@ -237,7 +237,7 @@ function filesFromToolCalls(messages: readonly NormalizedMessage[]): { read: str
     // Flow 387 T18: an old exchange collapsed by `pruneToolOutputs` keeps what it
     // touched in its digest lines.
     for (const call of parseCollapsedRecord(m)) {
-      if (call.name === "apply_patch") {
+      if (call.name === "apply_patch" || call.name === "edit_file") {
         modified.push(...call.digest.split(", ").filter((f) => f.length > 0));
       } else if (READ_TOOLS.has(call.name)) {
         const file = call.digest.split(" | ")[0] ?? "";
@@ -250,6 +250,8 @@ function filesFromToolCalls(messages: readonly NormalizedMessage[]): { read: str
       const args = parseArgs(call.arguments);
       if (call.name === "apply_patch" && typeof args.patch === "string") {
         modified.push(...patchPaths(args.patch));
+      } else if (call.name === "edit_file" && typeof args.path === "string" && args.path.length > 0) {
+        modified.push(args.path);
       } else if (READ_TOOLS.has(call.name) && typeof args.path === "string" && args.path.length > 0) {
         read.push(args.path);
       }
