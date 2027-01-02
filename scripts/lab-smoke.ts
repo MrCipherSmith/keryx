@@ -155,12 +155,13 @@ async function main(): Promise<void> {
   expect("the folder did not change", (await git("show", "HEAD:a.txt")) === "one" && (await git("branch", "--show-current")) === "main");
 
   await gate(image.tag);
-  // Side by side: each has its own project and volumes.
-  await Promise.all(DEPS.filter((one) => one !== "npm").map(async (manager) => packages(image.tag, manager)));
 
   for (const name of [ONE, TWO]) expect(`lab down ${name}`, (await lab("down", "--name", name, "--delete-work")) === 0);
   const left = await docker.ok(["volume", "ls", "--quiet", "--filter", "label=dev.keryx.lab"]);
   expect("nothing is left", !left.includes("smoke") && (await docker.containers({ name: ONE })).length === 0, left);
+
+  // Side by side: each has its own project and volumes.
+  await Promise.all(DEPS.filter((one) => one !== "npm").map(async (manager) => packages(image.tag, manager)));
 }
 
 /** The two steps of `--with-deps` for one package manager. */
