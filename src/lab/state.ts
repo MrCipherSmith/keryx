@@ -33,6 +33,8 @@ export interface LabState {
   readonly checked?: boolean;
   /** Memory of the model server for prompts it has read before. */
   readonly cacheMib: number;
+  /** The package manager whose packages were downloaded for this lab. */
+  readonly deps?: "npm" | "pnpm" | "bun";
   /** What the model itself may take. */
   readonly memoryBytes?: number;
 }

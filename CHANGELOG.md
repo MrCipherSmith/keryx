@@ -10,6 +10,7 @@ All notable changes to `keryx` are documented here. The format follows
 - The agent has an `edit_file` tool: it replaces an old text with a new text in one file, without line numbers. Small models get this right far more often than a diff. It is approved, shown and limited exactly as `apply_patch`, and a session without `apply_patch` does not have it.
 - `keryx lab up` starts a working environment without internet in Docker: keryx, a copy of the project's last commit and a local model it downloads for you. It looks for a way out before it lets you in. `keryx lab changes` brings the agent's commits back as a separate branch. On a Mac with Apple silicon the model runs beside Docker on the GPU, in a sandbox without internet; elsewhere it runs on the CPU, which is slow for real work. Docker Engine 28 or newer is needed.
 - `keryx lab` knows Qwen4-35B-A3B, a strong model for a computer with a lot of memory, and can download a model published in several files.
+- `keryx lab up --with-deps` prepares the packages of an npm, pnpm or Bun project, so that the agent can run its tests without internet. The download sees only the manifests and the lock file, reaches only the servers you were shown, and runs no scripts; install scripts run later, without a network. The lab now has Node, npm and pnpm.
 
 ### Fixed
 
