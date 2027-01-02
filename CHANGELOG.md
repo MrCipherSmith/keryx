@@ -9,6 +9,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 - `keryx shell` and `keryx acp` with `--provider` and `--model` call the provider at the server address you saved for it, also with `--print`. Until now the saved address was ignored, and your key went to the provider's default address. `--base-url` still wins.
 - `keryx shell --no-tui` calls a provider you pick from the list, at the start or with `/connect` and `/models` in a chat, at the server address you saved for it, as the full-screen shell does. Its model list comes from there too.
+- In Keryx Desktop, a scheduled task opens from a chat at once. Until now the form waited up to ten seconds for GitHub to name your account, which the form does not show.
 - In Keryx Desktop, a scheduled task opened from a chat starts with the 30-minute limit of a project session or of work on code, not with 10 minutes.
 
 ## [1.3.0] - 2026-12-31

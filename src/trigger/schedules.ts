@@ -177,6 +177,11 @@ export interface DraftContext {
   /** The account a granted program acts as. Default: `gh api user --jq .login`, run from the project root. */
   readonly accountOf?: (program: string, bin: string) => Promise<string | undefined>;
   /**
+   * The caller reads only whether the draft has problems, and shows no card. The accounts are then not asked: that is a
+   * call to GitHub of up to ten seconds, and no answer to it is a problem. An edit keeps the ones its schedule was stored with.
+   */
+  readonly checkOnly?: boolean;
+  /**
    * Resolve whether `provider`/`model` has a usable credential in this environment —
    * the SAME resolution `defaultMakeProvider` performs at run time
    * (`providerHasUsableCredential`, `src/commands/trigger-dispatch.ts`), injected
@@ -406,12 +411,15 @@ async function buildDraft(asked: ScheduleRequest, ctx: DraftContext, editing: St
     // A run acts as the account selected for this project, not as the one `gh` happens to have active.
     defaultAccountOf(() => projectGithubEnvironment(ctx.projectRoot));
   const accounts: string[] = [];
-  if (session !== undefined) {
+  const storedAccount = editing?.action.grants.account;
+  if (ctx.checkOnly === true) {
+    if (storedAccount !== undefined) accounts.push(storedAccount);
+  } else if (session !== undefined) {
     // Shown before the yes: whose GitHub access the session has. A project without GitHub, or a computer without gh, has none to show.
     const gh = resolve("gh");
     if (gh !== undefined) accounts.push(`gh: ${(await accountOf("gh", gh).catch(() => undefined)) ?? "unknown (could not ask it)"}`);
   }
-  for (const [program, bin] of Object.entries(bins)) {
+  for (const [program, bin] of ctx.checkOnly === true ? [] : Object.entries(bins)) {
     const account = await accountOf(program, bin).catch(() => undefined);
     accounts.push(`${program}: ${account ?? "unknown (could not ask it)"}`);
   }
