@@ -111,14 +111,17 @@ export const exec: Exec = async (command, args, options = {}) => {
   });
 };
 
-/** Flags for every container of the lab, whatever it runs. */
-export function hardening(options: { readonly user: string; readonly memoryBytes: number; readonly pids?: number; readonly tmpBytes?: number }): string[] {
+/**
+ * Flags for every container of the lab, whatever it runs. `runTmp` is for the ones that hold the project: tools put
+ * programs and native modules in `/tmp` and start them there, and Docker forbids that unless asked.
+ */
+export function hardening(options: { readonly user: string; readonly memoryBytes: number; readonly pids?: number; readonly tmpBytes?: number; readonly runTmp?: boolean }): string[] {
   return [
     "--user", options.user,
     "--cap-drop", "ALL",
     "--security-opt", "no-new-privileges",
     "--read-only",
-    "--tmpfs", `/tmp:rw,nosuid,nodev,size=${options.tmpBytes ?? 512 * 1024 * 1024}`,
+    "--tmpfs", `/tmp:rw,nosuid,nodev,${options.runTmp === true ? "exec" : "noexec"},size=${options.tmpBytes ?? 512 * 1024 * 1024}`,
     "--memory", String(options.memoryBytes),
     "--pids-limit", String(options.pids ?? 256),
     "--init",

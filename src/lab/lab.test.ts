@@ -69,10 +69,20 @@ describe("commands", () => {
 test("containers run without privileges, and the gate offers no port and no socket", () => {
   const flags = hardening({ user: "1000:1000", memoryBytes: 1 }).join(" ");
   for (const part of ["--cap-drop ALL", "--security-opt no-new-privileges", "--read-only", "--memory 1", "--pids-limit", "--user 1000:1000"]) expect(flags).toContain(part);
+  // Docker adds `noexec` by itself; only the containers that hold the project may start programs from /tmp.
+  expect(flags).toContain("nodev,noexec,");
+  expect(hardening({ user: "1", memoryBytes: 1, runTmp: true }).join(" ")).toContain("nodev,exec,");
   const gate = gateArgs("demo", "image").join(" ");
   expect(gate).toContain("--network keryx-lab-demo ");
   expect(gate).toContain("-e HTTPS_PROXY= ");
   for (const part of ["docker.sock", "--privileged", "-p ", "--publish", "--volume", "-v "]) expect(gate).not.toContain(part);
+});
+
+test("a folder that an interrupted start left is not a lab", () => {
+  const store = new LabStore(scratch());
+  store.envDir("half");
+  store.write({ schemaVersion: 1, name: "whole", project: "/p", base: "a".repeat(40), model: { id: "x", sha256: "s", contextTokens: 1 }, modelOn: "container", cacheMib: 1, memoryBytes: 1 });
+  expect(store.names()).toEqual(["whole"]);
 });
 
 describe("the model server", () => {

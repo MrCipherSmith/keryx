@@ -177,7 +177,7 @@ describe("the two steps", () => {
 
   test("the one with the project has no network, and goes on without scripts when one fails", async () => {
     const result = await installDeps(docker((args) => args[0] === "run" && !args.at(-1)!.includes("--ignore-scripts") ? 1 : 0), "image", "demo", "pnpm", 1e9);
-    expect(result).toEqual({ scripts: false, detail: "no" });
+    expect(result).toEqual({ scripts: false, output: "no\n" });
     for (const args of runs.filter((one) => one[0] === "run")) expect(args.join(" ")).toContain("--network none");
   });
 });

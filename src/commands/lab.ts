@@ -11,6 +11,7 @@ import path from "node:path";
 import { optionValue, rejectUnknownFlags } from "../lib/args";
 import { readConfigFile } from "../lib/config-dir";
 import { tryAcquireFileLock } from "../lib/file-lock";
+import { writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { terminalSafe, terminalSafeBlock } from "../lib/terminal-safe";
 import { isAutonomousEnv } from "../review/run-profile";
 import { formatReport, runCheck, waitForModel, type LabReport } from "../lab/check";
@@ -308,7 +309,7 @@ async function startKeryx(context: Context, image: string, name: string, engine:
   await context.docker.ok([
     "run", "--detach", "--name", names.keryx, "--hostname", "keryx-lab", ...labels(name, "keryx"),
     "--network", names.network,
-    ...hardening({ user: `${LAB_UID}:${LAB_UID}`, memoryBytes: workMemory(engine), pids: 1024, tmpBytes: 1024 ** 3 }), ...NO_PROXY_ENV,
+    ...hardening({ user: `${LAB_UID}:${LAB_UID}`, memoryBytes: workMemory(engine), pids: 1024, tmpBytes: 1024 ** 3, runTmp: true }), ...NO_PROXY_ENV,
     "-v", `${names.work}:/work`, "-v", `${names.home}:/home/lab`, ...(deps ? [...depsMount(name), ...DEPS_ENV, ...OFFLINE_ENV] : []), "-w", "/work/project", image,
   ], {}, "Starting keryx");
 }
@@ -453,7 +454,13 @@ async function up(context: Context, args: string[]): Promise<number> {
     if (plan !== undefined) {
       say("Installing the packages without internet ...");
       const done = await installDeps(docker, image.tag, name, plan.manager, workMemory(engine));
-      if (!done.scripts) say(`The packages are installed, but not their install scripts: at least one needs something the lab does not have. ${safe(done.detail)}`);
+      const log = path.join(store.envDir(name), "install.log");
+      if (done.scripts) rmSync(log, { force: true });
+      else {
+        writeOwnerOnlyFileAtomic(log, done.output);
+        say(`The packages are installed, but not their install scripts: one of them failed. Maybe it needs something the lab does not have, such as the internet. ${safe(lastLines(done.output, 8))}`);
+        say(`All it said: ${safe(log)}`);
+      }
     }
     await docker.createNetwork(name);
     const key = newModelKey(store, name);

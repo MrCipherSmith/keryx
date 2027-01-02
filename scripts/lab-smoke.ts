@@ -37,7 +37,7 @@ Bun.serve({ port: 8080, hostname: "0.0.0.0", fetch(request) {
 const INTEGRITY = "sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng==";
 const MANIFEST = JSON.stringify({
   name: "packages", version: "1.0.0", dependencies: { "is-number": "7.0.0" },
-  scripts: { postinstall: "node -e \"fs.writeFileSync('node_modules/ran',String(fs.existsSync('a.txt')))\"" },
+  scripts: { postinstall: "cp /bin/true /tmp/own && /tmp/own && node -e \"fs.writeFileSync('node_modules/ran',String(fs.existsSync('a.txt')))\"" },
 });
 const LOCK: Readonly<Record<Manager, readonly [string, string]>> = {
   npm: ["package-lock.json", JSON.stringify({
@@ -137,6 +137,7 @@ async function main(): Promise<void> {
   const used = await inside(ONE, "node", "-e", USE);
   expect("the packages of the project work", used.stdout.trim() === "works true", used);
   expect("the packages are not work to bring back", (await inside(ONE, "git", "status", "--porcelain")).stdout === "");
+  expect("a program in /tmp can start", (await inside(ONE, "sh", "-c", "cp /bin/true /tmp/own && /tmp/own")).code === 0);
   expect("no proxy variable has a value", !/^(https?|all)_proxy=./im.test((await inside(ONE, "env")).stdout));
   expect("no port is published", (await docker.ok(["ps", "--filter", `label=dev.keryx.lab=${ONE}`, "--format", "{{.Ports}}"])).includes("->") === false);
 
