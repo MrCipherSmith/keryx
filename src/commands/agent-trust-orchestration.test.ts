@@ -37,6 +37,7 @@ import type { NormalizedMessage } from "../harness/provider/types";
 import type { HookFireResult, HookRuntime } from "../harness/hooks/runtime";
 
 function readTool(name: string, run: () => void = () => {}, untrusted = false): InteractiveTool {
+  let n = 0;
   return {
     definition: {
       name,
@@ -46,7 +47,7 @@ function readTool(name: string, run: () => void = () => {}, untrusted = false): 
     },
     invoke: async () => {
       run();
-      return { output: "ok", isError: false, ...(untrusted ? { untrusted: true } : {}) };
+      return { output: `ok #${(n += 1)}`, isError: false, ...(untrusted ? { untrusted: true } : {}) };
     },
   };
 }

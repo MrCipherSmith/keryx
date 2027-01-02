@@ -88,6 +88,7 @@ A command the agent runs does not receive the keys you saved with `/connect`.
 |---|---|---|
 | `KERYX_REASONING_EFFORT` | `off` | Reasoning effort when neither the session nor the model profile sets one. |
 | `KERYX_MAX_OUTPUT_TOKENS` | `8192` | Longest answer of one request. Wins over saved settings. |
+| `KERYX_MODEL_SILENCE_TIMEOUT` | 1200 for a local server | Seconds an Ollama or OpenAI-compatible server may send nothing before keryx gives up on the request. For a remote server the default is 600 for the start of the answer and 120 inside it. |
 | `KERYX_AGENT_MAX_ROUNDS` | by mode | Rounds per turn, at most 200. |
 | `KERYX_SHELL_YIELD_MS` | `10000` | How long a command runs in the foreground before it becomes a background job. |
 | `KERYX_SHELL_IDLE_MS` | `120000` | A background job with no output for this long is stopped. `0` turns it off. |

@@ -83,7 +83,7 @@ describe("Review agents native adapter", () => {
   });
 
   test("inherits only read tools and returns the complete native result with usage", async () => {
-    const scripted = scriptedProvider([[{ kind: "text_delta", text: "x".repeat(40_000) }, { kind: "model_end" }]]);
+    const scripted = scriptedProvider([[{ kind: "text_delta", text: Array.from({ length: 5_000 }, (_, n) => String(n * 7919 % 100_000).padStart(8, "-")).join("") }, { kind: "model_end" }]]);
     let clock = 10;
     const adapter = createReviewAgentNativeAdapter({
       skillInstructions: () => "",

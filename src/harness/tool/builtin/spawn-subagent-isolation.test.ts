@@ -95,7 +95,7 @@ test("the reported mode is the requested mode — the transcript cannot understa
 // --- M3: a child summary is bounded ----------------------------------------
 
 test("a child summary is capped before it reaches the parent's history", async () => {
-  const huge = "x".repeat(1_500_000);
+  const huge = Array.from({ length: 200_000 }, (_, i) => `line ${i * 7919}`).join("\n");
   const tool = spawnTool([[{ kind: "text_delta", text: huge }, { kind: "model_end" }]]);
   const result = await tool.invoke({ task: "flood the parent" });
   expect(result.output.length).toBeLessThan(64_000);

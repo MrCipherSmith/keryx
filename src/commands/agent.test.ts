@@ -1791,6 +1791,13 @@ function loopingReads(count: number): Partial<NormalizedEvent>[][] {
   return Array.from({ length: count }, (_unused, index) => readToolRound(`r${index}`, `missing-${index}`));
 }
 
+/** Every result differs: these tests are about the round limit, and a turn whose steps bring nothing new ends earlier. */
+function roundDeps(provider: AgentDeps["provider"], maxRounds?: number): AgentDeps {
+  let n = 0;
+  const deps = baseDeps(provider, maxRounds);
+  return { ...deps, tools: deps.tools.map((tool) => ({ ...tool, invoke: async () => ({ output: `entry #${(n += 1)}`, isError: false }) })) };
+}
+
 async function withRoundsEnv<T>(value: string | undefined, run: () => Promise<T>): Promise<T> {
   const previous = process.env[ENV_AGENT_MAX_ROUNDS];
   if (value === undefined) delete process.env[ENV_AGENT_MAX_ROUNDS];
@@ -1826,7 +1833,7 @@ test("flow 429 AC1: a turn without an explicit budget stops at 40 in ask and 200
       const systemMsgs: string[] = [];
       const result = await runAgentTurn(
         { write: () => {}, onSystem: (t) => systemMsgs.push(t), permissionMode: () => mode },
-        baseDeps(provider),
+        roundDeps(provider),
         [],
         "read broadly",
       );
@@ -1843,7 +1850,7 @@ test("flow 429 AC3: in auto the limit is never put to the user, it extends itsel
     let asked = 0;
     const systemMsgs: string[] = [];
     const deps: AgentDeps = {
-      ...baseDeps(provider),
+      ...roundDeps(provider),
       askUser: async () => {
         asked += 1;
         return "cancel";
@@ -1867,7 +1874,7 @@ test("flow 429 AC4: in auto a turn stops at the 200 ceiling with a budget messag
     let asked = 0;
     const systemMsgs: string[] = [];
     const deps: AgentDeps = {
-      ...baseDeps(provider),
+      ...roundDeps(provider),
       askUser: async () => {
         asked += 1;
         return "reset";
@@ -1898,7 +1905,7 @@ test("flow 429 AC5: trust and ask still ask at the limit, and a trust reset gran
     const asked: unknown[] = [];
     const systemMsgs: string[] = [];
     const deps: AgentDeps = {
-      ...baseDeps(provider, 1),
+      ...roundDeps(provider, 1),
       askUser: async (request) => {
         asked.push(request);
         return "reset";
@@ -1924,7 +1931,7 @@ test("flow 429 AC11: a turn that belongs to an automatic review gets 200 rounds 
     const systemMsgs: string[] = [];
     const result = await runAgentTurn(
       { write: () => {}, onSystem: (t) => systemMsgs.push(t), permissionMode: () => "ask" },
-      { ...baseDeps(provider), askUser: async () => { asked += 1; return "reset"; } },
+      { ...roundDeps(provider), askUser: async () => { asked += 1; return "reset"; } },
       [],
       "run an automatic review of the branch",
     );
@@ -1943,7 +1950,7 @@ test("flow 429 AC11: the same line without the mark, or an explicit automaticRev
       const { provider, requests } = scriptedProvider(loopingReads(60));
       const result = await runAgentTurn(
         { write: () => {}, onSystem: () => {}, permissionMode: () => "ask" },
-        baseDeps(provider),
+        roundDeps(provider),
         [],
         line,
         flag === undefined ? {} : { automaticReview: flag },
@@ -1960,7 +1967,7 @@ test("flow 429 AC11: only an operator-origin line (not a task notification) can 
     await runAgentTurn(
       { write: () => {}, onSystem: () => {}, permissionMode: () => "ask" },
       {
-        ...baseDeps(provider),
+        ...roundDeps(provider),
         jobRegistry: {
           drainUndelivered: () => [
             { jobId: "job-1", status: "completed", exitCode: 0, startedAt: "2026-10-12T00:00:00.000Z", endedAt: "2026-10-12T00:00:01.000Z", durationMs: 1000, output: "ok" },
@@ -1981,7 +1988,7 @@ test("flow 429 AC11: a subagent's task text, which a model wrote, cannot start a
     const flips: boolean[] = [];
     await runAgentTurn(
       { write: () => {}, onSystem: () => {}, onAutomaticReview: (on) => flips.push(on), permissionMode: () => "ask" },
-      { ...baseDeps(provider), subagentBudget: {} as unknown as NonNullable<AgentDeps["subagentBudget"]> },
+      { ...roundDeps(provider), subagentBudget: {} as unknown as NonNullable<AgentDeps["subagentBudget"]> },
       [],
       "## Subagent task\nReview the diff as part of the automatic review",
     );
@@ -2008,7 +2015,7 @@ test("flow 429 AC1/AC5: the mode is read when the limit is reached — ask→tru
           },
           permissionMode: () => mode,
         },
-        { ...baseDeps(provider), askUser: async () => { asked += 1; return "reset"; } },
+        { ...roundDeps(provider), askUser: async () => { asked += 1; return "reset"; } },
         [],
         "read broadly",
       );
@@ -2025,7 +2032,7 @@ test("flow 429 AC2: the env value is the first limit and the allotment, capped a
     const systemMsgs: string[] = [];
     await runAgentTurn(
       { write: () => {}, onSystem: (t) => systemMsgs.push(t), permissionMode: () => "auto" },
-      baseDeps(provider),
+      roundDeps(provider),
       [],
       "read broadly",
     );
@@ -2037,7 +2044,7 @@ test("flow 429 AC2: the env value is the first limit and the allotment, capped a
     const systemMsgs: string[] = [];
     await runAgentTurn(
       { write: () => {}, onSystem: (t) => systemMsgs.push(t), permissionMode: () => "ask" },
-      baseDeps(provider),
+      roundDeps(provider),
       [],
       "run an automatic review",
     );
@@ -2059,7 +2066,7 @@ test("flow 429: an explicit deps.maxRounds in auto falls back to the question", 
     const systemMsgs: string[] = [];
     await runAgentTurn(
       { write: () => {}, onSystem: (t) => systemMsgs.push(t), permissionMode: () => "auto" },
-      { ...baseDeps(provider, 1), askUser: async () => { asked += 1; return "reset"; } },
+      { ...roundDeps(provider, 1), askUser: async () => { asked += 1; return "reset"; } },
       [],
       "read twice",
     );
@@ -2123,7 +2130,7 @@ test("flow 429 AC12: an automatic review runs its own commands without a prompt;
         return true;
       },
     },
-    { ...baseDeps(provider), tools: [tool] },
+    { ...roundDeps(provider), tools: [tool] },
     [],
     "drive the review of PR 7 on its own",
     { automaticReview: true, automaticReviewRun: new AutomaticReviewRun(root) },
@@ -2154,7 +2161,7 @@ test("flow 429 AC12: without the mark the same review command asks", async () =>
         return true;
       },
     },
-    { ...baseDeps(provider), tools: [tool] },
+    { ...roundDeps(provider), tools: [tool] },
     [],
     "review PR 7",
   );
@@ -2189,7 +2196,7 @@ test("flow 429 AC12: a review command still asks when the floor says so — untr
         return false;
       },
     },
-    { ...baseDeps(provider), tools: [web, tool] },
+    { ...roundDeps(provider), tools: [web, tool] },
     [],
     "drive the review on its own",
     { automaticReview: true, automaticReviewRun: new AutomaticReviewRun(root) },
@@ -2225,7 +2232,7 @@ test("flow 429 AC13: ask_user is answered with the default and not shown; only a
   ]);
   await runAgentTurn(
     { write: () => {}, onSystem: () => {}, permissionMode: () => "ask" },
-    { ...baseDeps(provider), tools: [tool, askTool] },
+    { ...roundDeps(provider), tools: [tool, askTool] },
     [],
     "drive the review on its own",
     { automaticReview: true, automaticReviewRun: new AutomaticReviewRun(root) },
@@ -2259,7 +2266,7 @@ test("flow 429 AC13: outside an automatic review ask_user always reaches the ope
   ]);
   await runAgentTurn(
     { write: () => {}, onSystem: () => {}, permissionMode: () => "ask" },
-    { ...baseDeps(provider), tools: [askTool] },
+    { ...roundDeps(provider), tools: [askTool] },
     [],
     "plan the work",
   );

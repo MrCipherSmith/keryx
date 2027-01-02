@@ -7,7 +7,14 @@ import {
   MAX_UNFINISHED_REPLY_NUDGES,
   normalizeToolArguments,
   readToolArguments,
+  LOOP_NUDGE,
+  LoopWatch,
+  MAX_STALE_STEPS,
   RepeatLedger,
+  STALE_STEPS_PER_NUDGE,
+  StaleSteps,
+  staleStepsNudge,
+  withoutLoop,
   resultFingerprint,
   STALL_NUDGE,
   unfinishedReply,
@@ -1894,6 +1901,11 @@ function formatProviderErrorMessage(error: NormalizedError | undefined): string 
   const hint = isContextOverflowError(error) ? " Run /compact to shrink the context and try again." : "";
   return `\n[error] ${base}${hint}\n`;
 }
+
+/** What to do about a server that stays silent, after the retry. */
+const SILENT_SERVER_ADVICE =
+  "The model server took the request but did not answer. Check that it is running and not busy with another request. " +
+  "If the model is only slow, set KERYX_MODEL_SILENCE_TIMEOUT to more seconds.";
 
 /** Collapse whitespace so "same text" comparisons ignore incidental formatting. */
 function collapseWhitespace(text: string): string {
@@ -4266,13 +4278,19 @@ async function runAgentTurnCore(
     return risk === "read" || risk === "shell" || risk === "write";
   };
   const noteRepeatProgress = (call: PendingCall, hash: string, result: InteractiveToolResult): void => {
+    // Only a tool that looks at the project can bring "nothing new"; waiting for a running task is no circle either.
+    if (!repeatCountResets(call.name) || REPEATABLE_TOOL_NAMES.has(call.name)) staleSteps.recordProgress();
     if (!repeatCountResets(call.name)) return;
     if (repeats.recordResult(hash, resultFingerprint(result.output, result.isError === true))) budget.attempts.set(hash, 1);
     const risk = toolByName.get(call.name)?.definition.risk;
     // A failed shell command may still have changed files (`sed … && bun test`); a failed patch writes nothing.
     const mayHaveChanged =
       risk === "write" ? result.isError !== true : risk === "shell" && !readOnlyShellCommand(call.input, deps.cwd ?? process.cwd());
-    if (!mayHaveChanged || !repeats.recordPossibleChange(hash)) return;
+    const firstChange = mayHaveChanged && repeats.recordPossibleChange(hash);
+    // A new command that may write and succeeded did something, whatever it printed; a failed one is judged by its error.
+    if (firstChange && result.isError !== true) staleSteps.recordProgress();
+    else if (!REPEATABLE_TOOL_NAMES.has(call.name)) staleSteps.recordLook(call.name, call.input, result.output, result.isError === true);
+    if (!firstChange) return;
     for (const other of [...budget.attempts.keys()]) {
       if (other === hash || !repeatCountResets(other.slice(0, other.indexOf("\0")))) continue;
       budget.attempts.delete(other);
@@ -4291,6 +4309,7 @@ async function runAgentTurnCore(
     for (const h of new Set(hashByCallId.values())) {
       if (visible.has(h) || resetOnceSignatures.has(h)) continue;
       resetOnceSignatures.add(h);
+      staleSteps.forgetResults();
       budget.attempts.delete(h);
       lastErrorByHash.delete(h);
       errorStreakByHash.delete(h);
@@ -4463,6 +4482,8 @@ async function runAgentTurnCore(
   // A round whose reply the provider cut at the output-token ceiling (reset per attempt), and
   // how many times this turn has already asked the model to carry on after one.
   let roundOutputLimitReached: boolean;
+  // That reply was cut by keryx, because it repeated the same text over and over.
+  let replyLooped = false;
   let outputLimitNudges = 0;
   let planFollowThroughCount = 0;
   let lastFollowThroughSignature: string | undefined;
@@ -4592,6 +4613,7 @@ async function runAgentTurnCore(
   // not the stalled shape the reprompt targets, so it must not fire again.
   let turnExecutedToolCall = false;
   const repeats = new RepeatLedger();
+  const staleSteps = new StaleSteps();
   let unfinishedReplyNudges = 0;
   let stallNudges = 0;
   // The previous batch was refused whole and the model was told; a second one in a row ends the turn.
@@ -4601,6 +4623,8 @@ async function runAgentTurnCore(
   // round completes without an error, so a later round can recover again but a
   // retry that overflows a second time ends the turn instead of looping.
   let overflowRetried = false;
+  // The same for a server that took the request and then sent nothing until the wait limit: one more try, not an endless wait.
+  let silenceRetried = false;
   for (let first = true; ; first = false) {
     const haltedBeforeCall = (firstCall: boolean): boolean => {
       const halt = io.haltBeforeModelCall?.(firstCall);
@@ -4840,6 +4864,9 @@ async function runAgentTurnCore(
       nameById.clear();
       calls.length = 0;
       errored = false;
+      replyLooped = false;
+      const textLoop = new LoopWatch();
+      const reasoningLoop = new LoopWatch();
       const attemptStartedAt = performance.now();
       try {
         const streamOptions = {
@@ -4881,6 +4908,10 @@ async function runAgentTurnCore(
             reasoningText += event.text ?? "";
             if (event.redacted === true) reasoningRedacted = true;
             io.onReasoningDelta?.(reasoningDeltaPayload(event));
+            if (event.redacted !== true && reasoningLoop.push(event.text ?? "")) {
+              reasoningText = withoutLoop(reasoningText);
+              replyLooped = true;
+            }
           } else if (event.kind === "reasoning_replay") {
             if (reasoningStartedAt === undefined) reasoningStartedAt = now();
             if (event.replay !== undefined) reasoningReplay.push(event.replay);
@@ -4895,6 +4926,11 @@ async function runAgentTurnCore(
               if (recovery === undefined) history.push(assistantMessage);
             } else {
               assistantMessage.content += text;
+            }
+            if (textLoop.push(text)) {
+              assistantText = withoutLoop(assistantText);
+              assistantMessage.content = assistantText;
+              replyLooped = true;
             }
             if (recovery === undefined) io.onHistoryChange?.("assistant_delta");
           } else if (event.kind === "tool_call_start") {
@@ -4933,6 +4969,13 @@ async function runAgentTurnCore(
           } else if (event.kind === "model_end") {
             terminalSeen = true;
             roundOutputLimitReached = event.outputLimitReached === true;
+            break;
+          }
+          if (replyLooped) {
+            // Leaving the stream closes the connection, so the server stops generating. From here the reply is handled as
+            // one cut at the output limit: that is where it was heading.
+            terminalSeen = true;
+            roundOutputLimitReached = true;
             break;
           }
         }
@@ -4987,6 +5030,13 @@ async function runAgentTurnCore(
             return { finishReason: "interrupted" };
           }
           if (!attemptUsageKnown) system("\n[recovery usage] Failed-attempt usage unknown; provider may have billed it.\n");
+          if (retryable && attemptError?.detail?.serverSilent === true) {
+            if (silenceRetried) {
+              attemptError = { ...attemptError, message: `${attemptError.message}. ${SILENT_SERVER_ADVICE}` };
+              retryable = false;
+            }
+            silenceRetried = true;
+          }
           if (retryable && recovery.maxRetries !== undefined && recoveryAttempt >= recovery.maxRetries) {
             system(`\n[recovering] Gave up after ${recoveryAttempt} retries.\n`);
             retryable = false;
@@ -5162,9 +5212,19 @@ async function runAgentTurnCore(
         }
         system(formatProviderErrorMessage(pendingOverflowError));
       }
+      if (roundError?.detail?.serverSilent === true && recovery === undefined && assistantMessage === undefined && calls.length === 0) {
+        if (!silenceRetried) {
+          silenceRetried = true;
+          roundState.round -= 1;
+          system("\n[recovering] The model server sent nothing until the wait limit; trying once more.\n");
+          continue;
+        }
+        system(`\n[stopped] ${SILENT_SERVER_ADVICE}\n`);
+      }
       return { ...rateLimitedResult(roundError), ...providerErrorResult(pendingOverflowError ?? roundError, roundTransportCause) };
     }
     overflowRetried = false;
+    silenceRetried = false;
     let reviewScan: ReturnType<typeof scanReviewGate> | undefined;
     const readReviewOnce = () => reviewScan ??= scanReviewGate();
     // A reply cut at the output-token ceiling can leave a half-written tool call, which cannot run. In a managed review
@@ -5179,7 +5239,7 @@ async function runAgentTurnCore(
       // files now" and no files. Ask the model to carry on in smaller steps, a bounded number of times.
       const warnOutputLimit = (): void =>
         system(
-          `\n[warning] The model's reply was cut off at the output-token limit and was not completed. ` +
+          replyLooped ? "\n[stopped] The model keeps repeating the same text. The task may not be finished; rephrase the request, or use another model.\n" : `\n[warning] The model's reply was cut off at the output-token limit and was not completed. ` +
             `Ask for the step in smaller parts, or raise the limit with ${ENV_AGENT_MAX_OUTPUT_TOKENS} or the ` +
             `maxOutputTokens setting (a value above the model's own output maximum is rejected by the provider).\n`,
         );
@@ -5187,14 +5247,16 @@ async function runAgentTurnCore(
       // ends the turn there with the warning.
       if (outputLimitNudges < MAX_OUTPUT_LIMIT_NUDGES && roundState.round < roundState.maxRounds) {
         outputLimitNudges += 1;
-        system("\n[output limit] The model's reply was cut off at the output-token limit; asking it to continue in smaller steps.\n");
+        system(replyLooped
+          ? "\n[repeat] The model's reply repeated the same text over and over; stopped it and asking for a concrete step.\n"
+          : "\n[output limit] The model's reply was cut off at the output-token limit; asking it to continue in smaller steps.\n");
         // In a managed review the generic advice is not enough: name the one command the package state asks for.
         const { open } = await readReviewOnce();
         const reviewStep = open === null ? undefined : nextStepCommand(open)?.command;
         if (isAborted() || deps.hasPendingUserInput?.() === true) return {};
         history.push({
           role: "user",
-          content: reviewStep === undefined ? buildOutputLimitNudge(controlNonce) : buildEmptyRoundNote(true, maxOutputTokens, controlNonce, reviewStep),
+          content: replyLooped ? wrapHarnessNudge(LOOP_NUDGE, controlNonce) : reviewStep === undefined ? buildOutputLimitNudge(controlNonce) : buildEmptyRoundNote(true, maxOutputTokens, controlNonce, reviewStep),
           provenance: "harness",
           ts: now(),
         });
@@ -6150,11 +6212,23 @@ async function runAgentTurnCore(
     // A batch refused by the untrusted-content gate is ANSWERED, not stalled: every
     // call returned a result saying so, which the model can adapt to on the next
     // round — treating it as no-progress ended the turn instead.
-    const noProgress = !executedAny && !gateBlockedAny && calls.length > 0;
-    if (noProgress) {
+    const allRefused = !executedAny && !gateBlockedAny && calls.length > 0;
+    const stale = staleSteps.endStep();
+    const goingInCircles = executedAny && stale >= MAX_STALE_STEPS;
+    if (goingInCircles) system(`\n[repeat] The last ${stale} steps brought nothing new and changed no file; ending the turn.\n`);
+    else if (
+      executedAny && stale > 0 && stale % STALE_STEPS_PER_NUDGE === 0 &&
+      roundState.round < roundState.maxRounds && !isAborted() && deps.hasPendingUserInput?.() !== true
+    ) {
+      system(`\n[repeat] The last ${stale} steps brought nothing new; asking the model to change course.\n`);
+      history.push({ role: "user", content: wrapHarnessNudge(staleStepsNudge(stale), controlNonce), provenance: "harness", ts: now() });
+      io.onHistoryChange?.("tool");
+    }
+    if (allRefused || goingInCircles) {
       // One chance to change course: without it the model never learns why its tools were taken away. An open
       // managed review keeps its own nudge below.
       if (
+        allRefused &&
         !stallNudged &&
         stallNudges < MAX_STALL_NUDGES &&
         roundState.round < roundState.maxRounds &&

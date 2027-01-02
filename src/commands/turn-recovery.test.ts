@@ -6,15 +6,21 @@ import type { NormalizedMessage } from "../harness/provider/types";
 import {
   coerceToSchema,
   ctxGuardHint,
+  endsInLoop,
   historyToolArguments,
+  LoopWatch,
+  MAX_STALE_STEPS,
   MAX_UNFINISHED_REPLY_NUDGES,
   nearestToolName,
   normalizeToolArguments,
   readToolArguments,
   RepeatLedger,
   resultFingerprint,
+  STALE_STEPS_PER_NUDGE,
+  StaleSteps,
   unfinishedReply,
   unknownToolMessage,
+  withoutLoop,
 } from "./turn-recovery";
 
 const J = JSON.stringify;
@@ -262,5 +268,147 @@ describe("broken calls", () => {
     const schema = { type: "object", properties: { line: { type: "integer" } }, required: ["line"] };
     await run([callRound("a", "rd", '{"line": "10",}'), okReply], [tool("rd", (input) => { seen.push(input); return "ok"; }, "read", schema)]);
     expect(seen).toEqual([{ line: 10 }]);
+  });
+});
+
+// --- a reply that goes in circles -------------------------------------------
+
+describe("endsInLoop", () => {
+  const opening = Array.from({ length: 60 }, (_, i) => `Point ${i}: the value of item ${i * 7} is different.`).join("\n");
+  test.each([
+    ["one sentence", "I need to check the file again. ".repeat(200)],
+    ["a long passage", `${"Wait, the test expects 10 percent, so the discount must be applied before tax. Let me look at the code. ".repeat(3)}But no.\n`.repeat(20)],
+    ["text without sentences", "the same thing over and ".repeat(250)],
+    ["two sentences that take turns irregularly", Array.from({ length: 150 }, (_, i) => (i % 3 === 0 || i % 7 === 0 ? "Let me check the cart module again." : "Maybe the price is wrong after all.")).join(" ")],
+  ])("%s", (_name, loop) => {
+    expect(endsInLoop(opening + loop)).toBe(true);
+  });
+
+  test.each([
+    ["a list", Array.from({ length: 300 }, (_, i) => `- item ${i} has the same words as every other item`).join("\n")],
+    ["a table", Array.from({ length: 200 }, (_, i) => `| ${i} | yes | no | unknown | ${i * 3} |`).join("\n")],
+    ["short repetition", "ha ".repeat(900)],
+    ["code with a common line", Array.from({ length: 120 }, (_, i) => `  expect(result${i}).toBe(${i});\n  });\n  test("case ${i}", () => {`).join("\n")],
+  ])("not %s", (_name, text) => {
+    expect(endsInLoop(text)).toBe(false);
+  });
+
+  test("the watch finds it in small deltas, soon after it starts, and the kept text is short", () => {
+    const watch = new LoopWatch();
+    let text = opening;
+    watch.push(opening);
+    let stoppedAt: number | undefined;
+    const loop = "I need to check the file again. ".repeat(1000);
+    for (let i = 0; i < loop.length && stoppedAt === undefined; i += 7) {
+      text += loop.slice(i, i + 7);
+      if (watch.push(loop.slice(i, i + 7))) stoppedAt = i;
+    }
+    expect(stoppedAt).toBeLessThan(5_000);
+    const kept = withoutLoop(text);
+    expect(kept.length).toBeLessThan(opening.length + 500);
+    expect(kept).toContain("was removed");
+  });
+});
+
+test("StaleSteps: new results, changes and steps without a look", () => {
+  const stale = new StaleSteps();
+  const look = (input: object, output: string): number => {
+    stale.recordLook("search_code", J(input), output, false);
+    return stale.endStep();
+  };
+  expect(look({ pattern: "alpha" }, "no matches for alpha")).toBe(0);
+  expect(look({ pattern: "beta" }, "no matches for beta")).toBe(1);
+  expect(stale.endStep()).toBe(1); // a step that ran nothing neither counts nor clears
+  expect(look({ pattern: "gamma" }, "src/a.ts:1: gamma")).toBe(0);
+  expect(look({ pattern: "alpha" }, "no matches for alpha")).toBe(1);
+  stale.recordProgress();
+  expect(stale.endStep()).toBe(0);
+  expect(look({ pattern: "alpha" }, "no matches for alpha")).toBe(0); // the files changed, so it is worth another look
+});
+
+// --- the turn loop ----------------------------------------------------------
+
+const ROUND_TEXT = "I should look at the file again. ";
+
+function collecting(): { io: AgentIO; text: () => string } {
+  const system: string[] = [];
+  return { io: { write: () => {}, onSystem: (s) => void system.push(s), permissionMode: () => "trust" }, text: () => system.join("") };
+}
+
+describe("a model that goes in circles", () => {
+  const loops = (kind: "text_delta" | "reasoning_delta"): Script => [...Array.from({ length: 2_000 }, () => ({ kind, text: ROUND_TEXT })), { kind: "model_end" as const }];
+
+  test.each(["text_delta", "reasoning_delta"] as const)("%s: the reply is cut early, the model gets another chance and finishes", async (kind) => {
+    const { provider, requests } = scriptedProvider([loops(kind), okReply]);
+    const history: NormalizedMessage[] = [];
+    const { io, text } = collecting();
+    await runAgentTurn(io, makeDeps(provider), history, "fix it");
+    expect(requests).toHaveLength(2);
+    expect(text()).toContain("repeated the same text over and over");
+    expect(requests[1]!.messages.at(-1)?.content).toContain("Take one concrete next step");
+    expect(J(history).length).toBeLessThan(5_000);
+  });
+
+  test("when it does not stop, the turn ends after two more tries and says why", async () => {
+    const { provider, requests } = scriptedProvider([loops("text_delta")]);
+    const { io, text } = collecting();
+    await runAgentTurn(io, makeDeps(provider), [], "fix it");
+    expect(requests).toHaveLength(3);
+    expect(text()).toContain("[stopped] The model keeps repeating the same text.");
+  });
+
+  function search(output: (n: number) => string): InteractiveTool {
+    let n = 0;
+    return {
+      definition: { name: "search_code", description: "search", inputSchema: { type: "object" }, risk: "read" },
+      invoke: async () => ({ output: output(n++), isError: false }),
+    };
+  }
+  const searches = Array.from({ length: 30 }, (_, i) => callRound(`c${i}`, "search_code", J({ pattern: `word${i}` })));
+
+  test("different calls, same result: told at every fourth step, ended at the limit", async () => {
+    const { provider, requests } = scriptedProvider(searches);
+    const { io, text } = collecting();
+    const result = await runAgentTurn(io, makeDeps(provider, { tools: [search(() => "no matches")] }), [], "fix it");
+    // The first search is news; then the limit, and one request for the summary.
+    expect(requests).toHaveLength(1 + MAX_STALE_STEPS + 1);
+    expect(text().match(/asking the model to change course/g)).toHaveLength(MAX_STALE_STEPS / STALE_STEPS_PER_NUDGE - 1);
+    expect(text()).toContain("brought nothing new and changed no file");
+    expect(result.finishReason).toBe("no-progress");
+  });
+
+  test("two results that take turns are a circle too, and results that differ are not", async () => {
+    const circle = scriptedProvider(searches);
+    await runAgentTurn(collecting().io, makeDeps(circle.provider, { tools: [search((n) => `match ${n % 2}`)] }), [], "fix it");
+    expect(circle.requests).toHaveLength(2 + MAX_STALE_STEPS + 1);
+
+    const work = scriptedProvider([...searches, okReply]);
+    const { io, text } = collecting();
+    await runAgentTurn(io, makeDeps(work.provider, { tools: [search((n) => `match ${n}`)] }), [], "fix it");
+    expect(work.requests).toHaveLength(31);
+    expect(text()).not.toContain("[repeat]");
+  });
+});
+
+describe("a model server that stays silent", () => {
+  const silent: Script = [
+    { kind: "provider_error", error: { kind: "unavailable", retryable: true, message: "Ollama request timed out", detail: { serverSilent: true } } },
+  ];
+  test.each([["without", undefined], ["with", { wait: async () => {} }]] as const)("%s interactive recovery: one more try, then a message that says what to check", async (_n, recovery) => {
+    const { provider, requests } = scriptedProvider([silent]);
+    const { io, text } = collecting();
+    const result = await runAgentTurn(io, makeDeps(provider), [], "go", recovery === undefined ? {} : { recovery });
+    expect(requests).toHaveLength(2);
+    expect(text()).toContain("KERYX_MODEL_SILENCE_TIMEOUT");
+    expect(result.providerError?.kind).toBe("unavailable");
+  });
+
+  test("a server that wakes up goes on", async () => {
+    const { provider, requests } = scriptedProvider([silent, okReply]);
+    const { io, text } = collecting();
+    const result = await runAgentTurn(io, makeDeps(provider), [], "go");
+    expect(requests).toHaveLength(2);
+    expect(result.providerError).toBeUndefined();
+    expect(text()).not.toContain("KERYX_MODEL_SILENCE_TIMEOUT");
   });
 });

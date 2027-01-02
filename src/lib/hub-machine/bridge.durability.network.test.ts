@@ -33,7 +33,8 @@ test('R4.4 a log flood across a Hub restart keeps the terminal event, one contig
 import {newFilePatch} from './bridge.test-support';
 import {callRound,okReply,type Script} from '../../commands/agent.test-helpers';
 import path from 'node:path';
-const chunk='y'.repeat(8192);
+// Varied text: a reply that repeats one passage is stopped by the turn loop.
+const chunk=Array.from({length:1024},(_,n)=>`y${String(n*n).padStart(7,' ')}`).join('');
 const flood=(n:number):Script=>Array.from({length:n},()=>({kind:'text_delta' as const,text:chunk}));
 /** Every Hub run event up to at least `atLeast`, and the invariant that each local sequence number appears exactly once: retained, or inside the one gap that covers it. */
 async function contiguous(s:import('./bridge.test-support').Session,runId:string,atLeast:number){
