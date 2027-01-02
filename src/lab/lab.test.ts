@@ -207,6 +207,13 @@ describe("the model list", () => {
     const fits = listModels(parseCatalog(json(file)), new LabStore(scratch()), 7e9).filter((model) => model.fits).map((model) => model.id);
     expect(fits).toEqual(["qwen3-1.7b", "qwen3.5-4b"]);
   });
+  test("gives a longer context where the memory allows it", () => {
+    const pick = (budget?: number): unknown => { const model = listModels(parseCatalog(json(file)), new LabStore(scratch()), budget).find((one) => one.id === "qwen3.5-4b")!; return [model.contextTokens, model.memoryBytes, "larger" in model]; };
+    const { contextTokens, memoryBytes, larger } = json(file).models.find((one: { id: string }) => one.id === "qwen3.5-4b");
+    expect(pick()).toEqual([contextTokens, memoryBytes, false]);
+    expect(pick(larger.memoryBytes - 1)).toEqual([contextTokens, memoryBytes, false]);
+    expect(pick(larger.memoryBytes)).toEqual([larger.contextTokens, larger.memoryBytes, false]);
+  });
 });
 
 test("a container that is already going away does not stop the clean-up", async () => {

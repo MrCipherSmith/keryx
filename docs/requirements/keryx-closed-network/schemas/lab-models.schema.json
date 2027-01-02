@@ -94,6 +94,24 @@
                 }
               }
             }
+          },
+          "larger": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "contextTokens",
+              "memoryBytes"
+            ],
+            "properties": {
+              "contextTokens": {
+                "type": "integer",
+                "minimum": 32768
+              },
+              "memoryBytes": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
           }
         },
         "if": {

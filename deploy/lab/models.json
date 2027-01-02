@@ -21,7 +21,11 @@
       "sha256": "217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14",
       "license": "apache-2.0",
       "memoryBytes": 6400000000,
-      "contextTokens": 32768
+      "contextTokens": 32768,
+      "larger": {
+        "contextTokens": 65536,
+        "memoryBytes": 7600000000
+      }
     },
     {
       "id": "gemma-4-12b",
@@ -32,7 +36,11 @@
       "sha256": "3712b9bd32cae83a22f67ee7a4466d8d7a4f21646ac8a07d19bf9418e8767a70",
       "license": "apache-2.0",
       "memoryBytes": 11500000000,
-      "contextTokens": 32768
+      "contextTokens": 32768,
+      "larger": {
+        "contextTokens": 65536,
+        "memoryBytes": 13500000000
+      }
     },
     {
       "id": "gpt-oss-20b",
@@ -43,7 +51,11 @@
       "sha256": "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901",
       "license": "apache-2.0",
       "memoryBytes": 16000000000,
-      "contextTokens": 32768
+      "contextTokens": 32768,
+      "larger": {
+        "contextTokens": 65536,
+        "memoryBytes": 17700000000
+      }
     },
     {
       "id": "qwen3.8-27b",
@@ -54,7 +66,11 @@
       "sha256": "53c76c79094c8f908c185c12a7b341454be014f18bf43f140c4589890657c8cb",
       "license": "apache-2.0",
       "memoryBytes": 24500000000,
-      "contextTokens": 32768
+      "contextTokens": 32768,
+      "larger": {
+        "contextTokens": 65536,
+        "memoryBytes": 27000000000
+      }
     },
     {
       "id": "qwen4-35b-a3b",
@@ -64,8 +80,8 @@
       "sizeBytes": 32897838496,
       "sha256": "3541f3a49fa532033534566924d059f408365636fb0bb7e43743e3a1868e972c",
       "license": "apache-2.0",
-      "memoryBytes": 40000000000,
-      "contextTokens": 131072,
+      "memoryBytes": 36000000000,
+      "contextTokens": 32768,
       "parts": [
         {
           "url": "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/3491e7cd686ae33d406931faf76db98fc6cb9c06/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
@@ -82,7 +98,11 @@
           "sizeBytes": 4897230240,
           "sha256": "70d8ede707bb6c36bdd91c3d728b76378e61a991177cdcc7b65bee70dde5f5e7"
         }
-      ]
+      ],
+      "larger": {
+        "contextTokens": 131072,
+        "memoryBytes": 40000000000
+      }
     }
   ]
 }

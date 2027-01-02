@@ -33,6 +33,8 @@ export interface LabState {
   readonly checked?: boolean;
   /** Memory of the model server for prompts it has read before. */
   readonly cacheMib: number;
+  /** What the model itself may take. */
+  readonly memoryBytes?: number;
 }
 
 export const LAB_NAME = /^[a-z0-9](?:[a-z0-9-]{0,28}[a-z0-9])?$/;

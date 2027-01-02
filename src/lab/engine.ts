@@ -74,6 +74,8 @@ export async function startModelContainer(docker: Docker, store: LabStore, optio
   await docker.ok([
     "run", "--detach", "--name", names.model, ...labels(name, "model"),
     "--network", names.network, "--network-alias", "model", "--restart", "on-failure:3",
+    // A quarter of the usual share: on a busy computer other programs go first. An idle one is used in full.
+    "--cpu-shares", "256",
     ...hardening({ user: `${user.uid}:${user.gid}`, memoryBytes: Math.round(modelMemory(model) * 1.1) + options.cacheMib * 1024 * 1024 }), ...NO_PROXY_ENV,
     ...files.flatMap((file) => ["-v", `${file}:${inside(file)}:ro`]), "-v", `${modelKey(store, name).file}:/model.key:ro`,
     options.image ?? ENGINE_IMAGE,

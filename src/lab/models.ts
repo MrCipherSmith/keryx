@@ -33,6 +33,8 @@ export interface LabModel {
   readonly license?: string;
   readonly memoryBytes?: number;
   readonly contextTokens?: number;
+  /** A longer context for a computer with the memory for it. keryx alone takes 15 to 25 thousand tokens. */
+  readonly larger?: { readonly contextTokens: number; readonly memoryBytes: number };
   readonly installed?: boolean;
   readonly fits?: boolean;
 }
@@ -66,7 +68,8 @@ export function parseCatalog(raw: unknown): LabModel[] {
   if (list.schemaVersion !== 1 || !Array.isArray(list.models)) throw new LabError("The model list of keryx is not readable.");
   return (list.models as LabModel[]).map((model) => {
     const pinned = typeof model.revision === "string" && model.revision !== "" && typeof model.url === "string" && model.url.startsWith("https://") && model.url.includes(model.revision);
-    if (model.source !== "catalog" || !pinned || !SHA.test(model.sha256) || (model.contextTokens ?? 0) < MIN_CONTEXT || !(model.sizeBytes > 0) || !((model.memoryBytes ?? 0) > 0) || !partsFit(model)) {
+    if (model.source !== "catalog" || !pinned || !SHA.test(model.sha256) || (model.contextTokens ?? 0) < MIN_CONTEXT || !(model.sizeBytes > 0) || !((model.memoryBytes ?? 0) > 0) || !partsFit(model)
+      || (model.larger !== undefined && !(model.larger.contextTokens > model.contextTokens! && model.larger.memoryBytes > model.memoryBytes!))) {
       throw new LabError(`The model list of keryx has a broken entry: ${model.id}.`);
     }
     return model;
@@ -79,8 +82,9 @@ function localModels(store: LabStore): LabModel[] {
 }
 
 export function listModels(catalog: readonly LabModel[], store: LabStore, budget?: number): LabModel[] {
-  return [...catalog, ...localModels(store)].map((model) => ({
+  return [...catalog, ...localModels(store)].map(({ larger, ...model }) => ({
     ...model,
+    ...(larger !== undefined && budget !== undefined && larger.memoryBytes <= budget ? larger : {}),
     installed: store.modelFiles(model.sha256, model.parts?.length).every((file) => existsSync(file)),
     ...(budget === undefined ? {} : { fits: modelMemory(model) <= budget }),
   }));

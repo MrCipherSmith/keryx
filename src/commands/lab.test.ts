@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Docker, exec } from "../lab/docker";
 import { LabStore, type LabState } from "../lab/state";
-import { memoryBudget, operatorRefusal, runLab, type LabDeps } from "./lab";
+import { memoryBudget, pullPublic, operatorRefusal, runLab, type LabDeps } from "./lab";
 
 const dirs: string[] = [];
 const spies = [spyOn(console, "log"), spyOn(console, "error")];
@@ -67,6 +67,8 @@ describe("arguments", () => {
 test("the memory for a model on the Mac leaves out what Docker may take", () => {
   expect(memoryBudget("host", { memoryBytes: 8e9 }, 17e9)).toBe(7e9);
   expect(memoryBudget("container", { memoryBytes: 8e9 }, 17e9)).toBe(6e9);
+  // Other programs use the rest of this computer.
+  expect(memoryBudget("container", { memoryBytes: 8e9 }, 17e9, 5e9)).toBe(3e9);
 });
 
 test("without --yes the plan is shown, and a no leaves everything as it was", async () => {
@@ -125,4 +127,17 @@ describe("down", () => {
     expect(await runLab(["down", "--name", "other"], deps)).toBe(2);
     expect(printed()).toContain("demo");
   });
+});
+
+test("a public image refused because of an old login is pulled once more without the logins", async () => {
+  const calls: string[][] = [];
+  const docker = new Docker(async (_command, args) => {
+    calls.push([...args]);
+    return { code: args[0] === "pull" ? 1 : 0, stdout: args[0] === "context" ? "unix:///x.sock\n" : "", stderr: "" };
+  });
+  expect(await pullPublic(docker, "ghcr.io/a/b@sha256:1")).toBe(true);
+  const last = calls.at(-1)!;
+  expect(last[0]).toBe("--config");
+  expect(last.slice(-2)).toEqual(["pull", "ghcr.io/a/b@sha256:1"]);
+  if (!process.env.DOCKER_HOST) expect(last).toContain("unix:///x.sock");
 });
