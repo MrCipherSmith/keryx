@@ -67,9 +67,10 @@ export class LabStore {
     writeOwnerOnlyFileAtomic(path.join(this.envDir(state.name), "lab.json"), `${JSON.stringify(state, null, 2)}\n`);
   }
 
+  /** Labs with a record. An interrupted start can leave a folder without one. */
   names(): string[] {
     const dir = path.join(this.dataDir, "lab", "envs");
-    return existsSync(dir) ? readdirSync(dir).filter((name) => LAB_NAME.test(name)) : [];
+    return existsSync(dir) ? readdirSync(dir).filter((name) => LAB_NAME.test(name) && existsSync(path.join(dir, name, "lab.json"))) : [];
   }
 
   remove(name: string): void {
