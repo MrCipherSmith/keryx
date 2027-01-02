@@ -209,6 +209,13 @@ describe("the model list", () => {
   });
 });
 
+test("a container that is already going away does not stop the clean-up", async () => {
+  const says = (stderr: string): Docker => new Docker(async () => ({ code: 1, stdout: "", stderr }));
+  await says("Error response from daemon: removal of container abc is already in progress").remove(["abc"]);
+  await says("Error response from daemon: No such container: abc").remove(["abc"]);
+  await expect(says("Error response from daemon: No such container: abc\nError response from daemon: permission denied").remove(["abc", "def"])).rejects.toThrow("permission denied");
+});
+
 describe("a download", () => {
   const sum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"; // "abc"
   const item = { label: "model", url: "https://example.com/m", sizeBytes: 3, sha256: sum };

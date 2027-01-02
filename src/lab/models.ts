@@ -127,7 +127,7 @@ export function giveToContainer(target: string): void {
 /** Download containers of an interrupted command: one of them could still write to a file that is being checked. */
 export async function removeDownloads(docker: Docker): Promise<void> {
   const ids = (await docker.ok(["ps", "--all", "--quiet", "--filter", `label=${LAB_ROLE_LABEL}=model-pull`])).split("\n").filter((id) => id.trim() !== "");
-  if (ids.length > 0) await docker.ok(["rm", "--force", ...ids]);
+  await docker.remove(ids);
 }
 
 /**
