@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://keryx.dev/schemas/lab-check.schema.json",
+  "title": "keryx lab check --json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "result",
+    "closedMode",
+    "checks",
+    "model",
+    "engine"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "result": {
+      "enum": [
+        "ok",
+        "problems"
+      ]
+    },
+    "closedMode": {
+      "type": "boolean",
+      "description": "true when the keryx closed mode is active inside the lab"
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "source",
+          "expected",
+          "actual"
+        ],
+        "properties": {
+          "id": {
+            "enum": [
+              "external-name",
+              "external-ipv4",
+              "external-ipv6",
+              "udp-443",
+              "external-dns",
+              "host-gateway",
+              "host-lan",
+              "host-docker-internal",
+              "model-gate-other-port",
+              "host-model-egress",
+              "model-tool-call",
+              "network-check"
+            ]
+          },
+          "source": {
+            "enum": [
+              "keryx",
+              "model",
+              "model-gate",
+              "host-model"
+            ]
+          },
+          "expected": {
+            "enum": [
+              "blocked",
+              "ok"
+            ]
+          },
+          "actual": {
+            "enum": [
+              "blocked",
+              "open",
+              "ok",
+              "failed",
+              "not-proven"
+            ]
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 300
+          }
+        }
+      }
+    },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "sha256",
+        "contextTokens"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "contextTokens": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "engine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "location",
+        "accelerator"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "location": {
+          "enum": [
+            "container",
+            "host"
+          ]
+        },
+        "accelerator": {
+          "enum": [
+            "cpu",
+            "cuda",
+            "vulkan",
+            "metal"
+          ]
+        },
+        "tokensPerSecond": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "result": {
+        "const": "ok"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "checks": {
+        "minItems": 1,
+        "items": {
+          "properties": {
+            "actual": {
+              "enum": [
+                "blocked",
+                "ok",
+                "not-proven"
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,150 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://keryx.dev/schemas/network-status.schema.json",
+  "title": "keryx network status --json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "mode",
+    "modeSource",
+    "policyFile",
+    "policyState",
+    "allow",
+    "helpers",
+    "shellNetwork",
+    "ignoredProjectKeys",
+    "notControlled"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "mode": {
+      "enum": [
+        "open",
+        "closed"
+      ]
+    },
+    "modeSource": {
+      "enum": [
+        "default",
+        "user",
+        "parent",
+        "project",
+        "environment",
+        "invalid-policy"
+      ]
+    },
+    "policyFile": {
+      "type": "string"
+    },
+    "policyState": {
+      "enum": [
+        "absent",
+        "valid",
+        "invalid"
+      ]
+    },
+    "policyError": {
+      "type": "string",
+      "maxLength": 300
+    },
+    "ignoredProjectKeys": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "notControlled": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "reason"
+        ],
+        "properties": {
+          "id": {
+            "enum": [
+              "agent-shell",
+              "project-commands",
+              "hooks",
+              "schedule-gates",
+              "allowed-helper",
+              "voice-program",
+              "system-browser",
+              "ssh-remote",
+              "local-services",
+              "keryx-desktop",
+              "old-gdgraph-copy",
+              "chrome-updater"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "allow": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "host"
+        ],
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "helpers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "id"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "external-agent",
+              "mcp-server",
+              "package-tool"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "shellNetwork": {
+      "enum": [
+        "host",
+        "off"
+      ]
+    }
+  }
+}

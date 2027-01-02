@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://keryx.dev/schemas/network-policy.schema.json",
+  "title": "keryx network policy",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "mode"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "mode": {
+      "enum": [
+        "open",
+        "closed"
+      ]
+    },
+    "allow": {
+      "type": "array",
+      "maxItems": 256,
+      "default": [],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "host"
+        ],
+        "properties": {
+          "host": {
+            "type": "string",
+            "maxLength": 253,
+            "pattern": "^[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?(\\.[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?)*$|^\\*\\.[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?(\\.[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?)*\\.[a-z]([a-z0-9-]*[a-z0-9])?$|^\\[[0-9a-f:]+\\]$"
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 200
+          }
+        }
+      }
+    },
+    "helpers": {
+      "type": "array",
+      "maxItems": 64,
+      "default": [],
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id"
+            ],
+            "properties": {
+              "kind": {
+                "const": "external-agent"
+              },
+              "id": {
+                "enum": [
+                  "codex-cli",
+                  "claude-cli",
+                  "antigravity-cli",
+                  "grok-build",
+                  "gemini-acp"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id",
+              "fingerprint"
+            ],
+            "properties": {
+              "kind": {
+                "const": "mcp-server"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "fingerprint": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id"
+            ],
+            "properties": {
+              "kind": {
+                "const": "package-tool"
+              },
+              "id": {
+                "enum": [
+                  "dependency-audit",
+                  "worktree-deps",
+                  "keryx-update",
+                  "hub-update",
+                  "voice-install"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    "shellNetwork": {
+      "enum": [
+        "host",
+        "off"
+      ],
+      "default": "host"
+    }
+  },
+  "description": "Validated after each host is normalised. Code additionally rejects always-denied addresses and malformed IP literals (specification 4.3)."
+}

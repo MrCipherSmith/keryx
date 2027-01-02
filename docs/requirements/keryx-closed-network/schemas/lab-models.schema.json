@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://keryx.dev/schemas/lab-models.schema.json",
+  "title": "keryx lab models --json and deploy/lab/models.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "models"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "source",
+          "sizeBytes",
+          "sha256"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "url": {
+            "type": "string",
+            "pattern": "^https://"
+          },
+          "revision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "license": {
+            "type": "string",
+            "minLength": 1
+          },
+          "memoryBytes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "contextTokens": {
+            "type": "integer",
+            "minimum": 32768
+          },
+          "installed": {
+            "type": "boolean"
+          },
+          "fits": {
+            "type": "boolean"
+          },
+          "source": {
+            "enum": [
+              "catalog",
+              "local"
+            ]
+          }
+        },
+        "if": {
+          "properties": {
+            "source": {
+              "const": "catalog"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "url",
+            "revision",
+            "license",
+            "memoryBytes",
+            "contextTokens"
+          ]
+        },
+        "else": {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "url"
+                ]
+              },
+              {
+                "required": [
+                  "revision"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}
