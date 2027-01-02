@@ -1,0 +1,204 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://keryx.dev/schemas/network-check.schema.json",
+  "title": "keryx network check --json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "mode",
+    "modeSource",
+    "policyFile",
+    "policyState",
+    "result",
+    "destinations",
+    "helpers",
+    "notControlled"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "mode": {
+      "enum": [
+        "open",
+        "closed"
+      ]
+    },
+    "modeSource": {
+      "enum": [
+        "default",
+        "user",
+        "parent",
+        "project",
+        "environment",
+        "invalid-policy"
+      ]
+    },
+    "policyFile": {
+      "type": "string"
+    },
+    "policyState": {
+      "enum": [
+        "absent",
+        "valid",
+        "invalid"
+      ]
+    },
+    "policyError": {
+      "type": "string",
+      "maxLength": 300
+    },
+    "ignoredProjectKeys": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "result": {
+      "enum": [
+        "ok",
+        "problems",
+        "policy-invalid"
+      ]
+    },
+    "destinations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "host",
+          "surface",
+          "source",
+          "decision",
+          "required"
+        ],
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "surface": {
+            "enum": [
+              "model",
+              "model-login",
+              "search",
+              "mcp",
+              "hub",
+              "telegram",
+              "git",
+              "github",
+              "update",
+              "asset",
+              "package-registry",
+              "proxy"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "decision": {
+            "enum": [
+              "allowed",
+              "loopback",
+              "blocked",
+              "not-enforced"
+            ]
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "rule": {
+            "type": "string"
+          },
+          "probe": {
+            "enum": [
+              "ok",
+              "dns",
+              "refused",
+              "timeout",
+              "tls-untrusted",
+              "proxy-blocked",
+              "skipped"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 300
+          }
+        }
+      }
+    },
+    "notControlled": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "reason"
+        ],
+        "properties": {
+          "id": {
+            "enum": [
+              "agent-shell",
+              "project-commands",
+              "hooks",
+              "schedule-gates",
+              "allowed-helper",
+              "voice-program",
+              "system-browser",
+              "ssh-remote"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "helpers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "id",
+          "decision"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "external-agent",
+              "mcp-server",
+              "package-tool"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "decision": {
+            "enum": [
+              "allowed",
+              "blocked",
+              "not-enforced"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
