@@ -1,0 +1,16 @@
+// One test for each planted fault; they pass on the original code of keryx. UTILS is the folder of the repaired modules.
+import { expect, test } from "bun:test";
+const at = (f: string) => import(`${process.env.UTILS}/${f}.ts`);
+const cron = await at("cron"), think = await at("think-tags"), sse = await at("sse"), edit = await at("edit-patch"), args = await at("args"), rank = await at("pagerank");
+test("1 cron: either day field", () => { const d = cron.nextCronRuns("0 9 15 * 1", new Date(2026, 5, 1, 10), 3).map((x: Date) => x.getDate()); expect(d).toEqual([8, 15, 22]); expect(cron.nextCronRuns("0 9 16 * 1", new Date(2026, 5, 15, 10), 1)[0].getDate()).toBe(16); });
+test("2 cron: the end of a window is not in it", () => { expect(cron.parseCadence("every 10 minutes from 09:00 to 21:00").cron).toBe("*/10 9-20 * * *"); });
+test("3 think: every split of the tags", () => { const s = "<think>a</think>b"; for (let i = 1; i < s.length; i++) { const p = new think.ThinkTagParser(); const o = [...p.push(s.slice(0, i)), ...p.push(s.slice(i)), ...p.flush()]; expect(o.filter((x: any) => x.kind === "text").map((x: any) => x.text).join("")).toBe("b"); } });
+test("4 think: a stray close changes nothing", () => { const p = new think.ThinkTagParser(); expect([...p.push("a</think>\n\nb"), ...p.flush()].map((x: any) => x.text).join("")).toBe("a\n\nb"); });
+test("5 sse: one space", () => { expect(new sse.AnthropicSSEParser().push("data:   x\n\n")[0].data).toBe("  x"); });
+test("6 sse: the event name does not stay", () => { expect(new sse.AnthropicSSEParser().push("event: a\ndata: 1\n\ndata: 2\n\n")[1]).toEqual({ data: "2" }); });
+test("7 edit: line numbers of the second hunk", () => { const t = ["x", ...Array.from({ length: 30 }, (_, i) => `l${i}`), "x", "end"].join("\n") + "\n"; const { patch } = edit.textEditPatch("f", t, { oldText: "x\n", newText: "x\ny\nz\n", replaceAll: true }); expect([...patch.matchAll(/@@ -(\d+),\d+ \+(\d+)/g)].map((m: any) => m[2] - m[1])).toEqual([0, 2]); });
+test("8 edit: two places are no place", () => { const r = edit.textEditPatch("f", "  a b\nc\n  a b\n", { oldText: "a  b\n", newText: "z\n", replaceAll: false }); expect(r.problem).toContain("not in the file"); });
+test("9 args: an empty value is kept", () => { expect(args.optionValues(["--only", ""], "--only")).toEqual([""]); });
+test("10 args: a value with =", () => { expect(args.unknownFlags(["--a=b=c"], ["--a"])).toEqual([]); });
+test("11 rank: dangling mass goes by the restart vector", () => { const r = rank.personalizedPageRank(["a", "b", "c"], [{ from: "a", to: "b", weight: 1 }], { damping: 0.85, iterations: 100, tolerance: 1e-12, personalization: new Map([["a", 1]]) }); expect(r.find((x: any) => x.id === "c").score).toBe(0); });
+test("12 rank: runs until it is stable", () => { const o = { damping: 0.85, tolerance: 1e-9 }, e = [{ from: "a", to: "b", weight: 1 }, { from: "b", to: "c", weight: 1 }, { from: "c", to: "a", weight: 1 }, { from: "a", to: "c", weight: 1 }]; const r = rank.personalizedPageRank(["a", "b", "c"], e, { ...o, iterations: 200 }), s = Object.fromEntries(r.map((x: any) => [x.id, x.score])); expect(Math.abs(s.c - (0.05 + 0.85 * (s.b + s.a / 2)))).toBeLessThan(1e-6); });

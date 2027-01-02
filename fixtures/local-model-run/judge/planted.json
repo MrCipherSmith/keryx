@@ -1,0 +1,86 @@
+[
+ {
+  "file": "cron.ts",
+  "mark": "? days.has(t.getDate()) && weekdays.has(t.getDay())",
+  "title": "nextCronRuns: both day fields restricted",
+  "why": "must fire on either, fires only on both",
+  "line": 208
+ },
+ {
+  "file": "cron.ts",
+  "mark": "for (let at = start; at <= end; at +=",
+  "title": "parseWindow: end of the window",
+  "why": "the end must not be in it",
+  "line": 271
+ },
+ {
+  "file": "think-tags.ts",
+  "mark": "const maxLen = Math.min(s.length, tag.length - 2);",
+  "title": "partial tag without its last character",
+  "why": "'</think' + '>' is not recognised",
+  "line": 59
+ },
+ {
+  "file": "think-tags.ts",
+  "mark": "this.mode = \"text\";",
+  "title": "stray close tag",
+  "why": "arms the trim although it must leave the state alone",
+  "line": 122
+ },
+ {
+  "file": "sse.ts",
+  "mark": "value = value.trimStart();",
+  "title": "more than one space after the colon",
+  "why": "only one space may go",
+  "line": 94
+ },
+ {
+  "file": "edit-patch.ts",
+  "mark": "+${range(start, added.length + around)}",
+  "title": "second hunk: new line number",
+  "why": "ignores what earlier hunks added",
+  "line": 166
+ },
+ {
+  "file": "edit-patch.ts",
+  "mark": "return found.length >= 1 ? {",
+  "title": "looseMatch: several places",
+  "why": "must name lines only when it is one place",
+  "line": 72
+ },
+ {
+  "file": "args.ts",
+  "mark": "if (next && !next.startsWith(\"--\")) {",
+  "title": "optionValues: empty value",
+  "why": "--name \"\" must be kept",
+  "line": 46
+ },
+ {
+  "file": "args.ts",
+  "mark": "const equals = argument.lastIndexOf(\"=\");",
+  "title": "flagNameOf: value with =",
+  "why": "--a=b=c gives the name --a=b",
+  "line": 71
+ },
+ {
+  "file": "pagerank.ts",
+  "mark": "damping * (inbound + danglingMass / n)",
+  "title": "dangling mass",
+  "why": "must go by the restart vector, goes to all equally",
+  "line": 113
+ },
+ {
+  "file": "pagerank.ts",
+  "mark": "delta += (next[i] ?? 0) - (rank[i] ?? 0);",
+  "title": "stop condition",
+  "why": "differences cancel out, stops after one round",
+  "line": 118
+ },
+ {
+  "file": "sse.ts",
+  "mark": "this.curData = [];",
+  "title": "event name of the last record",
+  "why": "leaks into the next record without event:",
+  "line": 111
+ }
+]
