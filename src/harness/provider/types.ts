@@ -523,6 +523,16 @@ export interface StreamOptions {
 }
 
 /**
+ * The context window a local server gives the model it runs, which is often far below the model's
+ * own maximum. `current` answers from the last `refresh`, `undefined` while it is not known.
+ */
+export interface ServedWindow {
+  current(modelId: string): number | undefined;
+  /** Ask the server; loads the model when it is not loaded yet (`onLoad` is called first). Never throws. */
+  refresh(modelId: string, options?: { readonly signal?: AbortSignal | undefined; readonly onLoad?: () => void }): Promise<void>;
+}
+
+/**
  * The provider-neutral port. A concrete adapter implements it without leaking
  * any SDK type across this boundary.
  */
@@ -546,4 +556,6 @@ export interface ProviderPort {
    * host then reports nothing.
    */
   reasoningEffortSent?(modelId: string, requested: ReasoningEffortLevel): ReasoningEffortSupport;
+  /** Present on a provider whose server runs the model itself and can say with which window (Ollama). */
+  readonly servedWindow?: ServedWindow;
 }

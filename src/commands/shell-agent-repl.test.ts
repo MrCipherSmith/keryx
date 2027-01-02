@@ -1918,7 +1918,9 @@ describe("/status context window", () => {
   ])("is the loop's when the second probe %s", async (_case, second) => {
     const windows = [32_000, second];
     const originalFetch = globalThis.fetch;
-    globalThis.fetch = (async () => {
+    globalThis.fetch = (async (url: unknown) => {
+      // The model is not loaded, so the window is the one its file asks for.
+      if (String(url).endsWith("/api/ps")) return Response.json({ models: [] });
       const window = windows.shift();
       return window === undefined ? new Response("", { status: 503 }) : Response.json({ parameters: `num_ctx ${window}` });
     }) as unknown as typeof fetch;

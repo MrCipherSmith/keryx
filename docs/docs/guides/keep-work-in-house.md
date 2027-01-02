@@ -48,6 +48,9 @@ Use a local provider, such as Ollama, so that model calls stay on your machine:
 keryx shell --provider ollama --model <model>
 ```
 
+Give Ollama a context window of at least 32768 tokens first: see
+[A local model in Ollama](../shell/models-and-routing.md#a-local-model-in-ollama).
+
 The graph, wiki, memory, tests, health and security scans need no model at all.
 
 ## Where to go next

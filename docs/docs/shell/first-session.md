@@ -33,7 +33,7 @@ You can choose between:
 |---|---|
 | An API key | Pick the provider and paste the key, or export its variable before the start, for example `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` or `OPENROUTER_API_KEY`. |
 | ChatGPT Plus/Pro, SuperGrok or GitHub Copilot | Sign in with the code the shell shows, or run `keryx auth login openai-codex` first. |
-| A local model server | Pick `ollama` and give its address without `/v1`. No key is needed. |
+| A local model server | Pick `ollama` and give its address without `/v1`. No key is needed. [Give it a larger context window](models-and-routing.md#a-local-model-in-ollama) first. |
 
 A key you type is saved in an owner-only file in the
 [keryx configuration folder](../cli/configuration.md#user-files), not in the project.

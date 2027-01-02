@@ -104,6 +104,29 @@ describe("a ProviderPort decorator keeps reasoningEffortSent", () => {
   }
 });
 
+// Without it a local model's turn goes back to guessing the window, and a prompt that is too long is cut without a word.
+describe("a ProviderPort decorator keeps servedWindow", () => {
+  for (const { name, wrap, asks } of decorators) {
+    test(name, async () => {
+      const dir = mkdtempSync(join(tmpdir(), "keryx-forward-window-"));
+      try {
+        const asked: string[] = [];
+        const servedWindow = {
+          current: (modelId: string) => (asked.push(modelId), 4096),
+          refresh: async (modelId: string) => void asked.push(modelId),
+        };
+        const wrapped = wrap({ ...inner(false).port, servedWindow }, dir);
+        expect(wrapped.servedWindow?.current("model-x")).toBe(4096);
+        await wrapped.servedWindow?.refresh("model-x");
+        expect(asked).toEqual([asks ?? "model-x", asks ?? "model-x"]);
+        expect(wrap(inner(false).port, dir).servedWindow).toBeUndefined();
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
+});
+
 // Flow 563: `requiresToolReplay` follows the model, so a decorator that drops the id gives another model's answer.
 describe("a ProviderPort decorator passes describe's model id on", () => {
   for (const { name, wrap, asks } of decorators) {

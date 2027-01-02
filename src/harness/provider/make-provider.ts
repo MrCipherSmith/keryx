@@ -227,7 +227,8 @@ function makeKeyedProvider(name: string, type: string, env: Record<string, strin
   if (type === "ollama") {
     return new OllamaProvider({
       fetch: opts.fetch,
-      grant: { network: true, allowLoopback: true, ...(opts.baseUrl !== undefined ? { baseUrl: opts.baseUrl } : {}) },
+      // `streamUsage`: Ollama's own token count, so the context estimate follows the model's tokenizer.
+      grant: { network: true, allowLoopback: true, streamUsage: true, ...(opts.baseUrl !== undefined ? { baseUrl: opts.baseUrl } : {}) },
     });
   }
   // Any registered OpenAI-compatible provider (OpenRouter, DeepSeek, Z.AI GLM,

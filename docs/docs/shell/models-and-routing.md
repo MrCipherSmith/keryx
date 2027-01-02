@@ -202,6 +202,39 @@ keryx routing settings list                          # both tables as stored
 `stats` counts finished turns on this machine. A lighter model is not always
 cheaper: it may need more tokens for the same task.
 
+## A local model in Ollama
+
+Ollama loads a model with a context window of its own choice, usually 4096 tokens,
+even when the model supports much more. That is too little for an agent: the
+instructions and the tools alone take about 15,000 tokens. Start Ollama with a larger
+window, or raise the context length in the settings of the Ollama app:
+
+```bash
+OLLAMA_CONTEXT_LENGTH=32768 ollama serve
+```
+
+A larger window needs more memory. If it does not fit, give the session fewer tools:
+
+```bash
+keryx shell --provider ollama --model qwen3.5:4b \
+  --allow-tools read_file,list_dir,search_code,shell_exec,apply_patch
+```
+
+At the start of every turn keryx asks Ollama which window the model is loaded with and
+works with that figure:
+
+- `/status` shows it. Before the first message it can be `—`, because the model is not
+  loaded yet.
+- A request that cannot fit is not sent. keryx says how much it needs, how large the
+  window is and what to change. Without this check some models answer without having
+  seen your task, because Ollama cuts a long request without an error.
+- The conversation is shortened only when the window fills up, not every few steps. A
+  local model reads everything again after each such change, and that takes time.
+
+This works for the built-in `ollama` provider on your computer. For a server you
+connected as a custom provider, including Ollama on another machine, keryx may not know
+the window. Set it yourself: `keryx routing profile set <provider>/<model> --context 32768`.
+
 ## Model profiles
 
 keryx keeps a profile of each model: context window, prices, accepted reasoning

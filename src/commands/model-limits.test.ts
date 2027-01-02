@@ -179,7 +179,7 @@ describe("loadSessionLimits", () => {
     expect(unknown.contextSource).toBeUndefined();
   });
 
-  test("ollama `/api/show` is used and private non-loopback is skipped", async () => {
+  test("ollama: a cloud model's window comes from `/api/show`, and a private non-loopback host is skipped", async () => {
     let called = 0;
     const fetchFn = (async (url: string) => {
       called += 1;
@@ -191,7 +191,7 @@ describe("loadSessionLimits", () => {
     }) as unknown as typeof fetch;
     const limits = await loadSessionLimits({
       provider: "ollama",
-      model: "llama3.1:latest",
+      model: "gpt-oss:120b-cloud",
       fetch: fetchFn,
       env: {},
     });
@@ -208,6 +208,24 @@ describe("loadSessionLimits", () => {
     });
     expect(skipped.contextWindow).toBeUndefined();
     expect(called).toBe(1);
+  });
+
+  test("ollama: a local model's window is the loaded one, else the configured `num_ctx`, never the model's maximum", async () => {
+    const limitsWith = (ps: unknown, show: unknown) =>
+      loadSessionLimits({
+        provider: "ollama",
+        model: "qwen3:1.7b",
+        fetch: (async (url: string) => Response.json(url.endsWith("/api/ps") ? ps : show)) as unknown as typeof fetch,
+        env: {},
+      });
+    const maximum = { "qwen3.context_length": 40960 };
+    const loaded = { models: [{ name: "qwen3:1.7b", model: "qwen3:1.7b", context_length: 4096 }] };
+    expect(await limitsWith(loaded, { model_info: maximum })).toEqual({ contextWindow: 4096, contextSource: "ollama-ps" });
+    expect(await limitsWith({ models: [] }, { model_info: maximum, parameters: "num_ctx 16384" })).toEqual({
+      contextWindow: 16384,
+      contextSource: "ollama-show",
+    });
+    expect(await limitsWith({ models: [] }, { model_info: maximum })).toEqual({});
   });
 
   test("deepseek also fetches balance when the endpoint answers", async () => {
