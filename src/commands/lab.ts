@@ -4,7 +4,7 @@
 // This file reads the arguments, asks the operator and puts the steps in order. What the steps do is in `src/lab/`.
 
 import { createInterface } from "node:readline/promises";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync } from "node:fs";
 import { totalmem } from "node:os";
 import path from "node:path";
@@ -291,24 +291,50 @@ async function stopLab(context: Context, name: string): Promise<void> {
 /** keryx in the lab starts on the lab's model, whatever it would pick by itself. */
 const MODEL_ARGS = (state: LabState): string[] => ["--provider", "lab", "--model", state.model.id];
 
-/** One turn of the agent in the lab: the model must use a tool of keryx and finish. */
-async function agentTurn(context: Context, state: LabState): Promise<void> {
+/** A small model can go round in circles for many minutes (measured), and a large one may only be slow. */
+const FIRST_TURN_SECONDS = 300;
+
+/**
+ * One turn of the agent in the lab: the model must use a tool of keryx and finish. False when the time ran out: that
+ * says nothing against the lab, and the call of a tool was checked before.
+ */
+async function agentTurn(context: Context, state: LabState): Promise<boolean> {
   const { name } = state;
   const events = "/tmp/lab-first-turn.jsonl";
+  const began = Date.now();
+  const ticker = setInterval(() => say(`  still at work, ${Math.round((Date.now() - began) / 1000)} s`), 30_000);
   const out = await context.docker.raw([
-    "exec", labNames(name).keryx, "keryx", "shell", ...MODEL_ARGS(state), "--events-file", events,
+    // `timeout` ends keryx itself; killing the `docker` command would leave it at work in the container.
+    "exec", labNames(name).keryx, "timeout", "-k", "10", String(FIRST_TURN_SECONDS), "keryx", "shell", ...MODEL_ARGS(state), "--events-file", events,
     "--print", "List the files in the current directory with a tool. Then answer with the name of one of them.",
-  ], { timeoutMs: 30 * 60_000 });
+  ], { timeoutMs: (FIRST_TURN_SECONDS + 60) * 1000 }).finally(() => clearInterval(ticker));
+  if (out.code === 124 || out.code === 137) return false;
   const log = await context.docker.raw(["exec", labNames(name).keryx, "cat", events]);
   if (out.code !== 0 || !/"(type|kind)"\s*:\s*"tool/.test(log.stdout)) {
     throw new LabError(`The model did not finish a first task with a tool in keryx. Try another model. ${safe(lastLines(out.stderr || out.stdout))}`, LAB_EXIT.checkFailed);
   }
+  return true;
 }
 
 async function openShell(context: Context, state: LabState): Promise<void> {
-  await context.docker.raw([
-    "exec", "-it", "-e", `TERM=${process.env.TERM ?? "xterm-256color"}`, "-e", `COLORTERM=${process.env.COLORTERM ?? ""}`, labNames(state.name).keryx, "keryx", "shell", ...MODEL_ARGS(state),
-  ], { inherit: true });
+  const container = labNames(state.name).keryx;
+  const pidFile = `/tmp/lab-shell-${randomUUID()}.pid`;
+  // A closed terminal ends the `docker` command here, and keryx would go on working in the container unseen.
+  const closed = (): void => {
+    void context.docker.raw(["exec", container, "sh", "-c", 'p=$(cat "$1") && kill -TERM "$p" && sleep 3 && kill -KILL "$p"', "sh", pidFile], { timeoutMs: 15_000 })
+      .finally(() => process.exit(129));
+  };
+  process.on("SIGHUP", closed);
+  process.on("SIGTERM", closed);
+  try {
+    await context.docker.raw([
+      "exec", "-it", "-e", `TERM=${process.env.TERM ?? "xterm-256color"}`, "-e", `COLORTERM=${process.env.COLORTERM ?? ""}`, container,
+      "sh", "-c", 'echo $$ > "$1"; shift; exec keryx shell "$@"', "sh", pidFile, ...MODEL_ARGS(state),
+    ], { inherit: true });
+  } finally {
+    process.off("SIGHUP", closed);
+    process.off("SIGTERM", closed);
+  }
 }
 
 async function up(context: Context, args: string[]): Promise<number> {
@@ -394,7 +420,7 @@ async function up(context: Context, args: string[]): Promise<number> {
     if (report.result !== "ok") throw new LabError("The lab did not pass its check and was stopped.", LAB_EXIT.checkFailed);
     if (modelOn === "host") {
       say("Giving the agent a first task ...");
-      await agentTurn(context, state);
+      if (!(await agentTurn(context, state))) say(`The agent did not finish its first task in ${FIRST_TURN_SECONDS / 60} minutes. The lab works, but this model is slow or too weak here; \`keryx lab models\` lists others.`);
     } else {
       // Measured on 4 cores: the first request of keryx, about 15 thousand tokens, took six minutes to read.
       say("On the CPU the first answer in keryx takes minutes: the model reads about 15 thousand tokens before it.");
@@ -652,6 +678,7 @@ function interruptible(store: LabStore, interrupted: Context["interrupted"], run
           await docker.removeContainers(interrupted.lab);
           await Bun.sleep(1000);
           await docker.removeContainers(interrupted.lab);
+          await docker.raw(["network", "rm", labNames(interrupted.lab).network]);
         }
         await removeDownloads(docker);
         if (interrupted.volume !== undefined) await docker.raw(["volume", "rm", "--force", interrupted.volume]);

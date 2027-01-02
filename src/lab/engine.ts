@@ -28,11 +28,12 @@ export function modelThreads(cpus: number): number {
 }
 
 /**
- * Memory for prompts the server has read before, in MiB: what the model leaves free, up to 4 GiB. Without a limit
- * llama.cpp takes 8 GiB, and a second conversation in keryx ends the server for lack of memory (measured).
+ * Memory for prompts the server has read before, in MiB: half of what the model leaves free, up to 4 GiB, so that a
+ * second lab still fits. Without a limit llama.cpp takes 8 GiB, and a second conversation in keryx ends the server for
+ * lack of memory (measured).
  */
 export function promptCacheMib(budgetBytes: number, memoryBytes: number): number {
-  return Math.max(0, Math.min(4096, Math.floor((budgetBytes - memoryBytes) / (1024 * 1024))));
+  return Math.max(0, Math.min(4096, Math.floor((budgetBytes - memoryBytes) / 2 / (1024 * 1024))));
 }
 
 /** Settings of `llama-server` that both variants share. */

@@ -39,7 +39,7 @@ function expect(what: string, good: boolean, seen?: unknown): void {
 const docker = new Docker();
 const scratch = mkdtempSync(path.join(tmpdir(), "keryx-lab-smoke-"));
 const git = async (...args: string[]): Promise<string> => {
-  const out = await exec("git", ["-C", project, "-c", "user.name=smoke", "-c", "user.email=smoke@example.com", "-c", "commit.gpgsign=false", ...args]);
+  const out = await exec("git", ["-C", project, "-c", "user.name=smoke", "-c", "user.email=smoke@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args]);
   if (out.code !== 0) throw new Error(out.stderr);
   return out.stdout.trim();
 };

@@ -9680,7 +9680,8 @@ asks once, and then:
    changes and files outside git, such as `.env`, stay out;
 3. starts keryx and the model in a network without internet;
 4. looks for a way out (see `keryx lab check`) and asks the model for a tool
-   call. If that fails, the lab stops and keryx says why;
+   call. If that fails, the lab stops and keryx says why. With the model on
+   the Mac the agent also gets a first task, for five minutes at most;
 5. opens keryx shell inside.
 
 | Command | What it does |

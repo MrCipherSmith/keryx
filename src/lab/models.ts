@@ -77,7 +77,7 @@ export function sha256File(file: string): Promise<string> {
 }
 
 export function gigabytes(bytes: number): string {
-  return `${(bytes / 1e9).toFixed(1)} GB`;
+  return bytes > 0 && bytes < 1e8 ? `${Math.max(1, Math.round(bytes / 1e6))} MB` : `${(bytes / 1e9).toFixed(1)} GB`;
 }
 
 export function requireSpace(dir: string, bytes: number, what: string): void {

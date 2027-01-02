@@ -73,7 +73,7 @@ test("without --yes the plan is shown, and a no leaves everything as it was", as
   const { deps, calls, store, questions } = setup();
   await exec("git", ["-C", deps.cwd!, "init", "-q"]);
   writeFileSync(path.join(deps.cwd!, "a"), "a");
-  await exec("git", ["-C", deps.cwd!, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "x"]);
+  await exec("git", ["-C", deps.cwd!, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", "x"]);
   expect(await runLab(["up", "--model", "qwen3-1.7b", "--model-on", "container", "--name", "demo"], deps)).toBe(3);
   expect(questions).toEqual(["Continue? [y/N] "]);
   expect(printed()).toContain("https://huggingface.co/");

@@ -8,7 +8,7 @@ import { Git, landWork, readProject, readWork, summarizeDiff, summarizeWork, tak
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
-const ENV = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"];
+const ENV = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "-c", "init.defaultBranch=main"];
 async function git(dir: string, ...args: string[]): Promise<string> {
   const out = await exec("git", ["-C", dir, ...ENV, ...args]);
   if (out.code !== 0) throw new Error(out.stderr);

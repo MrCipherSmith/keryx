@@ -87,7 +87,7 @@ describe("the model server", () => {
   test("takes a part of the cores and only the memory that is left", () => {
     expect([1, 2, 4, 10].map(modelThreads)).toEqual([1, 2, 3, 6]);
     expect(promptCacheMib(5_000_000_000, 6_000_000_000)).toBe(0);
-    expect(promptCacheMib(7_048_576_000, 6_000_000_000)).toBe(1000);
+    expect(promptCacheMib(7_048_576_000, 6_000_000_000)).toBe(500);
     expect(promptCacheMib(90_000_000_000, 6_000_000_000)).toBe(4096);
   });
 });

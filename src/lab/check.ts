@@ -234,7 +234,7 @@ export function formatReport(report: LabReport): string[] {
   const lines = report.checks.map((check) => `  ${mark[check.actual].padEnd(19)} ${(WORDS[check.id] ?? check.id).padEnd(39)} from ${check.source}${check.detail === undefined ? "" : ` (${check.detail})`}`);
   if (report.checks.some((check) => check.actual === "not-proven")) lines.push("  Not proven: the same path did not work from an ordinary container either, so there was nothing to close.");
   const { engine } = report;
-  lines.push(`  Model: ${report.model.id}, ${engine.name} ${engine.version}, ${engine.location === "host" ? "on this Mac" : "in a container"}, ${engine.accelerator}${engine.tokensPerSecond === undefined ? "" : `, ${engine.tokensPerSecond} tokens/s`}`);
+  lines.push(`  Model: ${report.model.id}, ${engine.name} ${engine.version}, ${engine.location === "host" ? "on this Mac" : "in a container"}, ${engine.accelerator}${engine.tokensPerSecond === undefined ? "" : `, ${engine.tokensPerSecond} tokens/s in a short answer, slower in long work`}`);
   lines.push("  Docker closes the network. The closed mode of keryx itself does not exist yet.");
   return lines;
 }
