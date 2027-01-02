@@ -100,6 +100,8 @@ export { githubAdapter, githubPostReview, githubPrFiles } from "./tracker/github
 export { acPath, assertAcIntact, readFlow, resolveFlowDir } from "./store";
 // Flow 403: the intake ports append the take card's journal line and locate the flows root.
 export { appendJournal, flowsRoot, listFlowDirs } from "./store";
+// `/goal --flow` reads where a task was left.
+export { attemptLog, taskResumeState } from "./machine";
 // Flow 565: the local-package-storage probe and the close/reopen vocabulary, reached by the CLI
 // and the operator card through this facade (import policy, rule 2).
 export { readPackageStorage } from "./package-storage";

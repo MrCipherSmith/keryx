@@ -12,8 +12,7 @@ import { runAgentTurn, runCheckCommand } from "./agent";
 import type { NormalizedMessage } from "../harness/provider/types";
 import { isSlateSessionDetached, type SlateSessionRef } from "../session/slate-lifecycle";
 import { redactSensitiveText } from "../security/redact";
-import { attemptLog, taskResumeState } from "../flow/machine";
-import { acPath, flowsRoot, resolveFlowDir } from "../flow/store";
+import { acPath, attemptLog, flowsRoot, resolveFlowDir, taskResumeState } from "../flow/service";
 import type { FlowService, FlowState, FlowTask } from "../flow/types";
 
 /** Tries per task in one run: two in the same context, the last one in a clean context. */
