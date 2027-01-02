@@ -502,7 +502,7 @@ export const HELP_GROUPS: readonly HelpEntry[] = [
     kind: "slash",
     name: "/goal",
     group: "Managed work",
-    summary: "Deterministically start a goal — /goal <text> [--workspace <id>] [--auto [N]].",
+    summary: "Deterministically start a goal — /goal <text> [--workspace <id>] [--auto [N]], or carry out a flow's plan — /goal --flow <id> [--check <command>].",
   },
 
   // ---- Automation ---------------------------------------------------------

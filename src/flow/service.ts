@@ -100,6 +100,8 @@ export { githubAdapter, githubPostReview, githubPrFiles } from "./tracker/github
 export { acPath, assertAcIntact, readFlow, resolveFlowDir } from "./store";
 // Flow 403: the intake ports append the take card's journal line and locate the flows root.
 export { appendJournal, flowsRoot, listFlowDirs } from "./store";
+// `/goal --flow` reads where a task was left.
+export { attemptLog, taskResumeState } from "./machine";
 // Flow 565: the local-package-storage probe and the close/reopen vocabulary, reached by the CLI
 // and the operator card through this facade (import policy, rule 2).
 export { readPackageStorage } from "./package-storage";
@@ -577,6 +579,15 @@ function validateCriterionText(raw: string): string {
     );
   }
   return trimmed;
+}
+
+/** A check is one command line: a second line would hide from whoever reads the plan. */
+function taskCheckCommand(raw: string): string {
+  const command = raw.trim();
+  if (command.length === 0) throw new Error("a task's check must be a command, e.g. \"bun test src/export.test.ts\"");
+  // eslint-disable-next-line no-control-regex -- control characters are exactly what is refused
+  if (/[\u0000-\u001f\u007f]/.test(command)) throw new Error("a task's check must be one line without control characters");
+  return command;
 }
 
 /**
@@ -1384,6 +1395,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         acRefs: [],
         evidenceRefs: [],
         budget: {},
+        ...(input.check === undefined ? {} : { check: taskCheckCommand(input.check) }),
       };
       flow.tasks.push(task);
       return save(input.cwd, dir, flow, "task-added", `${task.id}: ${task.title}`);
@@ -1571,6 +1583,21 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       return recordTaskAttempt({ ...input, outcome: "started" }, (flow, task) => {
         const hold = unattendedHold(flow, task, maxAttempts);
         if (hold !== undefined) throw new TaskClaimRefused(hold);
+      });
+    },
+
+    async taskCheck({ cwd, id, taskId, command }): Promise<FlowState> {
+      const check = command === null ? undefined : taskCheckCommand(command);
+      return mutate(cwd, id, async ({ dir, flow }) => {
+        refuse(closedFlowRefusal("flow task check", flow));
+        await assertAcIntact(cwd, dir, flow);
+        const task = flow.tasks.find((item) => item.id.toUpperCase() === taskId.toUpperCase());
+        if (!task) {
+          throw new Error(`Task not found: ${taskId}. Known: ${flow.tasks.map((t) => t.id).join(", ")}`);
+        }
+        if (check === undefined) delete task.check;
+        else task.check = check;
+        return save(cwd, dir, flow, "task-check", `${task.id}: ${check ?? "cleared"}`);
       });
     },
 

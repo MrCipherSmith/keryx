@@ -5363,10 +5363,11 @@ keryx flow plan <id> [--provider <p>] [--json]
 keryx flow start <id>
 keryx flow next <id> [--json]
 keryx flow next <id> --ready [--json]
-keryx flow task add <id> --title "<t>" [--kind <k>] [--depends T1,T2]
+keryx flow task add <id> --title "<t>" [--kind <k>] [--depends T1,T2] [--check "<command>"]
 keryx flow task done <id> <taskId> [--disposition <d>] [--reason "<why>"]
     [--result <result.json> --resolved <resolved.json>]
 keryx flow task plan <id> <taskId> --files <a,b,…> [--ac AC1,AC2] [--security] [--tier light|standard|deep|auto --reason "<why>"]
+keryx flow task check <id> <taskId> --command "<command>" | --clear
 keryx flow task lane <id> <taskId> --branch <branch> [--pr <url>]
 keryx flow task lane <id> <taskId> --clear --reason "<why>"
 keryx flow task attempt <id> <taskId> --outcome started|failed|blocked [--detail "<what>"]
@@ -5470,7 +5471,7 @@ A `closed` flow takes no work until `keryx flow reopen`:
 - `flow task add`, `task done`, `task attempt` and `task depends`, `flow ac
   confirm`, `ac update` and `ac reseal`, and `flow base set` refuse it, write
   nothing and name `keryx flow reopen`. A `done` flow still accepts them.
-  A `closed` flow also refuses `flow task plan`, `flow task lane`,
+  A `closed` flow also refuses `flow task plan`, `flow task check`, `flow task lane`,
   `flow delivery set` and `flow branch set`.
 - `flow block` refuses it, and no other status change leaves `closed`.
 - `flow next` answers that the flow is closed, and so does a `flow-next` trigger.

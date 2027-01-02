@@ -7237,6 +7237,103 @@ async function executeCallRegistered(
   }
 }
 
+/** How long {@link runCheckCommand} waits for one command before it stops it. */
+export const CHECK_COMMAND_TIMEOUT_MS = 60 * 60_000;
+
+/** `refused`: the command never started (no approval, a hook, no such tool). `failed` covers a hang that was stopped. */
+export interface CheckCommandResult {
+  readonly status: "passed" | "failed" | "refused";
+  readonly output: string;
+}
+
+/**
+ * Runs one command for keryx itself, outside a turn, such as the check of a plan's task. It goes through
+ * `shell_exec` and the same gate as a call of the model (permission mode, approval, hooks, leases), because the
+ * command can come from a file of the repository. Unlike a model's call it waits for the end of a slow command.
+ */
+export async function runCheckCommand(
+  io: AgentIO,
+  deps: AgentDeps,
+  command: string,
+  options: { signal?: AbortSignal; timeoutMs?: number } = {},
+): Promise<CheckCommandResult> {
+  const { signal } = options;
+  const result = await executeCall(
+    // The longest silence `shell_exec` accepts: a test run can be quiet for minutes.
+    { id: `check-${deps.idSeq()}`, name: "shell_exec", input: JSON.stringify({ command, idle_timeout_ms: 1_800_000 }) },
+    new Map(deps.tools.map((tool) => [tool.definition.name, tool])),
+    io.requestApproval,
+    io.permissionMode,
+    io.readOnly,
+    io.onAutoApproved,
+    () => true,
+    () => true,
+    undefined,
+    signal,
+    deps.busLeases,
+    deps.hardDeny === undefined ? undefined : { check: deps.hardDeny, onDenied: io.onUnattendedDenial },
+    deps.hooks,
+    false,
+    undefined,
+    undefined,
+    undefined,
+    deps.unattended === true ? undefined : io.beforeMutation,
+    undefined,
+    false,
+    undefined,
+    undefined,
+    deps.publishFloor,
+    undefined,
+    io.ownerRisk,
+  );
+  const run = result.shellRun;
+  if (run?.status === "running" && run.taskId !== undefined && deps.jobRegistry !== undefined) {
+    return finishCheckCommand(deps.jobRegistry, run.taskId, result.output, signal, options.timeoutMs ?? CHECK_COMMAND_TIMEOUT_MS);
+  }
+  // A refusal carries no facts about a process; everything that started has them.
+  if (run === undefined || run.status === "not-started") return { status: "refused", output: result.output };
+  return { status: run.status === "exited" && run.exitCode === 0 ? "passed" : "failed", output: result.output };
+}
+
+/** A running command's result is a handle in JSON with the output so far. */
+function handleOutput(handle: string): string {
+  try {
+    const { output } = JSON.parse(handle) as { output?: unknown };
+    return typeof output === "string" ? output : "";
+  } catch {
+    return handle;
+  }
+}
+
+async function finishCheckCommand(
+  registry: JobRegistry,
+  taskId: string,
+  head: string,
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+): Promise<CheckCommandResult> {
+  let output = handleOutput(head);
+  const collect = (): void => {
+    const more = registry.readOutput(taskId);
+    // The end of a test run names what failed.
+    if (more.ok) output = (output + more.output).slice(-50_000);
+  };
+  const deadline = Date.now() + timeoutMs;
+  let state: "exited" | "timeout" | "unknown" = "timeout";
+  // Short waits, so a stop by the operator is noticed.
+  while (state === "timeout" && signal?.aborted !== true && Date.now() < deadline) {
+    state = await registry.waitForExit(taskId, Math.min(1_000, Math.max(1, deadline - Date.now())));
+    collect();
+  }
+  if (state === "timeout") {
+    await registry.kill(taskId, signal?.aborted === true ? "operator" : "hold-timeout");
+    collect();
+  }
+  registry.markObserved(taskId);
+  if (state === "timeout" && signal?.aborted !== true) output += `\n(stopped: no result after ${Math.round(timeoutMs / 60_000)} minutes)`;
+  return { status: state === "exited" && registry.get(taskId)?.status === "completed" ? "passed" : "failed", output };
+}
+
 /** Whether a `false` from `approver` is a person's refusal: someone sits behind it, the turn is still current, and the turn was not interrupted. */
 function personRefused(approver: object, signal: AbortSignal | undefined): boolean {
   const { attended, current } = approver as ApproverProvenance;

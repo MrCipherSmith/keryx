@@ -31,6 +31,7 @@ import type { FlowService } from "../flow/types";
 import { acPath, resolveFlowDir } from "../flow/store";
 import type { InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
 import { writeFileAtomic } from "../lib/fs";
+import { parseFlowRunArgs, runGoalOverFlow } from "./goal-flow-run";
 
 /** `/goal <text> [--workspace <id>] [--auto [N]]`, successfully parsed. */
 export interface ParsedGoalArgs {
@@ -861,6 +862,13 @@ export async function prepareGoalRun(params: PrepareGoalRunParams): Promise<Prep
  */
 export async function runGoalCommand(params: RunGoalCommandParams): Promise<void> {
   const { cwd, io, deps, history, slateSession, mintAttemptId } = params;
+  // A typed client's text is the goal itself, never a flag.
+  const flowRun = params.parsed === undefined ? parseFlowRunArgs(params.raw) : undefined;
+  if (flowRun !== undefined) {
+    if ("error" in flowRun) systemLine(io, `/goal: ${flowRun.error}\n`);
+    else await runGoalOverFlow({ args: flowRun, cwd, io, deps, history, slateSession, service: getFlowService(), ...(params.turnOptions === undefined ? {} : { turnOptions: params.turnOptions }), ...(params.onTurnResult === undefined ? {} : { onTurnResult: params.onTurnResult }) });
+    return;
+  }
   const prepared = await prepareGoalRun({ ...params, model: deps });
   if (prepared === undefined) {
     return;

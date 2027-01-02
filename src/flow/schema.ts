@@ -297,6 +297,10 @@ export function flowStateSchema(): Record<string, unknown> {
             items: { type: "string" },
             description: "flow 571: the files the plan gives this task, written by `flow task plan`.",
           },
+          check: {
+            type: "string",
+            description: "the command that proves this task is done, written by `flow task check`. `/goal --flow` closes the task only when it exits 0.",
+          },
           tier: {
             type: "object",
             additionalProperties: false,

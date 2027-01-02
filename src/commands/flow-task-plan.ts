@@ -108,7 +108,7 @@ function modelLabel(model: NonNullable<FlowTask["model"]>): string {
 }
 
 /** The rows under a task in `flow status`; none for a task with no recorded plan or lane. */
-export function taskPlanLines(task: Pick<FlowTask, "files" | "tier" | "model" | "lane">): string[] {
+export function taskPlanLines(task: Pick<FlowTask, "files" | "tier" | "model" | "lane" | "check">): string[] {
   const parts = [
     ...(task.tier ? [`tier: ${task.tier.value}${task.tier.override ? " (override)" : ""}`] : []),
     ...(task.model ? [`model: ${modelLabel(task.model)}`] : []),
@@ -117,5 +117,6 @@ export function taskPlanLines(task: Pick<FlowTask, "files" | "tier" | "model" | 
   return [
     ...(parts.length > 0 ? [`      ${parts.join(" · ")}`] : []),
     ...(task.files?.length ? [`      files: ${task.files.join(", ")}`] : []),
+    ...(task.check ? [`      check: ${task.check}`] : []),
   ];
 }

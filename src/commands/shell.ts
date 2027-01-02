@@ -3571,15 +3571,31 @@ export async function runAgentRepl(
         agentIo.onSystem?.(`Search provider '${providerId}' selected.\n`);
       } else if (command === "/goal") {
         // SLATE-15 (flow 161, AC1/AC2): deterministic slate-open entry point.
-        await runGoalCommand({
-          raw: rest,
-          cwd: sessionCwd,
-          io: agentIo,
-          deps,
-          history,
-          slateSession,
-          mintAttemptId: mintTimestampAttemptId,
-        });
+        // Stopped by the shell's exit and by a lost lease, like a turn: a goal can run for hours.
+        activeTurnAbort = new AbortController();
+        const abort = new AbortController();
+        activeAgentAbort = abort;
+        try {
+          const flight = runGoalCommand({
+            raw: rest,
+            cwd: sessionCwd,
+            io: agentIo,
+            deps,
+            history,
+            slateSession,
+            mintAttemptId: mintTimestampAttemptId,
+            turnOptions: { signal: AbortSignal.any([abort.signal, activeTurnAbort.signal, ...(rich.signal === undefined ? [] : [rich.signal])]) },
+          });
+          activeAgentFlight = flight;
+          await flight;
+        } catch (error) {
+          // The goal loop throws when it is stopped between two turns.
+          if (!abort.signal.aborted && activeTurnAbort?.signal.aborted !== true) throw error;
+        } finally {
+          activeAgentFlight = undefined;
+          activeAgentAbort = undefined;
+          activeTurnAbort = undefined;
+        }
       } else if (command === "/theme") {
         // Agent-mode readline theme dispatch (flow 196, AC1-AC2): list available
         // themes if no argument, or apply the specified theme if provided.

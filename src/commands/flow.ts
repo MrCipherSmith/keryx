@@ -1123,13 +1123,15 @@ async function runAcKinds(args: string[]): Promise<void> {
   }
 }
 
+const TASK_CHECK_USAGE = 'keryx flow task check <id> <taskId> --command "<command>" | --clear';
+
 async function runTask(args: string[]): Promise<void> {
   const sub = args[0];
   if (sub === "add") {
     const id = requireId(args.slice(1));
     const title = optionValue(args, "--title");
     if (!title) {
-      throw new Error('Usage: keryx flow task add <id> --title "<t>" [--kind context|implement|test|verify|review|docs] [--depends T1,T2]');
+      throw new Error('Usage: keryx flow task add <id> --title "<t>" [--kind context|implement|test|verify|review|docs] [--depends T1,T2] [--check "<command>"]');
     }
     const dependsRaw = optionValue(args, "--depends");
     const dependsOn = dependsRaw
@@ -1141,8 +1143,20 @@ async function runTask(args: string[]): Promise<void> {
       title,
       kind: parseTaskKind(optionValue(args, "--kind")),
       dependsOn,
+      check: optionValue(args, "--check"),
     });
     console.log(`  ${style.green(symbols.ok)} Added ${style.bold(flow.tasks[flow.tasks.length - 1]?.id ?? "task")} to flow ${flow.id}`);
+    return;
+  }
+  if (sub === "check") {
+    const id = positional(args, 1);
+    const taskId = positional(args, 2);
+    const command = optionValue(args, "--command");
+    const clear = args.includes("--clear");
+    if (!id || !taskId || (command === undefined) !== clear) throw new Error(`Usage: ${TASK_CHECK_USAGE}`);
+    const flow = await getService().taskCheck({ cwd: process.cwd(), id, taskId, command: command ?? null });
+    const task = flow.tasks.find((item) => item.id.toUpperCase() === taskId.toUpperCase());
+    console.log(`  ${style.green(symbols.ok)} ${style.bold(task?.id ?? taskId)} check: ${task?.check ?? "none"}`);
     return;
   }
   if (sub === "depends") {
@@ -1242,7 +1256,7 @@ async function runTask(args: string[]): Promise<void> {
     );
     return;
   }
-  throw new Error("Usage: keryx flow task <add|plan|depends|done|lane|attempt> ...");
+  throw new Error("Usage: keryx flow task <add|plan|check|depends|done|lane|attempt> ...");
 }
 
 async function runOwner(args: string[]): Promise<void> {
@@ -1996,12 +2010,13 @@ function printHelp(): void {
     "keryx flow start <id>",
     "keryx flow next <id> [--json]   (first task not done whose dependsOn are all done; a closed flow answers `closed`)",
     FLOW_READY_HELP,
-  'keryx flow task add <id> --title "<t>" [--kind context|implement|test|verify|review|docs] [--depends T1,T2]',
+  'keryx flow task add <id> --title "<t>" [--kind context|implement|test|verify|review|docs] [--depends T1,T2] [--check "<command>"]',
     FLOW_TASK_PLAN_HELP,
     'keryx flow task done <id> <taskId> [--disposition completed|blocked|failed|skipped] [--reason "<why>"]',
     'keryx flow task done <id> <taskId> --result <result.json> --resolved <resolved.json> [--ac AC1,AC2] [--evidence <path|ref>,...]   (pin the task result against the resolved project context)',
     ...FLOW_TASK_LANE_HELP,
     'keryx flow task attempt <id> <taskId> --outcome started|failed|blocked [--detail "<what happened>"]',
+    `${TASK_CHECK_USAGE}   (the command that proves the task is done; /goal --flow runs it)`,
     'keryx flow task depends <id> <taskId> --on T1,T2|none --reason "<why>"   (repair an unsatisfiable dependsOn)',
     'keryx flow owner set <id> --owner "<name>" --reason "<why>"   (the human accountable; never inferred)',
     'keryx flow outcome author <id> agent|human --reason "<why>"   (who wrote the outcome criterion; journaled, gates nothing)',

@@ -112,6 +112,8 @@ export type FlowTask = {
   origin?: "scaffold" | undefined;
   // Flow 571: the task's plan (`flow task plan`).
   files?: string[] | undefined;
+  /** The command that proves this task is done (`flow task check`). `/goal --flow` closes the task only when it exits 0. */
+  check?: string | undefined;
   tier?: TaskTierRecord | undefined;
   model?: TaskModelRecord | undefined;
   /** Flow 571: the task's own branch and pull request in a `task-prs` flow. See `./lane`. */
@@ -641,6 +643,8 @@ export type FlowTaskAddInput = {
   kind?: TaskKind | undefined;
   // v2: optional task dependencies (IDs of tasks this one depends on).
   dependsOn?: string[] | undefined;
+  /** The command that proves the task is done. */
+  check?: string | undefined;
 };
 
 /** Flow 565: what `flow close` read under the lock: what it will record, and the tasks it leaves as they are. */
@@ -932,6 +936,8 @@ export interface FlowService {
   /** Flow 571: record or repair the flow branch of a `task-prs` flow. */
   branchSet(input: { cwd: string; id: string; branch: string; reason: string }): Promise<FlowState>;
   /** Flow 571: record a task's files and give it a tier. */
+  /** Set the command that proves a task is done; `null` clears it. */
+  taskCheck(input: { cwd: string; id: string; taskId: string; command: string | null }): Promise<FlowState>;
   taskPlan(input: { cwd: string; id: string; taskId: string } & TaskPlanRequest): Promise<FlowState>;
   /**
    * Set or change a flow's owner (AC1, AC2). Always requires a non-empty

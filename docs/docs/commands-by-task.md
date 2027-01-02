@@ -132,7 +132,7 @@ Generated. Do not hand-edit: regenerate with `bun scripts/generate-commands-by-t
 | `/ref-remove` | Unlink a linked project; the folder itself is not touched. |
 | `/jevprofile` | Every review.jev.* setting next to its measured verdict; toggle one or apply the recommended profile. |
 | `/plan` | Toggle read-only mode — /plan [on\|off]. |
-| `/goal` | Deterministically start a goal — /goal <text> [--workspace <id>] [--auto [N]]. |
+| `/goal` | Deterministically start a goal — /goal <text> [--workspace <id>] [--auto [N]], or carry out a flow's plan — /goal --flow <id> [--check <command>]. |
 
 ## Automation
 
