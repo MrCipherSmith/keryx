@@ -1,7 +1,8 @@
 {
-  "sha": "514d237cdfccea522ed0b1d166faba8e6c66e918aa6f51b4a6934b01997fbbf4",
+  "sha": "178e9262f17ca5daf6bd42b38da1acae8ea8a53edf3eb12d96c87793e0deed21",
   "tools": [
     "apply_patch",
+    "edit_file",
     "errand_finish",
     "errand_note",
     "errand_start",

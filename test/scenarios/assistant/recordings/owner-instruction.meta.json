@@ -1,7 +1,8 @@
 {
-  "sha": "2acdb5883608618cdaf570884b02b3b8ecf6443bb0860480527ccb296b4e4a1c",
+  "sha": "bb7e7015a36d80bf15d60b36966966488b5a61b3b06813f0440292b7fd561a0b",
   "tools": [
     "apply_patch",
+    "edit_file",
     "get_cwd",
     "keryx_query",
     "list_dir",

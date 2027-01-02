@@ -1,7 +1,8 @@
 {
-  "sha": "1d11feab2573233adc3565ccf7874ef4ccdbc412e3e009a7c3a862cf0f9dd62c",
+  "sha": "388e9960aa7e805a1d1a4f6a2a6fccc0ad27cfcdce088d780a6759d2257e49ea",
   "tools": [
     "apply_patch",
+    "edit_file",
     "external_apply",
     "flow_close",
     "flow_complete_exceptions",
