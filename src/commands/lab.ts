@@ -14,6 +14,7 @@ import { tryAcquireFileLock } from "../lib/file-lock";
 import { terminalSafe, terminalSafeBlock } from "../lib/terminal-safe";
 import { isAutonomousEnv } from "../review/run-profile";
 import { formatReport, runCheck, waitForModel, type LabReport } from "../lab/check";
+import { DEPS_ENV, OFFLINE_ENV, depsMount, installDeps, planDeps, pullDeps, type DepsPlan } from "../lab/deps";
 import { Docker, LAB_UID, NO_PROXY_ENV, exec, hardening, killActive, labNames, labels, lastLines, type EngineInfo, type Exec } from "../lab/docker";
 import { ENGINE_IMAGE, ENGINE_IMAGE_BYTES, ENGINE_MAC, MODEL_PORT, newModelKey, promptCacheMib, startModelContainer } from "../lab/engine";
 import { LAB_EXIT, LabError } from "../lab/errors";
@@ -25,7 +26,7 @@ import { Git, importProject, landWork, readProject, readWork, summarizeWork, tak
 import { LAB_NAME, LabStore, type LabState } from "../lab/state";
 
 const USAGE = `Usage:
-  keryx lab up [--project <dir>] [--model <id>] [--model-on container|host] [--name <name>] [--yes]
+  keryx lab up [--project <dir>] [--model <id>] [--model-on container|host] [--with-deps] [--name <name>] [--yes]
   keryx lab pull <id> | --file <path.gguf>
   keryx lab models [--json]
   keryx lab shell [--name <name>]
@@ -237,7 +238,7 @@ async function missingParts(context: Context, image: LabImage, model: LabModel, 
   };
 }
 
-async function fetchParts(context: Context, image: LabImage, model: LabModel, missing: Missing): Promise<void> {
+async function fetchParts(context: Context, image: LabImage, model: LabModel, missing: Missing, deps?: { readonly plan: DepsPlan; readonly name: string; readonly memoryBytes: number }): Promise<void> {
   const { docker, store } = context;
   const wanted = missing.model ? modelDownloads(model, store).filter((one) => !existsSync(one.target)) : [];
   if (missing.model) requireSpace(store.dir("models"), wanted.reduce((sum, one) => sum + one.item.sizeBytes, 0), `the model ${model.id}`);
@@ -253,6 +254,7 @@ async function fetchParts(context: Context, image: LabImage, model: LabModel, mi
       try { await unpackHostEngine(store, archive); } finally { rmSync(archive, { force: true }); }
     }
     for (const one of wanted) await download(docker, store, image.tag, one.item, one.target);
+    if (deps !== undefined) await pullDeps(docker, image.tag, deps.name, deps.plan, deps.memoryBytes);
   });
 }
 
@@ -297,13 +299,16 @@ put("/auth.json", { ...config, ...input.config });
   ], { stdin: input, timeoutMs: 60_000 }, "Writing the lab settings");
 }
 
-async function startKeryx(context: Context, image: string, name: string, engine: EngineInfo): Promise<void> {
+/** Memory for keryx, and for the package manager before it. */
+const workMemory = (engine: EngineInfo): number => Math.max(LAB_MEMORY, Math.round(engine.memoryBytes / 2));
+
+async function startKeryx(context: Context, image: string, name: string, engine: EngineInfo, deps: boolean): Promise<void> {
   const names = labNames(name);
   await context.docker.ok([
     "run", "--detach", "--name", names.keryx, "--hostname", "keryx-lab", ...labels(name, "keryx"),
     "--network", names.network,
-    ...hardening({ user: `${LAB_UID}:${LAB_UID}`, memoryBytes: Math.max(LAB_MEMORY, Math.round(engine.memoryBytes / 2)), pids: 1024, tmpBytes: 1024 ** 3 }), ...NO_PROXY_ENV,
-    "-v", `${names.work}:/work`, "-v", `${names.home}:/home/lab`, "-w", "/work/project", image,
+    ...hardening({ user: `${LAB_UID}:${LAB_UID}`, memoryBytes: workMemory(engine), pids: 1024, tmpBytes: 1024 ** 3 }), ...NO_PROXY_ENV,
+    "-v", `${names.work}:/work`, "-v", `${names.home}:/home/lab`, ...(deps ? [...depsMount(name), ...DEPS_ENV, ...OFFLINE_ENV] : []), "-w", "/work/project", image,
   ], {}, "Starting keryx");
 }
 
@@ -362,7 +367,7 @@ async function openShell(context: Context, state: LabState): Promise<void> {
 }
 
 async function up(context: Context, args: string[]): Promise<number> {
-  rejectUnknownFlags(args, ["--project", "--model", "--model-on", "--name", "--yes"], "lab up", { valueFlags: ["--project", "--model", "--model-on", "--name"] });
+  rejectUnknownFlags(args, ["--project", "--model", "--model-on", "--with-deps", "--name", "--yes"], "lab up", { valueFlags: ["--project", "--model", "--model-on", "--name"] });
   noWords(args, ["--project", "--model", "--model-on", "--name"]);
   const { docker, git, store } = context;
   const where = optionValue(args, "--model-on");
@@ -388,18 +393,24 @@ async function up(context: Context, args: string[]): Promise<number> {
 
   const model = await chooseModel(context, args, modelOn, engine, before?.model.id);
   const missing = await missingParts(context, image, model, modelOn);
+  // A lab that goes on keeps its copy, so the packages are the ones of the commit it was made from.
+  const plan = takeFlag(args, "--with-deps") ? await planDeps(git, project.root, before !== undefined && (await docker.raw(["volume", "inspect", labNames(name).work])).code === 0 ? before.base : project.head) : undefined;
   say();
   if (missing.lines.length > 0) {
     say("To download. Your project takes no part in it:");
     missing.lines.forEach((line) => say(line));
   }
+  if (plan !== undefined) {
+    say(`Packages of the project, downloaded with ${plan.manager} from ${plan.hosts.map(safe).join(", ")}.`);
+    say("  The container that downloads them gets the package manifests, the lock file and patches, without scripts, and no other file of the project.");
+  }
   say("The isolation check calls 1.1.1.1, 8.8.8.8 and example.com for a few seconds from an ordinary container, without project data.");
   if (!takeFlag(args, "--yes") && !(await context.confirm("Continue?"))) return LAB_EXIT.refused;
-  if (missing.lines.length > 0) await fetchParts(context, image, model, missing);
-
   // What an interrupted start left behind.
   await stopLab(context, name);
   context.interrupted.lab = name;
+  if (missing.lines.length > 0 || plan !== undefined) await fetchParts(context, image, model, missing, plan === undefined ? undefined : { plan, name, memoryBytes: workMemory(engine) });
+
   const names = labNames(name);
   const fresh = await docker.createVolume(name, names.work);
   await docker.createVolume(name, names.home);
@@ -421,20 +432,27 @@ async function up(context: Context, args: string[]): Promise<number> {
   } else {
     say(`The lab goes on with its copy of the project, made from ${before.base.slice(0, 12)}${before.base === project.head ? "" : ` (the project is at ${project.head.slice(0, 12)} now)`}.`);
   }
+  const deps = plan?.manager ?? (fresh ? undefined : before?.deps);
   const state: LabState = {
     schemaVersion: 1, name, project: project.root, base: fresh ? project.head : before!.base,
     ...(fresh || before?.taken === undefined ? {} : { taken: before.taken }),
+    ...(deps === undefined ? {} : { deps }),
     model: { id: model.id, sha256: model.sha256, ...(model.parts === undefined ? {} : { files: model.parts.length }), contextTokens: model.contextTokens ?? MIN_CONTEXT }, modelOn,
     cacheMib: promptCacheMib(await memoryLeft(context, modelOn, engine), modelMemory(model)), memoryBytes: modelMemory(model),
   };
   store.write(state);
 
   try {
+    if (plan !== undefined) {
+      say("Installing the packages without internet ...");
+      const done = await installDeps(docker, image.tag, name, plan.manager, workMemory(engine));
+      if (!done.scripts) say(`The packages are installed, but not their install scripts: at least one needs something the lab does not have. ${safe(done.detail)}`);
+    }
     await docker.createNetwork(name);
     const key = newModelKey(store, name);
     await seedHome(context, image.tag, name, state, key);
     say("Starting the lab without internet ...");
-    await startKeryx(context, image.tag, name, engine);
+    await startKeryx(context, image.tag, name, engine, deps !== undefined);
     if (modelOn === "host") startRelayProcess(store, name);
     else await startModelContainer(docker, store, { name, model, contextTokens: state.model.contextTokens, cacheMib: state.cacheMib, cpus: engine.cpus, ...(context.deps.engineImage === undefined ? {} : { image: context.deps.engineImage }) });
     await waitForModel(docker, name, 6 * 60_000, () => modelTrouble(context, state));

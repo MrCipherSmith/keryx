@@ -9661,7 +9661,7 @@ keryx works in a closed corporate network, or to let an agent work on code that
 must not leave the computer.
 
 ```bash
-keryx lab up [--project <dir>] [--model <id>] [--model-on container|host] [--name <name>] [--yes]
+keryx lab up [--project <dir>] [--model <id>] [--model-on container|host] [--with-deps] [--name <name>] [--yes]
 keryx lab pull <id> | --file <path.gguf>
 keryx lab models [--json]
 keryx lab shell [--name <name>]
@@ -9701,8 +9701,20 @@ asks once, and then:
 |---|---|
 | `--model-on host` | Default on a Mac with Apple silicon. Docker gives containers no GPU there, so the model runs beside Docker, in a macOS sandbox that cannot open connections, write files or start programs. |
 | `--model-on container` | Default elsewhere. The model runs in Docker on the CPU. It works for a check, and it is slow for real work: on 4 cores the first request of keryx took six minutes to read. |
+| `--with-deps` | Prepare the packages of an npm, pnpm or Bun project, so that its tests run inside. See below. |
 | `--name` | Several labs at once, each with its own network, copy and key. The default is the name of the project folder. |
 | `--yes` | Answer yes to the questions of `up`, except one: a running lab is not stopped for a download without asking. The terminal is still required. |
+
+With `--with-deps` the packages arrive in two steps. A container with internet
+gets only the package manifests (without scripts), the lock file and patches of
+the last commit, and downloads the packages without running anything. The
+servers of the lock file are shown before you agree. Then a container without
+any network installs them into the copy of the project and runs the install
+scripts. If a script needs internet, the packages are installed without scripts
+and keryx says so. The lock file must be in the top folder of the project.
+`.npmrc` and `.pnpmfile.cjs` are not given to the download, so packages from a
+private registry, and packages from git, are not supported. The lab has its own versions of
+Node, npm, pnpm and Bun and does not use the version the project names.
 
 Exit codes: `0` the lab works, `1` the isolation or the model did not pass, `2`
 wrong arguments, or Docker, memory or disk space is missing, `3` a person said
@@ -9717,8 +9729,8 @@ from it by themselves. `changes` lists such files.
 
 The lab relies on Docker for its isolation. It does not protect from a fault in
 Docker or the kernel, and it does not close the internet for the other programs
-on your computer. A GPU inside a container, a project folder mounted
-directly and packages for the project are not supported yet.
+on your computer. A GPU inside a container and a project folder mounted
+directly are not supported yet.
 
 ## worktree
 

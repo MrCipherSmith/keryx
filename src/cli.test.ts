@@ -89,7 +89,7 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
   // uninstall, doctor, matrix) plus one Commands: summary row.
   const NEW_LINES = [
     // `keryx lab`: the Docker environment without internet.
-    "  keryx lab up [--project <dir>] [--model <id>] [--model-on container|host] [--name <name>] [--yes]\n",
+    "  keryx lab up [--project <dir>] [--model <id>] [--model-on container|host] [--with-deps] [--name <name>] [--yes]\n",
     "                                               Work without internet: keryx and a copy of this project in Docker, with a local model\n",
     "  keryx lab pull <id> | --file <path.gguf>     Download and check a model for the lab, or add your own file\n",
     "  keryx lab models [--json]                    Models for the lab: size, memory, what is downloaded\n",

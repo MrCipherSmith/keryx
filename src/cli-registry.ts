@@ -529,7 +529,7 @@ export const USAGE_BODY = `Usage:
   keryx learn promote <id>                      project accepted -> user candidate; TTY + typed confirm
   keryx learn graduate [--domain <d>] | graduate apply <proposal-id>
   keryx learn prune [--dry-run] [--json]
-  keryx lab up [--project <dir>] [--model <id>] [--model-on container|host] [--name <name>] [--yes]
+  keryx lab up [--project <dir>] [--model <id>] [--model-on container|host] [--with-deps] [--name <name>] [--yes]
                                                Work without internet: keryx and a copy of this project in Docker, with a local model
   keryx lab pull <id> | --file <path.gguf>     Download and check a model for the lab, or add your own file
   keryx lab models [--json]                    Models for the lab: size, memory, what is downloaded
