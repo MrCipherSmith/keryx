@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { builtinReadOnlyTools } from "../harness/tool/builtin/interactive-tools";
+import { builtinReadOnlyTools, type InteractiveTool } from "../harness/tool/builtin/interactive-tools";
 import { runAgentTurn } from "./agent";
 import { callRound, collectingIo, makeDeps, okReply, scriptedProvider } from "./agent.test-helpers";
 import type { NormalizedMessage, NormalizedRequest } from "../harness/provider/types";
@@ -47,6 +47,8 @@ async function run(
     opened?: boolean;
     /** Replace the read_file call of this 0-based round with a slate_note call. */
     noteAtRound?: number;
+    /** A session with a short tool list, without the memory tools. */
+    noNoteTool?: boolean;
     /** Runs after the Nth read_file call returned (1-based): lets a test break the slate mid-turn. */
     afterReadFile?: { call: number; act: () => Promise<void> };
   } = {},
@@ -60,7 +62,11 @@ async function run(
   const { io, system } = collectingIo();
   const history: NormalizedMessage[] = extra.history ?? [];
   let readCalls = 0;
-  const tools = builtinReadOnlyTools(work).map((tool) =>
+  const slateNote: InteractiveTool = {
+    definition: { name: "slate_note", description: "note", inputSchema: { type: "object" }, risk: "read" },
+    invoke: async () => ({ output: "saved", isError: false }),
+  };
+  const tools = [...builtinReadOnlyTools(work), ...(extra.noNoteTool === true ? [] : [slateNote])].map((tool) =>
     tool.definition.name === "read_file" && extra.afterReadFile !== undefined
       ? {
           ...tool,
@@ -337,4 +343,12 @@ test("an unreadable slate.json mid-turn takes the same fallback instead of faili
   expect(history.filter((m) => m.content.includes("Working memory is off for now"))).toHaveLength(1);
   const last = requests[requests.length - 1] as NormalizedRequest;
   expect(last.messages.some((m) => m.role === "tool" && m.content.includes("file 0\n"))).toBe(false);
+});
+
+test("a session without slate_note is never told to call the memory tools it does not have", async () => {
+  const { requests } = await run(true, { noNoteTool: true });
+  const sent = requests.flatMap((r) => [r.systemInstruction ?? "", ...r.messages.filter((m) => m.provenance === "harness").map((m) => m.content)]);
+  expect(sent.some((text) => NOTICE.test(text))).toBe(true);
+  expect(sent.filter((text) => NOTICE.test(text)).every((text) => text.includes("make that call again"))).toBe(true);
+  for (const text of sent) expect(text).not.toMatch(/slate_note|recall_step|slate_trail|history_search/);
 });

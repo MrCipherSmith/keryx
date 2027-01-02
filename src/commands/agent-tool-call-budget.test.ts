@@ -448,13 +448,15 @@ test("T20 F-001: an unattended no-progress stop reports a truthful terminal reas
   ];
   // MAX_ATTEMPTS_PER_HASH (agent.ts) defaults to 3: rounds 1-3 execute the
   // identical call, round 4's identical call is denied by the per-signature
-  // guard before it ever reaches `tool.invoke` -> no-progress. Neither
+  // guard before it ever reaches `tool.invoke` and answered with one nudge,
+  // round 5's is denied again -> no-progress. Neither
   // maxRounds (20) nor maxToolCalls (50) is anywhere close to exhausted.
   const { provider, requests } = scriptedProvider([
     identicalFailingCall("a1"),
     identicalFailingCall("a2"),
     identicalFailingCall("a3"),
     identicalFailingCall("a4"),
+    identicalFailingCall("a5"),
   ]);
   const invoked: string[] = [];
   const probe: InteractiveTool = {
@@ -495,7 +497,7 @@ test("T20 F-001: an unattended no-progress stop reports a truthful terminal reas
   const result = await runAgentTurn(io, deps, [], "repeat the same failing call");
 
   expect(result.finishReason).toBe("no-progress");
-  expect(requests).toHaveLength(4);
+  expect(requests).toHaveLength(5);
   expect(invoked).toHaveLength(3);
   expect(terminalStates).toHaveLength(1);
   expect(terminalStates[0]?.reason).toBe("no_progress");

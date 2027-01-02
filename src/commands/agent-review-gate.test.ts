@@ -245,7 +245,9 @@ test("a turn already aborted when the gate runs never calls the scan and gets no
 });
 
 test("an unattended run is not held: there is no one to re-prompt", async () => {
-  const { history, finishReason } = await run({ unattended: true });
+  // One more round than the others: the first refused batch is answered with a nudge, the second ends the turn.
+  const provider = scriptedProvider(["a1", "a2", "a3", "a4", "a5"].map(sameFailingCall));
+  const { history, finishReason } = await run({ unattended: true, provider });
   expect(history.some((m) => m.content.includes("The managed review"))).toBe(false);
   expect(finishReason).toBe("no-progress");
 });

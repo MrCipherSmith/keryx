@@ -479,8 +479,8 @@ test("finishWithBudgetSummary's wrap-up request also carries deps.reasoningEffor
   // model insists on calling a tool every round, exhausting the per-signature
   // attempt budget so the driver falls through to `finishWithBudgetSummary`.
   // Same name + same input ("{}") every round -> same `toolCallHash`. The
-  // first `MAX_ATTEMPTS_PER_HASH` (3) attempts execute; the 4th round's call
-  // is refused by `reserveToolAttempt` (exceeds the per-signature cap) and
+  // first `MAX_ATTEMPTS_PER_HASH` (3) attempts execute; the 4th and 5th rounds' calls
+  // are refused by `reserveToolAttempt` (exceeds the per-signature cap) and
   // NOTHING in that round executes, which is exactly `noProgress`'s trigger
   // (`!executedAny && calls.length > 0`) — see `runAgentTurnCore`.
   const toolRound = [
@@ -492,7 +492,8 @@ test("finishWithBudgetSummary's wrap-up request also carries deps.reasoningEffor
     toolRound,
     toolRound,
     toolRound,
-    toolRound,
+    toolRound, // refused: the model is asked once to change course
+    toolRound, // refused again: the turn stops
     [{ kind: "text_delta", text: "wrap-up" }, { kind: "model_end" }],
   ]);
   const deps: AgentDeps = {
@@ -524,7 +525,7 @@ test("a wrap-up that fails leaves the message marked as not answered", async () 
     { kind: "model_end" as const },
   ];
   const { provider } = scriptedProvider([
-    round, round, round, round,
+    round, round, round, round, round,
     [{ kind: "provider_error", error: { kind: "authentication", retryable: false, message: "401" } }],
   ]);
   const deps: AgentDeps = { provider, providerId: "scripted", modelId: "m", tools: builtinReadOnlyTools(tmpdir()), systemInstruction: "sys", idSeq: fixedIdSeq() };
@@ -550,7 +551,8 @@ test("AC6 (flow 352 audit): finishWithBudgetSummary's wrap-up request carries th
     toolRound,
     toolRound,
     toolRound,
-    toolRound,
+    toolRound, // refused: the model is asked once to change course
+    toolRound, // refused again: the turn stops
     [{ kind: "text_delta", text: "wrap-up" }, { kind: "model_end" }],
   ]);
   const deps: AgentDeps = {
@@ -578,7 +580,8 @@ test("flow 352 review r1 (M-1): an abort during the budget wrap-up is reported a
     toolRound,
     toolRound,
     toolRound,
-    toolRound,
+    toolRound, // refused: the model is asked once to change course
+    toolRound, // refused again: the turn stops
     [{ kind: "text_delta", text: "half a wrap-" }, { kind: "model_end" }],
   ]);
   const controller = new AbortController();
@@ -4594,11 +4597,11 @@ const sameCallRounds = (count: number): Partial<NormalizedEvent>[][] => Array.fr
 test("a wrap-up round is a model request in the turn trace until its stream ends, and its failure is the turn's", async () => {
   const { io } = collectingIoForSpawnTests();
   let result: Awaited<ReturnType<typeof runAgentTurn>> | undefined;
-  const { provider } = scriptedProvider([...sameCallRounds(4), failedCall("authentication")]);
+  const { provider } = scriptedProvider([...sameCallRounds(5), failedCall("authentication")]);
   const rows = await journalRowsDuring(async () => { result = await runAgentTurn(io, baseDeps(provider), [], "loop"); });
   expect(result).toMatchObject({ finishReason: "no-progress", providerError: { kind: "authentication", message: "no luck" } });
   expect(rows.find((row) => row.kind === "turn.end")).toMatchObject({ outcome: "provider-error", lastPhase: "model.done" });
-  expect(lastTurnPhases("stop-hook").slice(-3)).toEqual(["model.request batch=r5", "model.done batch=r5", "stop-hook"]);
+  expect(lastTurnPhases("stop-hook").slice(-3)).toEqual(["model.request batch=r6", "model.done batch=r6", "stop-hook"]);
 });
 
 test("a subagent's submit_result round reports its model request, its end and its failure", async () => {

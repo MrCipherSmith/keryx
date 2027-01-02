@@ -204,6 +204,7 @@ test("the budget wrap-up request carries the same promptCacheKey as the rounds b
     toolRound,
     toolRound,
     toolRound,
+    toolRound,
     [{ kind: "text_delta", text: "wrap-up" }, { kind: "model_end" }],
   ]);
   const deps = makeDeps(provider, { tools: builtinReadOnlyTools(tmpdir()) });

@@ -121,10 +121,10 @@ test("round loop: a provider without the flag is sent the restored rounds struct
   expectHistoryStillStructured(history, restored);
 });
 
-/** Four rounds of the same failing call: the fourth is refused, the turn stalls and asks for a wrap-up without tools. */
+/** Five rounds of the same failing call: the last two are refused, the turn stalls and asks for a wrap-up without tools. */
 function stallScripts(): Script[] {
   const same = (id: string): Script => callRound(id, "count_lines", JSON.stringify({ path: "src/a.ts" }));
-  return [same("s1"), same("s2"), same("s3"), same("s4"), [{ kind: "text_delta", text: "I could not count." }, { kind: "model_end" }]];
+  return [same("s1"), same("s2"), same("s3"), same("s4"), same("s5"), [{ kind: "text_delta", text: "I could not count." }, { kind: "model_end" }]];
 }
 
 test.each([

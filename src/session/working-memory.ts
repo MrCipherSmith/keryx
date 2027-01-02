@@ -86,12 +86,22 @@ export function lastNoteStep(history: readonly NormalizedMessage[]): number {
  * (no rewrite is near, or a `slate_note` call came after the steps). The first notice of a batch is
  * the full text; later ones, while the earlier one is still in `history`, are short reminders.
  */
-export function leavingNotice(history: readonly NormalizedMessage[]): { text: string; steps: number[]; reminder: boolean } | undefined {
+export function leavingNotice(history: readonly NormalizedMessage[], tools?: ReadonlySet<string>): { text: string; steps: number[]; reminder: boolean } | undefined {
   const leaving = stepsLeavingNextRound(history);
   if (leaving === undefined) return undefined;
   const covered = lastNoteStep(history);
   const steps = leaving.filter((s) => s > covered);
   if (steps.length === 0) return undefined;
+  if (tools !== undefined && !tools.has("slate_note")) {
+    // A session with a short tool list: naming tools it does not have only costs the model a failed call.
+    // There is no Note to stop a reminder, so it is said once a batch.
+    if (history.some(isLeavingNotice)) return undefined;
+    return {
+      steps,
+      reminder: false,
+      text: `Steps ${formatStepRanges(steps)} ${LEAVING_NOTICE_MARKER}: older rounds are not re-sent. If you need one of their results later, make that call again.`,
+    };
+  }
   if (history.some(isLeavingNotice)) {
     return {
       steps,
@@ -118,7 +128,14 @@ export function leavingNotice(history: readonly NormalizedMessage[]): { text: st
  * contract the rewrite relies on: older rounds leave the request, so a fact worth keeping goes in a
  * Note, and the Trail and the recall tools bring the rest back.
  */
-export function buildWorkingMemoryInstruction(): string {
+export function buildWorkingMemoryInstruction(tools?: ReadonlySet<string>): string {
+  if (tools !== undefined && !tools.has("slate_note")) {
+    return [
+      "Working memory: this session keeps its history on disk and does not re-send all of it.",
+      "Older rounds leave the request in batches; what stays is the Anchors block, a digest of the Trail (one line per tool call you made) and the most recent rounds.",
+      "If you need an older result again, make that call again.",
+    ].join(" ");
+  }
   return [
     "Working memory: this session keeps its history on disk and does not re-send all of it.",
     "Older rounds leave the request in batches; what stays is the Anchors block, your Notes, a digest of the Trail (one line per tool call you made) and the most recent rounds.",

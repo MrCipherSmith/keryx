@@ -1,3 +1,19 @@
+import {
+  brokenArgumentsMessage,
+  ctxGuardHint,
+  historyToolArguments,
+  MAX_STALL_NUDGES,
+  MAX_UNFINISHED_REPLY_NUDGES,
+  normalizeToolArguments,
+  readToolArguments,
+  RepeatLedger,
+  resultFingerprint,
+  STALL_NUDGE,
+  unfinishedReply,
+  unfinishedReplyNotice,
+  unfinishedReplyNudge,
+  unknownToolMessage,
+} from "./turn-recovery";
 import { AGENT_CONDUCT_PROMPT_BLOCK, containsAgentConduct } from "../lib/agent-conduct";
 import { DEFAULT_REVIEW_PARALLEL } from "../review/wave-limits";
 import { deskReviewOptions } from "../review/autonomous-profile";
@@ -2668,18 +2684,13 @@ interface PendingCall {
   input: string;
 }
 
-/** Safe JSON parse of a tool-call input string → object (empty object on failure). */
+/**
+ * Safe parse of a tool-call input string → object (empty object on failure). For display, hashing and
+ * bookkeeping only: the call itself is refused first when its arguments do not parse (`executeCallUnbounded`).
+ */
 function parseToolInput(raw: string): Record<string, unknown> {
-  const text = raw.trim();
-  if (text.length === 0) {
-    return {};
-  }
-  try {
-    const parsed: unknown = JSON.parse(text);
-    return parsed !== null && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
+  const read = readToolArguments(raw);
+  return read.ok ? read.value : {};
 }
 
 /**
@@ -2738,8 +2749,9 @@ function stableStringify(value: unknown): string {
  * Exported for unit tests.
  */
 export function toolCallHash(name: string, input: string): string {
-  const parsed = parseToolInput(input);
-  return `${name}\0${stableStringify(parsed)}`;
+  const read = readToolArguments(input);
+  // Broken arguments are compared as text: two different broken calls are not the same call.
+  return `${name}\0${read.ok ? stableStringify(read.value) : input.trim()}`;
 }
 
 interface ToolBudgetState {
@@ -3002,7 +3014,7 @@ export async function runAgentTurn(
   }
   // Flow 393 AC5: a host that keeps working memory says so; every other host's instruction is
   // byte-identical to what it was.
-  const memoryContract = isWorkingMemoryHost(deps, options) ? `\n\n${buildWorkingMemoryInstruction()}` : "";
+  const memoryContract = isWorkingMemoryHost(deps, options) ? `\n\n${buildWorkingMemoryInstruction(new Set(deps.tools.map((t) => t.definition.name)))}` : "";
   const turnDeps: AgentDeps = {
     ...deps,
     controlNonce,
@@ -3682,7 +3694,7 @@ async function pruneOrRewriteHistory(input: RoundRewriteInput): Promise<PruneRes
   // Nothing was rewritten this round: tell the model which steps leave at the next rewrite, on every
   // request until a Note written after them covers them, so it can save what it still needs (AC5).
   // Notices are appended, never replaced: the archive syncs by index, and the request prefix stays put.
-  const notice = leavingNotice(history);
+  const notice = leavingNotice(history, new Set(deps.tools.map((t) => t.definition.name)));
   if (notice !== undefined) {
     history.push({
       role: "user",
@@ -4173,6 +4185,31 @@ async function runAgentTurnCore(
    * whereas a once-only reset still lets the count reach the cap on the second lap.
    */
   const resetOnceSignatures = new Set<string>();
+  /**
+   * The repeat guard stops a model going round in circles, not one that re-runs the tests after every
+   * edit. A call that returned something new starts its count again, and the first run of a call that may
+   * have changed files starts the count of the others again. Only for reads and shell commands: a repeated
+   * subagent, network or destructive call stays capped whatever it returned.
+   */
+  const repeatCountResets = (name: string): boolean => {
+    const risk = toolByName.get(name)?.definition.risk;
+    return risk === "read" || risk === "shell" || risk === "write";
+  };
+  const noteRepeatProgress = (call: PendingCall, hash: string, result: InteractiveToolResult): void => {
+    if (!repeatCountResets(call.name)) return;
+    if (repeats.recordResult(hash, resultFingerprint(result.output, result.isError === true))) budget.attempts.set(hash, 1);
+    const risk = toolByName.get(call.name)?.definition.risk;
+    // A failed shell command may still have changed files (`sed … && bun test`); a failed patch writes nothing.
+    const mayHaveChanged =
+      risk === "write" ? result.isError !== true : risk === "shell" && !readOnlyShellCommand(call.input, deps.cwd ?? process.cwd());
+    if (!mayHaveChanged || !repeats.recordPossibleChange(hash)) return;
+    for (const other of [...budget.attempts.keys()]) {
+      if (other === hash || !repeatCountResets(other.slice(0, other.indexOf("\0")))) continue;
+      budget.attempts.delete(other);
+      lastErrorByHash.delete(other);
+      errorStreakByHash.delete(other);
+    }
+  };
   const forgetHiddenHashes = (): void => {
     if (hashByCallId.size === 0) return;
     const visible = new Set<string>();
@@ -4484,6 +4521,11 @@ async function runAgentTurnCore(
   // run this turn, a later toolless round is a normal wrap-up/summary reply,
   // not the stalled shape the reprompt targets, so it must not fire again.
   let turnExecutedToolCall = false;
+  const repeats = new RepeatLedger();
+  let unfinishedReplyNudges = 0;
+  let stallNudges = 0;
+  // The previous batch was refused whole and the model was told; a second one in a row ends the turn.
+  let stallNudged = false;
   // Flow 387 T6: true once THIS round has already been retried after a provider
   // context-overflow rejection (compact once, retry once). Reset the moment a
   // round completes without an error, so a later round can recover again but a
@@ -5036,6 +5078,8 @@ async function runAgentTurnCore(
     // it is dropped, so the cut reply is answered as cut (one small step) instead of as invalid input for the model to
     // resend whole.
     if (roundOutputLimitReached && calls.some((call) => !parsesAsJson(call.input)) && (await readReviewOnce()).runSeen) calls.length = 0;
+    // Before the repeat guard, the hooks and the approval read the arguments, so all of them see the call that runs.
+    for (const call of calls) call.input = normalizeToolArguments(call.name, call.input, toolByName.get(call.name)?.definition.inputSchema);
     if (calls.length === 0 && roundOutputLimitReached) {
       // Not a finished answer: the provider stopped the reply at the output-token ceiling, usually
       // just before a large tool call. Ending the turn here leaves the operator with "writing the
@@ -5294,6 +5338,29 @@ async function runAgentTurnCore(
         );
       }
 
+      // Small models often stop half-way: an empty reply, only reasoning, a tool call typed as text, or "now I will run
+      // the tests:" with no call. Ending the turn there looks like a finished task. Ask for the step a bounded number of
+      // times, then end the turn with a notice. A plan waiting for approval, an open managed review and a command still
+      // running in the background are legitimate reasons to stop, and a cut-off reply was answered above.
+      const unfinished =
+        !roundOutputLimitReached && !approvalStop && toolDefs.length > 0 ? unfinishedReply(assistantText) : undefined;
+      const unfinishedKind = turnExecutedToolCall || unfinished === "call-as-text" ? unfinished : undefined;
+      const waitsForTask = (): boolean => taskRegistry?.list().some((t) => t.status === "running" && t.phase === "background") === true;
+      const stoppedEarly =
+        unfinishedKind !== undefined && !waitsForTask() && !isAborted() && (await readReviewOnce()).open === null ? unfinishedKind : undefined;
+      if (stoppedEarly !== undefined) {
+        const sameAgain = repeatedVerbatim && stoppedEarly !== "empty";
+        if (!sameAgain && unfinishedReplyNudges < MAX_UNFINISHED_REPLY_NUDGES && roundState.round < roundState.maxRounds) {
+          unfinishedReplyNudges += 1;
+          releaseFinalText();
+          system("\n[unfinished] The model stopped without finishing the step; asking it to continue.\n");
+          history.push({ role: "user", content: wrapHarnessNudge(unfinishedReplyNudge(stoppedEarly), controlNonce), provenance: "harness", ts: now() });
+          io.onHistoryChange?.("tool");
+          continue;
+        }
+        system(unfinishedReplyNotice(stoppedEarly));
+      }
+
       // Flow 347 T5 (AC1): the plan is a display-only projection of intent,
       // never a completion signal — so with follow-through off (the default
       // outside `trust`) a turn with actionable items still ends here, on the
@@ -5400,7 +5467,7 @@ async function runAgentTurnCore(
     const emittedCalls: NormalizedToolCall[] = calls.map((call) => ({
       id: call.id,
       name: call.name,
-      arguments: call.input,
+      arguments: historyToolArguments(call.input),
     }));
     if (assistantMessage !== undefined) {
       assistantMessage.toolCalls = emittedCalls;
@@ -5634,8 +5701,13 @@ async function runAgentTurnCore(
       // (unreachable in practice: the pre-pass iterates this same `calls`
       // array in full), so a defensive gap here can never silently skip
       // attempt accounting.
-      const reservation =
+      let reservation =
         reservationByCallId.get(call.id) ?? reserveToolAttempt(budget, call.name, call.input);
+      // Refused before the batch ran, but an edit earlier in the same batch may have made it worth running again.
+      if (!reservation.ok) {
+        reservation = reserveToolAttempt(budget, call.name, call.input);
+        if (reservation.ok) hashByCallId.set(call.id, reservation.hash);
+      }
       if (!reservation.ok) {
         const result: InteractiveToolResult = { output: reservation.reason, isError: true };
         io.onToolResult?.(call.name, result);
@@ -5646,6 +5718,7 @@ async function runAgentTurnCore(
       }
 
       executedAny = true;
+      stallNudged = false;
       // Flow 347 T6 (AC8), review F-013: only a call that actually runs a
       // registered tool counts — a refused call (untrusted-content gate,
       // attempt guard) never reaches this line, and an unknown tool name
@@ -5740,6 +5813,8 @@ async function runAgentTurnCore(
         await rememberAskUserAnswer(call, result, options, now(), reviewRun);
       }
       turnPhase("call.result", { batchId, callId: call.id });
+      if (result.isError) result = { ...result, output: ctxGuardHint(result.output, [...toolByName.keys()]) };
+      noteRepeatProgress(call, reservation.hash, result);
       if (result.unconfirmedCard !== undefined) unconfirmedCards.push(result.unconfirmedCard);
       io.onToolResult?.(call.name, result);
       tracePhase(`tool ${call.name} result shown`);
@@ -5976,6 +6051,23 @@ async function runAgentTurnCore(
     // round — treating it as no-progress ended the turn instead.
     const noProgress = !executedAny && !gateBlockedAny && calls.length > 0;
     if (noProgress) {
+      // One chance to change course: without it the model never learns why its tools were taken away. An open
+      // managed review keeps its own nudge below.
+      if (
+        !stallNudged &&
+        stallNudges < MAX_STALL_NUDGES &&
+        roundState.round < roundState.maxRounds &&
+        !isAborted() &&
+        deps.hasPendingUserInput?.() !== true &&
+        (await readReviewOnce()).open === null
+      ) {
+        stallNudged = true;
+        stallNudges += 1;
+        system("\n[repeat] Every call in this step repeats an earlier one with the same result; asking the model to change course.\n");
+        history.push({ role: "user", content: wrapHarnessNudge(STALL_NUDGE, controlNonce), provenance: "harness", ts: now() });
+        io.onHistoryChange?.("tool");
+        continue;
+      }
       if (deps.unattended === true) {
         // T20 F-001: this stop is caused by the per-signature attempt guard,
         // not either budget — neither maxRounds nor maxToolCalls need be
@@ -7001,10 +7093,12 @@ async function executeCallUnbounded(
   }
   const tool = toolByName.get(call.name);
   if (tool === undefined) {
-    return { output: `unknown tool: ${call.name}`, isError: true };
+    return { output: unknownToolMessage(call.name, [...toolByName.keys()]), isError: true };
   }
 
-  const input = parseToolInput(call.input);
+  const read = readToolArguments(call.input);
+  if (!read.ok) return { output: brokenArgumentsMessage(call.name, read.problem), isError: true };
+  const input = read.value;
   const validation = validateAgainstSchemaObject(tool.definition.inputSchema, input);
   if (!validation.valid) {
     const detail = validation.errors.map((e) => `${e.path}: ${e.message}`).join("; ");

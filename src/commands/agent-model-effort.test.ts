@@ -74,7 +74,7 @@ test("the no-progress wrap-up asks for the model's own default over a global lev
   const dir = await projectWithFile();
   for (const { source, expected } of CASES) {
     const same = (id: string) => callRound(id, "read_file", JSON.stringify({ path: "a.txt" }));
-    const { provider, requests } = scriptedProvider([same("s1"), same("s2"), same("s3"), same("s4"), okReply], { exhausted: "empty" });
+    const { provider, requests } = scriptedProvider([same("s1"), same("s2"), same("s3"), same("s4"), same("s5"), okReply], { exhausted: "empty" });
     const deps = makeDeps(provider, { tools: builtinReadOnlyTools(dir), maxRounds: 10, modelProfileDir, reasoningEffort: "low", reasoningEffortSource: source });
     const result = await runAgentTurn(collectingIo().io, deps, [], "work");
     expect(result.finishReason).toBe("no-progress");
