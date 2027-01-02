@@ -7292,6 +7292,8 @@ export async function runCheckCommand(
   }
   // A refusal carries no facts about a process; everything that started has them.
   if (run === undefined || run.status === "not-started") return { status: "refused", output: result.output };
+  // Nobody can wait for it, so its result stays unknown: that is not a failed check.
+  if (run.status === "running") return { status: "refused", output: "the command still runs, and this session cannot wait for it" };
   return { status: run.status === "exited" && run.exitCode === 0 ? "passed" : "failed", output: result.output };
 }
 

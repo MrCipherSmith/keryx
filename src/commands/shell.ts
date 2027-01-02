@@ -5399,6 +5399,8 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         askUser: journaledAskUser(agentCwd),
         mcpRuntime: () => mcpRuntime,
         sweepBackgroundJobs: () => jobRegistry.sweepAll(),
+        // Without it a command that outlives the first wait of `shell_exec` is never picked up again here.
+        jobRegistry,
         ...(resetSubagentBudget !== undefined ? { resetSubagentBudget } : {}),
         // flow 268: `initialModelParams` is resolved once above (same
         // provider/model this whole readline session was started with — no
