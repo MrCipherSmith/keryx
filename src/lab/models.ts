@@ -13,26 +13,54 @@ import { LabStore, readJsonFile } from "./state";
 export const MIN_CONTEXT = 32_768;
 const SHA = /^[0-9a-f]{64}$/;
 
+export interface ModelPart {
+  readonly url: string;
+  readonly sizeBytes: number;
+  readonly sha256: string;
+}
+
 export interface LabModel {
   readonly id: string;
   readonly source: "catalog" | "local";
   readonly url?: string;
   readonly revision?: string;
+  /** Of all files together. */
   readonly sizeBytes: number;
+  /** Of the file, or of the first part: it names the model in the store. */
   readonly sha256: string;
+  /** All files in order, for a model published in parts. */
+  readonly parts?: readonly ModelPart[];
   readonly license?: string;
   readonly memoryBytes?: number;
   readonly contextTokens?: number;
+  /** A longer context for a computer with the memory for it. keryx alone takes 15 to 25 thousand tokens. */
+  readonly larger?: { readonly contextTokens: number; readonly memoryBytes: number };
   readonly installed?: boolean;
   readonly fits?: boolean;
 }
 
 /** Something to fetch: an address with a fixed version, and what the file must be. */
-export interface Download {
+export interface Download extends ModelPart {
   readonly label: string;
-  readonly url: string;
-  readonly sizeBytes: number;
-  readonly sha256: string;
+}
+
+/** True when the parts agree with the entry they belong to. */
+function partsFit(model: LabModel): boolean {
+  const { parts } = model;
+  if (parts === undefined) return true;
+  return Array.isArray(parts) && parts.length > 1 && parts.length < 1000
+    && parts[0].url === model.url && parts[0].sha256 === model.sha256
+    && new Set(parts.map((part) => part.sha256)).size === parts.length
+    && parts.every((part) => part.url.startsWith("https://") && part.url.includes(model.revision!) && SHA.test(part.sha256) && part.sizeBytes > 0)
+    && parts.reduce((sum, part) => sum + part.sizeBytes, 0) === model.sizeBytes;
+}
+
+/** The files of a model in the store, each with what has to be fetched for it. */
+export function modelDownloads(model: LabModel, store: LabStore): { readonly item: Download; readonly target: string }[] {
+  const parts = model.parts ?? [{ url: model.url!, sizeBytes: model.sizeBytes, sha256: model.sha256 }];
+  return store.modelFiles(model.sha256, parts.length).map((target, index) => ({
+    item: { ...parts[index]!, label: parts.length === 1 ? model.id : `${model.id}, part ${index + 1} of ${parts.length}` }, target,
+  }));
 }
 
 export function parseCatalog(raw: unknown): LabModel[] {
@@ -40,7 +68,8 @@ export function parseCatalog(raw: unknown): LabModel[] {
   if (list.schemaVersion !== 1 || !Array.isArray(list.models)) throw new LabError("The model list of keryx is not readable.");
   return (list.models as LabModel[]).map((model) => {
     const pinned = typeof model.revision === "string" && model.revision !== "" && typeof model.url === "string" && model.url.startsWith("https://") && model.url.includes(model.revision);
-    if (model.source !== "catalog" || !pinned || !SHA.test(model.sha256) || (model.contextTokens ?? 0) < MIN_CONTEXT || !(model.sizeBytes > 0) || !((model.memoryBytes ?? 0) > 0)) {
+    if (model.source !== "catalog" || !pinned || !SHA.test(model.sha256) || (model.contextTokens ?? 0) < MIN_CONTEXT || !(model.sizeBytes > 0) || !((model.memoryBytes ?? 0) > 0) || !partsFit(model)
+      || (model.larger !== undefined && !(model.larger.contextTokens > model.contextTokens! && model.larger.memoryBytes > model.memoryBytes!))) {
       throw new LabError(`The model list of keryx has a broken entry: ${model.id}.`);
     }
     return model;
@@ -53,9 +82,10 @@ function localModels(store: LabStore): LabModel[] {
 }
 
 export function listModels(catalog: readonly LabModel[], store: LabStore, budget?: number): LabModel[] {
-  return [...catalog, ...localModels(store)].map((model) => ({
+  return [...catalog, ...localModels(store)].map(({ larger, ...model }) => ({
     ...model,
-    installed: existsSync(store.modelFile(model.sha256)),
+    ...(larger !== undefined && budget !== undefined && larger.memoryBytes <= budget ? larger : {}),
+    installed: store.modelFiles(model.sha256, model.parts?.length).every((file) => existsSync(file)),
     ...(budget === undefined ? {} : { fits: modelMemory(model) <= budget }),
   }));
 }
@@ -101,7 +131,7 @@ export function giveToContainer(target: string): void {
 /** Download containers of an interrupted command: one of them could still write to a file that is being checked. */
 export async function removeDownloads(docker: Docker): Promise<void> {
   const ids = (await docker.ok(["ps", "--all", "--quiet", "--filter", `label=${LAB_ROLE_LABEL}=model-pull`])).split("\n").filter((id) => id.trim() !== "");
-  if (ids.length > 0) await docker.ok(["rm", "--force", ...ids]);
+  await docker.remove(ids);
 }
 
 /**

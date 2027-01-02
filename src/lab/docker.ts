@@ -256,7 +256,15 @@ export class Docker {
 
   async removeContainers(name: string): Promise<void> {
     const ids = await this.containers({ name });
-    if (ids.length > 0) await this.ok(["rm", "--force", ...ids]);
+    await this.remove(ids);
+  }
+
+  /** Remove containers. One that is going away by itself makes `docker rm` fail, and that is no reason to stop. */
+  async remove(ids: readonly string[]): Promise<void> {
+    if (ids.length === 0) return;
+    const out = await this.raw(["rm", "--force", ...ids]);
+    const real = out.stderr.split("\n").filter((line) => line.trim() !== "" && !/No such container|is already in progress/i.test(line));
+    if (out.code !== 0 && real.length > 0) throw new LabError(`docker rm failed: ${lastLines(real.join("\n"))}`, 1);
   }
 }
 

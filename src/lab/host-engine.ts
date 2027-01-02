@@ -32,12 +32,12 @@ function quoted(value: string): string {
 }
 
 /** Everything is denied except these lines. `extra` is a program the isolation check runs under the same rules. */
-export function sandboxProfile(options: { readonly engineDir: string; readonly model: string; readonly keyFile: string; readonly port: number; readonly extra?: string }): string {
+export function sandboxProfile(options: { readonly engineDir: string; readonly models: readonly string[]; readonly keyFile: string; readonly port: number; readonly extra?: string }): string {
   const extra = options.extra === undefined ? "" : ` (literal ${quoted(options.extra)})`;
   return `(version 1)
 (deny default)
 (allow process-exec (literal ${quoted(path.join(options.engineDir, "llama-server"))})${extra})
-(allow file-read* (literal "/") (subpath ${quoted(options.engineDir)}) (literal ${quoted(options.model)})
+(allow file-read* (literal "/") (subpath ${quoted(options.engineDir)}) ${options.models.map((file) => `(literal ${quoted(file)})`).join(" ")}
   (literal ${quoted(options.keyFile)}) (subpath "/System/Library/Extensions")${extra})
 (allow sysctl-read (sysctl-name-prefix "hw."))
 (allow iokit-open (iokit-user-client-class "AGXDeviceUserClient"))
@@ -88,8 +88,8 @@ async function processMark(pid: number, run: Exec = exec): Promise<string | unde
   return out.code === 0 && out.stdout.trim() !== "" ? out.stdout.trim() : undefined;
 }
 
-export async function hostEnginePaths(store: LabStore, state: LabState, port: number): Promise<{ engineDir: string; model: string; keyFile: string; port: number }> {
-  return { engineDir: realpathSync(engineRoot(store)), model: realpathSync(store.modelFile(state.model.sha256)), keyFile: realpathSync(modelKey(store, state.name).file), port };
+export async function hostEnginePaths(store: LabStore, state: LabState, port: number): Promise<{ engineDir: string; models: string[]; keyFile: string; port: number }> {
+  return { engineDir: realpathSync(engineRoot(store)), models: store.modelFiles(state.model.sha256, state.model.files).map((file) => realpathSync(file)), keyFile: realpathSync(modelKey(store, state.name).file), port };
 }
 
 /** An empty folder and nothing else: no proxy, no keys, no home. */
@@ -129,7 +129,7 @@ export async function runRelay(store: LabStore, state: LabState, image: string):
 
   const server = spawn(SANDBOX_EXEC, [
     "-f", profile, path.join(paths.engineDir, "llama-server"),
-    ...serverArgs({ model: paths.model, id: state.model.id, contextTokens: state.model.contextTokens, host: "127.0.0.1", port, keyFile: paths.keyFile, cacheMib: state.cacheMib }),
+    ...serverArgs({ model: paths.models[0]!, id: state.model.id, contextTokens: state.model.contextTokens, host: "127.0.0.1", port, keyFile: paths.keyFile, cacheMib: state.cacheMib }),
     "-ngl", "99",
   ], { cwd: cache, env: sandboxEnv(realpathSync(cache)), stdio: ["ignore", "inherit", "inherit"] });
   let gate: ChildProcess | undefined;
