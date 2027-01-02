@@ -5,6 +5,33 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.4.0] - 2027-01-02
+
+CLI 1.4.0 with Keryx Desktop 0.10.0. `keryx lab` gives an agent a closed environment without internet and with a local model. keryx works more reliably with small local models, and `/goal --flow` carries out a long plan one task at a time.
+
+Before you update:
+
+- Update the CLI and Keryx Desktop together, and restart `keryx serve` and the assistant. Keryx Desktop closes ways a folio could send its content out of the app, so update it even if you do not use local models.
+- With Ollama, keryx now keeps to the window the model is loaded with, usually 4096 tokens. That is too small for most work: keryx says so and explains how to give Ollama a larger one.
+- `keryx lab` needs Docker Engine 28 or newer. Start with the guide: `docs/docs/guides/work-without-internet.md`.
+
+### Live check
+
+- Run by: nobody, the check was skipped for this release
+- Build: none
+- Result: skipped: the assistant's own code, its requests, cards and reconnect did not change since 1.3.0. The five steps last passed on 1.1.0, on 2026-12-30
+
+Checked live before the release:
+
+- `keryx lab` on two Macs with Apple silicon and on a Linux server, on the Macs with OrbStack.
+- `/goal --flow` with a model of 4 billion parameters on a CPU: six small tasks in about 47 minutes, going on after a `kill -9` and a second stop.
+- The folio fix in debug builds of Keryx Desktop on macOS 26.5.1.
+
+Not checked at the release:
+
+- `keryx lab` with Docker Desktop, and the isolation of IPv6 and UDP port 443 on a Mac.
+- The folio fix on other macOS versions.
+
 ### Added
 
 - The agent has an `edit_file` tool: it replaces an old text with a new text in one file, without line numbers. Small models get this right far more often than a diff. It is approved, shown and limited exactly as `apply_patch`, and a session without `apply_patch` does not have it.
