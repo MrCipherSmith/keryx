@@ -9659,6 +9659,8 @@ A working environment without internet on your computer: keryx, a copy of the
 project and a local model in an isolated Docker network. Use it to try how
 keryx works in a closed corporate network, or to let an agent work on code that
 must not leave the computer.
+[Work without internet](guides/work-without-internet.md) goes through it step by
+step.
 
 ```bash
 keryx lab up [--project <dir>] [--model <id>] [--model-on container|host] [--with-deps] [--name <name>] [--yes]

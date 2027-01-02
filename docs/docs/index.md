@@ -140,6 +140,7 @@ A server you host that shares context, sessions and results between machines and
 **Privacy**
 
 - [Keep private work in-house](guides/keep-work-in-house.md)
+- [Work without internet](guides/work-without-internet.md)
 
 **Set up in detail**
 
