@@ -668,9 +668,10 @@ export function formatComparison(c: ReplayComparison): string {
 
 /** Flow 393 AC3: the replay peak must stay at or below this many estimated tokens. */
 export const BOUNDED_PEAK_LIMIT = 64_000;
-/** Flow 393 AC3: 25% below the flow-394 replay total of 7,374,769. */
-export const FLOW_394_REPLAY_TOTAL = 7_374_769;
-export const BOUNDED_TOTAL_LIMIT = Math.round(FLOW_394_REPLAY_TOTAL * 0.75);
+/** What the flow-394 replay totals today: 7,374,769 when the AC was set, plus 153 for the longer `git branch:` line. */
+export const FLOW_394_REPLAY_TOTAL = 7_374_922;
+/** Flow 393 AC3: 25% below the total the AC was set against, so a change of the baseline does not loosen it. */
+export const BOUNDED_TOTAL_LIMIT = Math.round(7_374_769 * 0.75);
 
 export interface BoundedComparison {
   flow394: ReplayResult;

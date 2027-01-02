@@ -85,7 +85,7 @@ describe("flow 393 AC3: replay of the bounded request", () => {
   test("the flow 394 baseline is still what the AC measured against", async () => {
     const { flow394 } = await bounded();
     expect(flow394.totalEstimate).toBe(FLOW_394_REPLAY_TOTAL);
-    expect(flow394.peakEstimate).toBe(96_783);
+    expect(flow394.peakEstimate).toBe(96_785);
   });
 
   test("peak per-request input is at most 64,000 estimated tokens", async () => {
