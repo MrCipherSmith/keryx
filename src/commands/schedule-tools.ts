@@ -576,7 +576,9 @@ export function scheduleTools(binding: ScheduleToolBinding): InteractiveTool[] {
       if ("error" in cadence) return refused(cadence.error);
       const draft = { ...request, cadence: cadence.cadence };
       // What keryx would refuse is told now, but the form still opens: the operator may choose another model or account there.
-      const checked = await (stored ? draftScheduleEdit(request.name, draft, draftContext) : draftSchedule(draft, draftContext));
+      // No card is shown here, so the form does not wait for GitHub to name the account.
+      const checkContext: DraftContext = { ...draftContext, checkOnly: true };
+      const checked = await (stored ? draftScheduleEdit(request.name, draft, checkContext) : draftSchedule(draft, checkContext));
       if (!(await openEditor({ project: binding.projectRoot, request: draft, ...(stored ? { replaces: request.name } : {}) }))) {
         return refused("the app could not open the editor for this chat. Nothing was stored");
       }
