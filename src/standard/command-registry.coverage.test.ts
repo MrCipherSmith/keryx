@@ -69,6 +69,11 @@ const EXCLUSIONS: ReadonlyArray<{ verb: string; reason: string }> = [
       "rewrites three files in the Part 1 materials catalog from the repository itself and runs a script and archive tools (flow 404); a scheduled maintenance job for the operator, not an operation an agent calls for a result",
   },
   {
+    verb: "lab",
+    reason:
+      "starts containers, downloads models and brings an agent's work out of an environment without internet; the verbs that open a way in or out refuse an agent, so the family stays with the operator at a terminal",
+  },
+  {
     verb: "worktree",
     reason:
       "creates and removes git worktrees and branches, copies .env secrets between checkouts and moves memory entries into the user area; an operator lifecycle action on the machine, not a callable operation for an agent",

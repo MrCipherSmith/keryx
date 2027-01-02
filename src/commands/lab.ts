@@ -1,0 +1,607 @@
+// `keryx lab` — a working environment without internet in Docker, with a local model
+// (docs/requirements/keryx-closed-network/lab-specification.md).
+//
+// This file reads the arguments, asks the operator and puts the steps in order. What the steps do is in `src/lab/`.
+
+import { createInterface } from "node:readline/promises";
+import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync } from "node:fs";
+import { totalmem } from "node:os";
+import path from "node:path";
+import { optionValue, rejectUnknownFlags } from "../lib/args";
+import { terminalSafe } from "../lib/terminal-safe";
+import { isAutonomousEnv } from "../review/run-profile";
+import { formatReport, runCheck, waitForModel, type LabReport } from "../lab/check";
+import { Docker, LAB_UID, NO_PROXY_ENV, hardening, labNames, labels, lastLines, type EngineInfo } from "../lab/docker";
+import { ENGINE_IMAGE, ENGINE_IMAGE_BYTES, ENGINE_MAC, MODEL_PORT, newModelKey, promptCacheMib, startModelContainer } from "../lab/engine";
+import { LAB_EXIT, LabError } from "../lab/errors";
+import { hostEngineReady, hostVariantProblem, relayLog, runRelay, startRelayProcess, stopRelay, unpackHostEngine } from "../lab/host-engine";
+import { buildImage, describeImage, hasImage, labAsset, type LabImage } from "../lab/image";
+import { addLocalModel, download, gigabytes, listModels, MIN_CONTEXT, modelMemory, parseCatalog, requireSpace, sha256File, type LabModel } from "../lab/models";
+import { startGate } from "../lab/mux";
+import { Git, importProject, landWork, readProject, readWork, summarizeWork, takeWork } from "../lab/project";
+import { LAB_NAME, LabStore, type LabState } from "../lab/state";
+
+const USAGE = `Usage:
+  keryx lab up [--project <dir>] [--model <id>] [--model-on container|host] [--name <name>] [--yes]
+  keryx lab pull <id> | --file <path.gguf>
+  keryx lab models [--json]
+  keryx lab shell [--name <name>]
+  keryx lab check [--name <name>] [--json]
+  keryx lab changes [--name <name>]
+  keryx lab down [--name <name>] [--delete-work] [--delete-models]`;
+
+const GB = 1_000_000_000;
+/** Memory the keryx container and Docker itself need beside the model. */
+const LAB_MEMORY = 2 * GB;
+/** Memory left to macOS and the operator's programs when the model runs on the Mac. */
+const MAC_MEMORY = 2 * GB;
+
+/** Seams for tests. Production passes none. */
+export interface LabDeps {
+  readonly docker?: Docker;
+  readonly git?: Git;
+  readonly dataDir?: string;
+  readonly catalogFile?: string;
+  readonly engineImage?: string;
+  readonly image?: LabImage;
+  readonly cwd?: string;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly isTerminal?: boolean;
+  readonly ask?: (question: string) => Promise<string>;
+}
+
+interface Context {
+  readonly docker: Docker;
+  readonly git: Git;
+  readonly store: LabStore;
+  readonly catalog: readonly LabModel[];
+  readonly cwd: string;
+  readonly deps: LabDeps;
+  ask(question: string): Promise<string>;
+  confirm(question: string): Promise<boolean>;
+}
+
+/** Why this process may not start, feed or empty a lab, or undefined. An agent would otherwise open the way out itself. */
+export function operatorRefusal(verb: string, env: Readonly<Record<string, string | undefined>>, isTerminal: boolean): string | undefined {
+  if (env["KERYX_TOOL_CALL"] === "1" || env["KERYX_UNATTENDED"] === "1" || isAutonomousEnv(env)) {
+    return `\`keryx lab ${verb}\` is for a person: an agent cannot run it. Run it in your own terminal.`;
+  }
+  return isTerminal ? undefined : `\`keryx lab ${verb}\` needs a terminal on stdin and stdout (\`--yes\` does not replace it).`;
+}
+
+async function ttyAsk(question: string): Promise<string> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try { return await rl.question(question); } finally { rl.close(); }
+}
+
+const say = (line = ""): void => console.log(line);
+const safe = (text: string): string => terminalSafe(text).text;
+
+function takeFlag(args: string[], flag: string): boolean { return args.includes(flag); }
+
+/** `--name`, or a name made from the project folder. */
+function labName(args: string[], project: string): string {
+  const given = optionValue(args, "--name");
+  const name = given ?? (path.basename(project).toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 30).replace(/^-+|-+$/g, "") || "lab");
+  if (!LAB_NAME.test(name)) throw new LabError(`The name ${JSON.stringify(name)} does not fit: use small letters, digits and dashes, up to 30.`);
+  return name;
+}
+
+async function projectDir(context: Context, args: string[]): Promise<string> {
+  const dir = path.resolve(context.cwd, optionValue(args, "--project") ?? ".");
+  const top = await context.git.raw(["-C", dir, "rev-parse", "--show-toplevel"]);
+  return top.code === 0 ? top.stdout.replace(/\n$/, "") : dir;
+}
+
+async function existingLab(context: Context, args: string[]): Promise<LabState> {
+  const name = labName(args, await projectDir(context, args));
+  const state = context.store.read(name);
+  if (state !== undefined) return state;
+  const names = context.store.names();
+  throw new LabError(`There is no lab named ${name}.${names.length === 0 ? " Start one with `keryx lab up`." : ` Use --name with one of: ${names.join(", ")}.`}`);
+}
+
+async function requireRunning(context: Context, name: string): Promise<void> {
+  if ((await context.docker.containers({ name, role: "keryx", running: true })).length === 0) throw new LabError(`The lab ${name} is not running. Start it with \`keryx lab up\`.`);
+}
+
+/** Memory a model may take, for each place it can run in. */
+export function memoryBudget(modelOn: "container" | "host", engine: Pick<EngineInfo, "memoryBytes">, total: number): number {
+  // Docker on a Mac is a virtual machine with its own memory, which the model outside it cannot use.
+  return modelOn === "host" ? total - engine.memoryBytes - MAC_MEMORY : engine.memoryBytes - LAB_MEMORY;
+}
+
+function modelLine(model: LabModel): string {
+  const notes = [model.license, model.installed ? "downloaded" : undefined, model.fits === false ? "needs more memory than there is" : undefined].filter((note) => note !== undefined);
+  return `${model.id.padEnd(24)} ${gigabytes(model.sizeBytes).padStart(8)} file ${gigabytes(modelMemory(model)).padStart(8)} memory  ${notes.join(", ")}`;
+}
+
+function findModel(models: readonly LabModel[], id: string): LabModel {
+  const found = models.find((model) => model.id === id);
+  if (found === undefined) throw new LabError(`There is no model ${JSON.stringify(id)}. Known: ${models.map((model) => model.id).join(", ")}.`);
+  return found;
+}
+
+async function chooseModel(context: Context, args: string[], modelOn: "container" | "host", engine: EngineInfo, previous: string | undefined): Promise<LabModel> {
+  const budget = memoryBudget(modelOn, engine, totalmem());
+  const models = listModels(context.catalog, context.store, budget).filter((model) => modelOn === "container" || model.source === "catalog");
+  const asked = optionValue(args, "--model");
+  if (asked !== undefined) {
+    if (modelOn === "host" && asked.startsWith("local:")) throw new LabError("A model from your own file runs only in a container: add `--model-on container`.");
+    const model = findModel(models, asked);
+    if (!model.fits) throw new LabError(`${model.id} needs about ${gigabytes(modelMemory(model))} of memory, and ${gigabytes(Math.max(0, budget))} is left for a model ${modelOn === "host" ? `on this Mac beside Docker (${gigabytes(engine.memoryBytes)})` : `in Docker (${gigabytes(engine.memoryBytes)} in all)`}.`);
+    return model;
+  }
+  const fitting = models.filter((model) => model.fits);
+  if (fitting.length === 0) throw new LabError(`No model of the list fits: ${gigabytes(Math.max(0, budget))} of memory is left for it. Docker has ${gigabytes(engine.memoryBytes)}.`);
+  if (takeFlag(args, "--yes")) return fitting.find((model) => model.id === previous) ?? fitting.find((model) => model.installed) ?? fitting[0]!;
+  say("Models that fit in memory:");
+  fitting.forEach((model, index) => say(`  ${index + 1}. ${modelLine(model)}`));
+  const standard = Math.max(0, fitting.findIndex((model) => model.id === previous));
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const answer = (await context.ask(`Model [${standard + 1}]: `)).trim();
+    const picked = answer === "" ? fitting[standard] : fitting[Number(answer) - 1] ?? fitting.find((model) => model.id === answer);
+    if (picked !== undefined) return picked;
+    say("Type a number from the list.");
+  }
+  throw new LabError("No model was chosen.", LAB_EXIT.refused);
+}
+
+/** Run `work` while no keryx container of any lab runs: a download needs internet, and the two never overlap. */
+async function withLabsStopped(context: Context, work: () => Promise<void>): Promise<void> {
+  const running = await context.docker.containers({ role: "keryx", running: true });
+  if (running.length > 0) {
+    if (!(await context.confirm("A lab is running. It stops during the download, and open shells in it close. Continue?"))) throw new LabError("Nothing was downloaded.", LAB_EXIT.refused);
+    await context.docker.ok(["stop", "--time", "5", ...running]);
+  }
+  try {
+    await work();
+  } finally {
+    if (running.length > 0) await context.docker.ok(["start", ...running]);
+  }
+}
+
+async function ensureImage(context: Context, image: LabImage): Promise<void> {
+  if (!(await hasImage(context.docker, image.tag))) await buildImage(context.docker, image);
+}
+
+interface Missing {
+  readonly lines: string[];
+  readonly model: boolean;
+  readonly keryxImage: boolean;
+  readonly engineImage: boolean;
+  readonly macEngine: boolean;
+}
+
+async function missingParts(context: Context, image: LabImage, model: LabModel, modelOn: "container" | "host"): Promise<Missing> {
+  const engineImage = context.deps.engineImage ?? ENGINE_IMAGE;
+  const missing = {
+    model: !model.installed,
+    keryxImage: !(await hasImage(context.docker, image.tag)),
+    engineImage: modelOn === "container" && !(await hasImage(context.docker, engineImage)),
+    macEngine: modelOn === "host" && !hostEngineReady(context.store),
+  };
+  return {
+    ...missing,
+    lines: [
+      ...(missing.keryxImage ? ["  the keryx image, built here from Debian, Bun and npm packages: about 300 MB from docker.io, deb.debian.org, registry.npmjs.org"] : []),
+      ...(missing.engineImage ? [`  llama.cpp: ${gigabytes(ENGINE_IMAGE_BYTES)} from ${engineImage.split("@")[0]}`] : []),
+      ...(missing.macEngine ? [`  llama.cpp for macOS: ${gigabytes(ENGINE_MAC.sizeBytes)} from ${ENGINE_MAC.url}`] : []),
+      ...(missing.model ? [`  the model ${model.id}: ${gigabytes(model.sizeBytes)}, ${model.license}, from ${model.url}`] : []),
+    ],
+  };
+}
+
+async function fetchParts(context: Context, image: LabImage, model: LabModel, missing: Missing): Promise<void> {
+  const { docker, store } = context;
+  if (missing.model) requireSpace(store.dir("models"), model.sizeBytes, `the model ${model.id}`);
+  await withLabsStopped(context, async () => {
+    if (missing.keryxImage) await ensureImage(context, image);
+    if (missing.engineImage) {
+      const pulled = await docker.raw(["pull", context.deps.engineImage ?? ENGINE_IMAGE], { inherit: true });
+      if (pulled.code !== 0) throw new LabError("The llama.cpp image was not downloaded; Docker says why above.", LAB_EXIT.checkFailed);
+    }
+    if (missing.macEngine) {
+      const archive = path.join(store.dir("engine"), `${ENGINE_MAC.sha256}.tar.gz`);
+      await download(docker, store, image.tag, ENGINE_MAC, archive);
+      try { await unpackHostEngine(store, archive); } finally { rmSync(archive, { force: true }); }
+    }
+    if (missing.model) await download(docker, store, image.tag, { label: model.id, url: model.url!, sizeBytes: model.sizeBytes, sha256: model.sha256 }, store.modelFile(model.sha256));
+  });
+}
+
+/** Files keryx reads inside the lab: the model as the only provider. The operator's own settings are not copied. */
+async function seedHome(context: Context, image: string, name: string, state: LabState, key: string): Promise<void> {
+  const provider = {
+    name: "lab", label: "Lab model", baseUrl: `http://model:${MODEL_PORT}`, apiKey: key, requiresApiKey: false, models: [state.model.id],
+  };
+  const input = JSON.stringify({ providers: { schemaVersion: 1, providers: { lab: provider } }, config: { provider: "lab", model: state.model.id } });
+  // What the operator set inside the lab stays; only the provider and the model follow `lab up`.
+  const script = `
+const fs = require("node:fs");
+process.umask(0o077);
+const dir = process.env.HOME + "/.local/share/keryx";
+fs.mkdirSync(dir, { recursive: true });
+const input = JSON.parse(fs.readFileSync(0, "utf8"));
+let config = {};
+try { config = JSON.parse(fs.readFileSync(dir + "/auth.json", "utf8")); } catch {}
+fs.writeFileSync(dir + "/llm-providers.json", JSON.stringify(input.providers));
+fs.writeFileSync(dir + "/auth.json", JSON.stringify({ ...config, ...input.config }));
+`;
+  await context.docker.ok([
+    "run", "--rm", "-i", "--network", "none", ...hardening({ user: `${LAB_UID}:${LAB_UID}`, memoryBytes: 256 * 1024 * 1024 }), ...NO_PROXY_ENV, ...labels(name, "setup"),
+    "-v", `${labNames(name).home}:/home/lab`, image, "bun", "--no-env-file", "-e", script,
+  ], { stdin: input }, "Writing the lab settings");
+}
+
+async function startKeryx(context: Context, image: string, name: string, engine: EngineInfo): Promise<void> {
+  const names = labNames(name);
+  await context.docker.ok([
+    "run", "--detach", "--name", names.keryx, "--hostname", "keryx-lab", ...labels(name, "keryx"),
+    "--network", names.network,
+    ...hardening({ user: `${LAB_UID}:${LAB_UID}`, memoryBytes: Math.max(LAB_MEMORY, Math.round(engine.memoryBytes / 2)), pids: 1024, tmpBytes: 1024 ** 3 }), ...NO_PROXY_ENV,
+    "-v", `${names.work}:/work`, "-v", `${names.home}:/home/lab`, "-w", "/work/project", image,
+  ], {}, "Starting keryx");
+}
+
+async function stopLab(context: Context, name: string): Promise<void> {
+  await stopRelay(context.store, name);
+  await context.docker.removeContainers(name);
+}
+
+/** keryx in the lab starts on the lab's model, whatever it would pick by itself. */
+const MODEL_ARGS = (state: LabState): string[] => ["--provider", "lab", "--model", state.model.id];
+
+/** One turn of the agent in the lab: the model must use a tool of keryx and finish. */
+async function agentTurn(context: Context, state: LabState): Promise<void> {
+  const { name } = state;
+  const events = "/tmp/lab-first-turn.jsonl";
+  const out = await context.docker.raw([
+    "exec", labNames(name).keryx, "keryx", "shell", ...MODEL_ARGS(state), "--events-file", events,
+    "--print", "List the files in the current directory with a tool. Then answer with the name of one of them.",
+  ], { timeoutMs: 30 * 60_000 });
+  const log = await context.docker.raw(["exec", labNames(name).keryx, "cat", events]);
+  if (out.code !== 0 || !/"(type|kind)"\s*:\s*"tool/.test(log.stdout)) {
+    throw new LabError(`The model did not finish a first task with a tool in keryx. Try another model. ${safe(lastLines(out.stderr || out.stdout))}`, LAB_EXIT.checkFailed);
+  }
+}
+
+async function openShell(context: Context, state: LabState): Promise<void> {
+  await context.docker.raw([
+    "exec", "-it", "-e", `TERM=${process.env.TERM ?? "xterm-256color"}`, "-e", `COLORTERM=${process.env.COLORTERM ?? ""}`, labNames(state.name).keryx, "keryx", "shell", ...MODEL_ARGS(state),
+  ], { inherit: true });
+}
+
+async function up(context: Context, args: string[]): Promise<number> {
+  rejectUnknownFlags(args, ["--project", "--model", "--model-on", "--name", "--yes"], "lab up", { valueFlags: ["--project", "--model", "--model-on", "--name"] });
+  const { docker, git, store } = context;
+  const where = optionValue(args, "--model-on");
+  if (where !== undefined && where !== "container" && where !== "host") throw new LabError("`--model-on` takes container or host.");
+  if (where === "host") {
+    const problem = hostVariantProblem();
+    if (problem !== undefined) throw new LabError(problem);
+  }
+  const modelOn = where ?? (hostVariantProblem() === undefined ? "host" : "container");
+  const project = await readProject(git, path.resolve(context.cwd, optionValue(args, "--project") ?? "."));
+  const name = labName(args, project.root);
+  const before = store.read(name);
+  if (before !== undefined && before.project !== project.root) throw new LabError(`The lab ${name} belongs to ${before.project}. Choose another name with --name.`);
+  const engine = await docker.engine();
+  if ((await docker.containers({ name, role: "keryx", running: true })).length > 0) {
+    throw new LabError(`The lab ${name} is running. Open it with \`keryx lab shell\`, or stop it with \`keryx lab down\` first.`);
+  }
+  const image = context.deps.image ?? describeImage();
+  say(`Project: ${project.root}`);
+  say(`Docker:  ${engine.platform}, Engine ${engine.version}, ${gigabytes(engine.memoryBytes)} of memory`);
+  say(modelOn === "host" ? "Model:   on this Mac with its GPU, in a sandbox without internet" : "Model:   in a container, on the CPU");
+
+  const model = await chooseModel(context, args, modelOn, engine, before?.model.id);
+  const missing = await missingParts(context, image, model, modelOn);
+  say();
+  if (missing.lines.length > 0) {
+    say("To download. Your project takes no part in it:");
+    missing.lines.forEach((line) => say(line));
+  }
+  say("The isolation check calls 1.1.1.1 and example.com for a few seconds from an ordinary container, without project data.");
+  if (!takeFlag(args, "--yes") && !(await context.confirm("Continue?"))) return LAB_EXIT.refused;
+  if (missing.lines.length > 0) await fetchParts(context, image, model, missing);
+
+  // What an interrupted start left behind.
+  await stopLab(context, name);
+  const names = labNames(name);
+  const fresh = await docker.createVolume(name, names.work);
+  await docker.createVolume(name, names.home);
+  if (fresh) {
+    try {
+      await importProject(docker, git, image.tag, name, project);
+    } catch (error) {
+      await docker.raw(["volume", "rm", names.work]);
+      throw error;
+    }
+    if (project.uncommitted > 0) say(`Uncommitted changes (${project.uncommitted}) are not in the lab: it has the last commit.`);
+    if (!project.metaproject && existsSync(path.join(project.root, ".metaproject"))) say("The .metaproject folder is not in git, so the lab has no wiki, memory or graph of this project. Run `keryx init` in the lab if you need them.");
+    if (project.submodules) say("Submodules are not in the lab: only the project itself is copied.");
+  } else if (before === undefined) {
+    throw new LabError(`There is a copy of a project in the Docker volume ${names.work}, and keryx has no record of it. Delete it with \`keryx lab down --name ${name} --delete-work\`, or use another --name.`);
+  } else {
+    say(`The lab goes on with its copy of the project, made from ${before.base.slice(0, 12)}${before.base === project.head ? "" : ` (the project is at ${project.head.slice(0, 12)} now)`}.`);
+  }
+  const state: LabState = {
+    schemaVersion: 1, name, project: project.root, base: fresh ? project.head : before!.base,
+    ...(fresh || before?.taken === undefined ? {} : { taken: before.taken }),
+    model: { id: model.id, sha256: model.sha256, contextTokens: model.contextTokens ?? MIN_CONTEXT }, modelOn,
+    cacheMib: promptCacheMib(memoryBudget(modelOn, engine, totalmem()), modelMemory(model)),
+  };
+  store.write(state);
+
+  try {
+    await docker.createNetwork(name);
+    const key = newModelKey(store, name);
+    await seedHome(context, image.tag, name, state, key);
+    say("Starting the lab without internet ...");
+    await startKeryx(context, image.tag, name, engine);
+    if (modelOn === "host") startRelayProcess(store, name);
+    else await startModelContainer(docker, store, { name, model, contextTokens: state.model.contextTokens, cacheMib: state.cacheMib, cpus: engine.cpus, ...(context.deps.engineImage === undefined ? {} : { image: context.deps.engineImage }) });
+    await waitForModel(docker, name, 6 * 60_000, () => modelTrouble(context, state));
+    say("Checking the isolation and the model ...");
+    const report = await runCheck(docker, store, state, image.tag, engine);
+    formatReport(report).forEach((line) => say(line));
+    if (report.result !== "ok") throw new LabError("The lab did not pass its check and was stopped.", LAB_EXIT.checkFailed);
+    if (modelOn === "host") {
+      say("Giving the agent a first task ...");
+      await agentTurn(context, state);
+    } else {
+      // Measured on 4 cores: the first request of keryx, about 15 thousand tokens, took six minutes to read.
+      say("On the CPU the first answer in keryx takes minutes: the model reads about 15 thousand tokens before it.");
+    }
+  } catch (error) {
+    await stopLab(context, name);
+    throw error;
+  }
+  say();
+  say("The lab is ready. Opening keryx shell in it.");
+  await openShell(context, state);
+  say();
+  say(`The lab goes on running. \`keryx lab shell\` opens it again, \`keryx lab changes\` brings the work to the branch lab/${name}, \`keryx lab down\` stops it.`);
+  return LAB_EXIT.ok;
+}
+
+/** What went wrong with the model, or undefined while it is still starting. */
+async function modelTrouble(context: Context, state: LabState): Promise<string | undefined> {
+  if (state.modelOn === "host") {
+    const log = relayLog(context.store, state.name);
+    const text = existsSync(log) ? readFileSync(log, "utf8") : "";
+    const end = text.split("\n").find((line) => line.startsWith("keryx lab relay:") && !line.includes(": ready"));
+    return end === undefined ? undefined : `${safe(end)}. Log: ${log}. Without the GPU: \`keryx lab up --model-on container\`.`;
+  }
+  const model = labNames(state.name).model;
+  const running = await context.docker.raw(["inspect", "--format", "{{.State.Running}}", model]);
+  if (running.stdout.trim() === "true") return undefined;
+  const logs = await context.docker.raw(["logs", "--tail", "5", model]);
+  return `The model stopped: ${safe(lastLines(logs.stderr, 5))}`;
+}
+
+async function pull(context: Context, args: string[]): Promise<number> {
+  rejectUnknownFlags(args, ["--file"], "lab pull", { valueFlags: ["--file"] });
+  const file = optionValue(args, "--file");
+  const ids = args.filter((arg, index) => !arg.startsWith("--") && args[index - 1] !== "--file");
+  if ((file === undefined) === (ids.length !== 1) || (file !== undefined && ids.length > 0)) throw new LabError("Usage: keryx lab pull <id> | --file <path.gguf>");
+  if (file !== undefined) {
+    const full = path.resolve(context.cwd, file);
+    const stat = statSync(full, { throwIfNoEntry: false });
+    if (stat === undefined || !stat.isFile()) throw new LabError(`There is no file ${full}.`);
+    if (readHead(full) !== "GGUF") throw new LabError(`${full} is not a GGUF model.`);
+    const sum = await sha256File(full);
+    say(`${full}\n  ${gigabytes(stat.size)}, SHA-256 ${sum}`);
+    say("keryx does not know this file. Compare the sum with the one its author published.");
+    if (!(await context.confirm("Add this model?"))) return LAB_EXIT.refused;
+    const added = addLocalModel(context.store, full, sum, stat.size);
+    say(`Added as ${added.id}. Use it with \`keryx lab up --model ${added.id} --model-on container\`.`);
+    return LAB_EXIT.ok;
+  }
+  const model = findModel(listModels(context.catalog, context.store), ids[0]!);
+  if (model.installed) { say(`${model.id} is already here.`); return LAB_EXIT.ok; }
+  await context.docker.engine();
+  const image = context.deps.image ?? describeImage();
+  const all = await missingParts(context, image, model, "container");
+  const missing: Missing = { ...all, engineImage: false, lines: all.lines.filter((line) => !line.startsWith("  llama.cpp")) };
+  say("To download:");
+  missing.lines.forEach((line) => say(line));
+  if (!(await context.confirm("Continue?"))) return LAB_EXIT.refused;
+  await fetchParts(context, image, model, missing);
+  say(`${model.id} is ready. Use it with \`keryx lab up --model ${model.id}\`.`);
+  return LAB_EXIT.ok;
+}
+
+function readHead(file: string): string {
+  const bytes = Buffer.alloc(4);
+  const fd = openSync(file, "r");
+  try { readSync(fd, bytes, 0, 4, 0); } finally { closeSync(fd); }
+  return bytes.toString("latin1");
+}
+
+async function models(context: Context, args: string[]): Promise<number> {
+  rejectUnknownFlags(args, ["--json"], "lab models");
+  // Without Docker the list still prints; it only cannot say what fits.
+  const engine = await context.docker.engine().catch(() => undefined);
+  const budget = engine === undefined ? undefined : Math.max(memoryBudget("container", engine, totalmem()), hostVariantProblem() === undefined ? memoryBudget("host", engine, totalmem()) : 0);
+  const list = listModels(context.catalog, context.store, budget);
+  if (takeFlag(args, "--json")) say(JSON.stringify({ schemaVersion: 1, models: list }, null, 2));
+  else list.forEach((model) => say(modelLine(model)));
+  return LAB_EXIT.ok;
+}
+
+async function shell(context: Context, args: string[]): Promise<number> {
+  rejectUnknownFlags(args, ["--name", "--project"], "lab shell", { valueFlags: ["--name", "--project"] });
+  const state = await existingLab(context, args);
+  await requireRunning(context, state.name);
+  await openShell(context, state);
+  return LAB_EXIT.ok;
+}
+
+async function check(context: Context, args: string[]): Promise<number> {
+  rejectUnknownFlags(args, ["--name", "--project", "--json"], "lab check", { valueFlags: ["--name", "--project"] });
+  const state = await existingLab(context, args);
+  const engine = await context.docker.engine();
+  await requireRunning(context, state.name);
+  const image = context.deps.image ?? describeImage();
+  if (!(await hasImage(context.docker, image.tag))) throw new LabError("keryx has changed since this lab started. Run `keryx lab down` and `keryx lab up`.");
+  const { docker: _docker, ...report }: LabReport & { docker: string } = await runCheck(context.docker, context.store, state, image.tag, engine);
+  if (takeFlag(args, "--json")) say(JSON.stringify(report, null, 2));
+  else {
+    formatReport(report).forEach((line) => say(line));
+    say(report.result === "ok" ? "No problems found." : "Problems found.");
+  }
+  return report.result === "ok" ? LAB_EXIT.ok : LAB_EXIT.checkFailed;
+}
+
+async function changes(context: Context, args: string[]): Promise<number> {
+  rejectUnknownFlags(args, ["--name", "--project"], "lab changes", { valueFlags: ["--name", "--project"] });
+  const { docker, git, store } = context;
+  const state = await existingLab(context, args);
+  await docker.engine();
+  const image = await usableImage(context);
+  const work = await readWork(docker, image, state.name);
+  if (work.uncommitted > 0) say(`The lab has uncommitted changes (${work.uncommitted}). Only commits are taken: ask the agent in the lab to commit them, or commit them in \`keryx lab shell\`.`);
+  if (work.head === state.base) { say("There are no new commits in the lab."); return LAB_EXIT.ok; }
+  const branch = `lab/${state.name}`;
+  const checked = await takeWork(docker, git, image, state.name);
+  try {
+    const old = await git.raw(["-C", state.project, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
+    const oldHead = old.code === 0 ? old.stdout.trim() : undefined;
+    if (oldHead === checked.head) { say(`The branch ${branch} already has this work.`); return LAB_EXIT.ok; }
+    if (oldHead !== undefined && !(await context.confirm(`The branch ${branch} exists (${oldHead.slice(0, 12)}). Write over it?`))) return LAB_EXIT.refused;
+    await landWork(git, state.project, checked, branch, oldHead !== undefined);
+    store.write({ ...state, taken: checked.head });
+    const summary = await summarizeWork(git, checked, state.base);
+    say(`The work is in the branch ${branch} (${checked.head.slice(0, 12)}): ${summary.files} changed files. Your folder and current branch did not change.`);
+    say("An agent wrote this code. Read it before you switch to the branch or run anything in it:");
+    say(`  git diff ${state.base.slice(0, 12)}...${branch}`);
+    if (summary.runnable.length > 0) {
+      say("These files can run by themselves, or are read as settings by your tools:");
+      summary.runnable.slice(0, 50).forEach((file) => say(`  ${safe(file)}`));
+      if (summary.runnable.length > 50) say(`  and ${summary.runnable.length - 50} more`);
+    }
+    return LAB_EXIT.ok;
+  } finally {
+    checked.dispose();
+  }
+}
+
+/** The image to read the copy with. The current one, or the one the lab was made with when keryx has changed since. */
+async function usableImage(context: Context): Promise<string> {
+  const image = context.deps.image ?? describeImage();
+  if (await hasImage(context.docker, image.tag)) return image.tag;
+  const any = (await context.docker.ok(["images", "--quiet", "--filter", "label=dev.keryx.lab.image=1"])).split("\n")[0]?.trim();
+  if (any === undefined || any === "") throw new LabError("The keryx image is gone. Run `keryx lab up` once to build it again.");
+  return any;
+}
+
+async function down(context: Context, args: string[]): Promise<number> {
+  rejectUnknownFlags(args, ["--name", "--project", "--delete-work", "--delete-models"], "lab down", { valueFlags: ["--name", "--project"] });
+  const { docker, store } = context;
+  const name = labName(args, await projectDir(context, args));
+  const state = store.read(name);
+  await docker.engine();
+  const names = labNames(name);
+  const volumes = (await docker.ok(["volume", "ls", "--quiet", "--filter", `label=dev.keryx.lab=${name}`])).split("\n").map((line) => line.trim()).filter((line) => line !== "");
+  const containers = await docker.containers({ name });
+  if (state === undefined && volumes.length === 0 && containers.length === 0 && !takeFlag(args, "--delete-models")) {
+    const known = store.names();
+    throw new LabError(`There is no lab named ${name}.${known.length === 0 ? "" : ` Use --name with one of: ${known.join(", ")}.`}`);
+  }
+  await stopLab(context, name);
+  await docker.raw(["network", "rm", names.network]);
+  if (takeFlag(args, "--delete-work") && volumes.length > 0) {
+    const lost = state === undefined ? "a copy keryx has no record of" : await untakenWork(context, state);
+    const question = lost === undefined ? `Delete the copy of the project in the lab ${name}?` : `The lab ${name} holds work that is not in your project: ${lost}. Delete it for good?`;
+    if (!(await context.confirm(question))) return LAB_EXIT.refused;
+    await docker.ok(["volume", "rm", ...volumes]);
+    store.remove(name);
+    say(`The lab ${name} and its copy of the project are deleted.`);
+  } else {
+    say(`The lab ${name} is stopped. Its copy of the project and the models stay.`);
+  }
+  if (takeFlag(args, "--delete-models")) return await deleteModels(context);
+  return LAB_EXIT.ok;
+}
+
+async function untakenWork(context: Context, state: LabState): Promise<string | undefined> {
+  try {
+    const work = await readWork(context.docker, await usableImage(context), state.name);
+    const commits = work.head !== state.base && work.head !== state.taken;
+    if (!commits && work.uncommitted === 0) return undefined;
+    return [commits ? "commits" : undefined, work.uncommitted > 0 ? `${work.uncommitted} uncommitted changes` : undefined].filter((part) => part !== undefined).join(" and ");
+  } catch {
+    return "its state could not be read";
+  }
+}
+
+async function deleteModels(context: Context): Promise<number> {
+  const { docker, store } = context;
+  if ((await docker.containers({ running: true })).length > 0) throw new LabError("Another lab is running and uses a model. Stop it first.");
+  const dir = store.dir("models");
+  const files = readdirSync(dir).filter((file) => file.endsWith(".gguf"));
+  const size = files.reduce((sum, file) => sum + statSync(path.join(dir, file)).size, 0);
+  if (files.length === 0) { say("There are no downloaded models."); return LAB_EXIT.ok; }
+  if (!(await context.confirm(`Delete ${files.length} downloaded models, ${gigabytes(size)}?`))) return LAB_EXIT.refused;
+  for (const part of ["models", "incoming"]) rmSync(store.dir(part), { recursive: true, force: true });
+  say("The models are deleted.");
+  return LAB_EXIT.ok;
+}
+
+/** The two halves of `model-gate`. keryx starts them itself. */
+async function gate(): Promise<number> {
+  const started = await startGate({ port: MODEL_PORT, host: "0.0.0.0", input: process.stdin, output: process.stdout });
+  await started.closed;
+  return LAB_EXIT.ok;
+}
+
+async function relay(context: Context, args: string[]): Promise<number> {
+  rejectUnknownFlags(args, ["--name"], "lab relay", { valueFlags: ["--name"] });
+  const state = context.store.read(optionValue(args, "--name") ?? "");
+  if (state === undefined || state.modelOn !== "host" || hostVariantProblem() !== undefined) throw new LabError("`keryx lab relay` is started by `keryx lab up` on a Mac.");
+  await runRelay(context.store, state, (context.deps.image ?? describeImage()).tag);
+  return LAB_EXIT.ok;
+}
+
+const OPERATOR_VERBS: Readonly<Record<string, (context: Context, args: string[]) => Promise<number>>> = { up, pull, shell, changes };
+const VERBS: Readonly<Record<string, (context: Context, args: string[]) => Promise<number>>> = { ...OPERATOR_VERBS, models, check, down, relay, gate };
+
+/** Run one `keryx lab` command and return its exit code. */
+export async function runLab(args: string[], deps: LabDeps = {}): Promise<number> {
+  const [verb, ...rest] = args;
+  if (verb === undefined || verb === "--help" || verb === "-h" || verb === "help" || rest.includes("--help") || rest.includes("-h")) {
+    say(USAGE);
+    return verb === undefined ? LAB_EXIT.usage : LAB_EXIT.ok;
+  }
+  try {
+    const run = Object.hasOwn(VERBS, verb) ? VERBS[verb] : undefined;
+    if (run === undefined) throw new LabError(`Unknown command \`keryx lab ${safe(verb)}\`.\n${USAGE}`);
+    if (Object.hasOwn(OPERATOR_VERBS, verb) || (verb === "down" && rest.some((arg) => arg.startsWith("--delete-")))) {
+      const refusal = operatorRefusal(verb, deps.env ?? process.env, deps.isTerminal ?? (process.stdin.isTTY === true && process.stdout.isTTY === true));
+      if (refusal !== undefined) throw new LabError(refusal, LAB_EXIT.refused);
+    }
+    const ask = deps.ask ?? ttyAsk;
+    const context: Context = {
+      docker: deps.docker ?? new Docker(),
+      git: deps.git ?? new Git(),
+      store: new LabStore(deps.dataDir),
+      catalog: verb === "gate" ? [] : parseCatalog(JSON.parse(readFileSync(deps.catalogFile ?? labAsset("models.json"), "utf8"))),
+      cwd: deps.cwd ?? process.cwd(),
+      deps,
+      ask,
+      confirm: async (question) => /^(y|yes|да)$/iu.test((await ask(`${question} [y/N] `)).trim()),
+    };
+    return await run(context, rest);
+  } catch (error) {
+    if (error instanceof LabError) { console.error(`keryx lab: ${error.message}`); return error.exitCode; }
+    // `rejectUnknownFlags` and `optionValue` name the argument they refuse.
+    console.error(`keryx lab: ${error instanceof Error ? error.message : String(error)}`);
+    return LAB_EXIT.usage;
+  }
+}
+
+export async function labCommand(args: string[]): Promise<void> {
+  process.exitCode = await runLab(args);
+}

@@ -1707,6 +1707,9 @@ export function touchesFolioSharing(raw: string): boolean {
   });
 }
 
+/** `keryx lab` verbs that need a person (`src/commands/lab.ts` refuses them without a terminal). */
+const LAB_OPERATOR_VERBS: ReadonlySet<string> = new Set(["up", "pull", "shell", "changes"]);
+
 /** `keryx review` verbs only the operator takes (their handlers refuse without a terminal). */
 const OPERATOR_REVIEW_VERBS: ReadonlySet<string> = new Set(["waive-mutation", "override-reviewers", "confirm-plan", "decide-premise"]);
 /** `keryx review` verbs whose `--unattended` the handler refuses without a terminal (`plan` hands it to `start`). */
@@ -1900,6 +1903,12 @@ export function touchesOperatorDecision(raw: string): boolean {
       if (lower.includes("limits") && args.slice(assistant + 1).some((w) => ["set", "clear"].includes(w.toLowerCase()) || wordIsOpaque(w))) return true;
       // The switches decide what the assistant may do itself: an agent never flips one unasked.
       if (lower.slice(assistant + 1).includes("answer") || (lower.includes("config") && lower.slice(assistant + 1).some((w) => w.startsWith("switches."))) || (rest[0] !== undefined && wordIsOpaque(rest[0]))) return true;
+    }
+    // `keryx lab`: a lab has no internet because a person set it up so. Starting one, feeding it a model and taking its work out are theirs.
+    const lab = lower.indexOf("lab");
+    if (lab === 0 || (lab > 0 && lower.slice(0, lab).every((w) => w.startsWith("-")))) {
+      const rest = args.slice(lab + 1);
+      if (lower.slice(lab + 1).some((w) => LAB_OPERATOR_VERBS.has(w) || w.startsWith("--delete-")) || (rest[0] !== undefined && wordIsOpaque(rest[0]))) return true;
     }
     const external = lower.indexOf("external");
     if (external >= 0) {
