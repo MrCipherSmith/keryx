@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { NormalizedMessage } from "../harness/provider/types";
 import { compactMessages } from "./compact";
-import { anchorsAnnouncement, isFullAnchorsContent } from "./anchors-announce";
+import { anchorsAnnouncement, consolidateAnchors, isFullAnchorsContent } from "./anchors-announce";
 import { renderAnchorsBlock, type SlateAnchors } from "./slate";
 
 function anchorsWith(touched: string[]): SlateAnchors {
@@ -83,4 +83,20 @@ test("a compaction leaves one consolidated full block and later changes stay del
   touched.push("src/f6.ts");
   const next = anchorsAnnouncement(compacted.context, anchorsWith([...touched]));
   expect(next?.content).toBe("Anchors update:\n+ src/f6.ts");
+});
+
+test("the branch is named as one, and a session saved with the old `tree:` line is still understood", () => {
+  const now = anchorsWith(["a.ts"]);
+  const block = renderAnchorsBlock(now);
+  expect(block).toContain("\ngit branch: main\n");
+  expect(block).not.toContain("tree:");
+  const old: NormalizedMessage[] = [{ role: "user", content: block.replace("git branch: main", "tree: main"), provenance: "project", injected: true }];
+  // Nothing changed, so nothing is announced again.
+  expect(anchorsAnnouncement(old, now)).toBeUndefined();
+  // A switch is told under the new name, over an old block and over an old delta alike.
+  const switched = anchorsAnnouncement(old, { ...now, tree: "lab/demo" });
+  expect(switched?.content).toBe("Anchors update:\ngit branch: lab/demo");
+  old.push({ role: "user", content: "Anchors update:\ntree: lab/demo", provenance: "project", injected: true });
+  expect(anchorsAnnouncement(old, { ...now, tree: "lab/demo" })).toBeUndefined();
+  expect(consolidateAnchors(old)?.content).toContain("\ngit branch: lab/demo\n");
 });

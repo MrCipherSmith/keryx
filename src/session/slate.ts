@@ -651,6 +651,12 @@ export function redactAndBoundTouched(
 }
 
 /**
+ * How the block names `anchors.tree`, the git branch. Not `tree: `, which it was called before: small models read
+ * `tree: lab/demo` as a folder and looked for the project's files in `lab/demo/`.
+ */
+export const BRANCH_LABEL = "git branch";
+
+/**
  * SLATE-2a (Anchors auto-inject, AC4/AC5): render `anchors.root`/`tree`/
  * `runtime`/`touched` as a plain-text block suitable for a harness-written
  * `{role:"user", provenance:"project"}` history message. Bounded via the
@@ -695,7 +701,7 @@ export function renderAnchorsBlock(anchors: SlateAnchors, opts?: { maxTokens?: n
   const maxTokens = opts?.maxTokens ?? DEFAULT_RENDER_MAX_TOKENS;
 
   const rootLine = `root: ${anchors.root}`;
-  const treeLine = anchors.tree !== undefined ? `tree: ${anchors.tree}` : undefined;
+  const treeLine = anchors.tree !== undefined ? `${BRANCH_LABEL}: ${anchors.tree}` : undefined;
   const runtimeLine =
     anchors.runtime !== undefined ? `runtime: ${anchors.runtime.provider}/${anchors.runtime.model}` : undefined;
 
