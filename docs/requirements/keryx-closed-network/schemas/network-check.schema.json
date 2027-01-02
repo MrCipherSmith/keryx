@@ -154,7 +154,11 @@
               "allowed-helper",
               "voice-program",
               "system-browser",
-              "ssh-remote"
+              "ssh-remote",
+              "local-services",
+              "keryx-desktop",
+              "old-gdgraph-copy",
+              "chrome-updater"
             ]
           },
           "detail": {
