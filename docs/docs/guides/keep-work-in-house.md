@@ -53,6 +53,9 @@ Give Ollama a context window of at least 32768 tokens first: see
 
 The graph, wiki, memory, tests, health and security scans need no model at all.
 
+To work with a closed network as well, where nothing can leave the computer, use
+[`keryx lab`](work-without-internet.md).
+
 ## Where to go next
 
 - [Run an agent without giving it your machine](contain-an-agent.md)

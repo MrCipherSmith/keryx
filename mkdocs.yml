@@ -215,6 +215,7 @@ nav:
           - Answer a remote approval: guides/answer-remote-approvals.md
       - Privacy:
           - Keep private work in-house: guides/keep-work-in-house.md
+          - Work without internet: guides/work-without-internet.md
       - Set up in detail:
           - Complete setup guide: complete-setup-and-agent-workflows.md
           - Playbook for an agent that installs keryx: agent-installation-playbook.md

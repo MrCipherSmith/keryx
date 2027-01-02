@@ -1,7 +1,7 @@
 # Спецификация: локальная среда закрытого контура
-Version: 0.7.0
+Version: 0.7.1
 
-Статус: in progress. Сделана первая часть: `up`, `pull`, `models`, `shell`, `check`, `changes`, `down`, `--with-deps`, варианты `container` (CPU) и `host`. Ещё нет: `--mount`, GPU в контейнере, готового образа из релиза, режима `closed` внутри и отдельного руководства. Требования R15 и R16 — в [PRD](prd.md), задачи PR 8 — в [плане](implementation-plan.md).
+Статус: in progress. Сделана первая часть: `up`, `pull`, `models`, `shell`, `check`, `changes`, `down`, `--with-deps`, варианты `container` (CPU) и `host`. Ещё нет: `--mount`, GPU в контейнере, готового образа из релиза и режима `closed` внутри. Требования R15 и R16 — в [PRD](prd.md), задачи PR 8 — в [плане](implementation-plan.md).
 
 ## 1. Назначение
 

@@ -269,7 +269,9 @@ The core sends nothing anywhere. An agent turn sends your prompt and its context
 to the model provider you chose. When an OpenRouter credential is present, some
 review helpers also use Jev, an external service. `keryx external off` blocks it
 and a list of other providers you can edit. See
-[Keep private work in-house](docs/docs/guides/keep-work-in-house.md).
+[Keep private work in-house](docs/docs/guides/keep-work-in-house.md). `keryx lab up` goes
+further: an agent, a copy of the project and a local model in a Docker network
+without internet. See [Work without internet](docs/docs/guides/work-without-internet.md).
 
 ## Team Hub
 
